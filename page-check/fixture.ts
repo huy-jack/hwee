@@ -120,6 +120,7 @@ export class Fixture {
         return { settings: this.settings };
       }
       case "GET /api/folder": return { git: q.get("cwd")!.includes("acme") };
+      case "GET /api/folders": return data.look(profile, q.get("path")!);
       case "GET /api/prompts": return { prompts: this.prompts[profile] };
       case "POST /api/prompts/add": return { prompts: (this.prompts[profile] = [...this.prompts[profile], body.text]) };
       case "POST /api/prompts/remove": return { prompts: (this.prompts[profile] = this.prompts[profile].filter((p) => p !== body.text)) };

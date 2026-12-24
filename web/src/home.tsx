@@ -2,18 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { attempt, call, outgoing, refreshList } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { EffortPick, MessageBox, ModelPick, ModePick, useModels } from "./compose.tsx";
+import { folderDialog } from "./folder.tsx";
 import { Icon } from "./icons.tsx";
 import { KEY, store } from "./lib.ts";
 import { set, useApp, type Attached, type State } from "./state.ts";
-import { closeDialog, openDialog, QuietSelect, Soft, useMedia } from "./ui.tsx";
+import { QuietSelect, useMedia } from "./ui.tsx";
 
-export function folderDialog(done: (folder: string) => void) {
-  openDialog(<form onSubmit={(e) => { e.preventDefault(); const to = e.currentTarget.querySelector("input")!.value; closeDialog(); done(to.trim().replace(/(.)\/+$/, "$1")); }}>
-    <h3>Another folder</h3><Soft>A folder inside your home folder on the computer.</Soft>
-    <input defaultValue="~/" required aria-label="Folder" autoCapitalize="off" autoComplete="off" spellCheck={false} />
-    <div className="actions"><button className="btn" type="button" onClick={closeDialog}>Cancel</button><button className="btn primary" type="submit">Use this folder</button></div>
-  </form>);
-}
 const HINTS = [[`${KEY}K`, "find anything"], ["?", "all keys"]];
 
 /** The prompt box under the list. It starts a new session. */
@@ -35,7 +29,7 @@ function NewSession({ home: { profile: p, start, known: first } }: { home: NonNu
   }, [cwd, start]);
 
   const pickFolder = (to: string) => {
-    if (to === "+") folderDialog((f) => { setCwd(f); setKnown((k) => (k.includes(f) ? k : [f, ...k])); boxes.home?.text.focus(); });
+    if (to === "+") folderDialog(p, (f) => { setCwd(f); setKnown((k) => (k.includes(f) ? k : [f, ...k])); boxes.home?.text.focus(); });
     else if (to === "wt") setApart(!apart);
     else setCwd(to);
   };

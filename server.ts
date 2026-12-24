@@ -7,6 +7,7 @@ import { showScreen, touchScreen, withBrowsers } from "./src/browser.ts";
 import { clearLogins, closeBrowser, closeQuiet, sweepUnused } from "./src/tidy.ts";
 import { earlier } from "./src/earlier.ts";
 import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
+import { lookFolder } from "./src/folders.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { withWaits, admission, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
 import { closeUnused, forward, openSessions } from "./src/link.ts";
@@ -108,6 +109,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     return json(res, 200, { profile, profiles: shown(), sessions: await withBrowsers(sessions), errors, pins: pins(profile), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), measures: LINUX });
   }
   if (req.method === "GET" && url.pathname === "/api/folder") { const cwd = parseFolder(url.searchParams.get("cwd")); return json(res, 200, { git: gitTop(cwd) === cwd }); }
+  if (req.method === "GET" && url.pathname === "/api/folders") return json(res, 200, await lookFolder(parseProfile(url.searchParams.get("profile")), (url.searchParams.get("path") ?? "").slice(0, 1_000)));
   if (req.method === "GET" && url.pathname === "/api/profiles") return json(res, 200, details());
   if (req.method === "GET" && url.pathname === "/api/profiles/check") return json(res, 200, await checkProfile(parseProfile(url.searchParams.get("profile"))));
   if (req.method === "GET" && url.pathname === "/api/version") return json(res, 200, { ...VERSION, started: STARTED });

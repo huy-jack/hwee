@@ -424,9 +424,19 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
   async folder(t) {
     await t.go(); await t.page.locator(home).focus();
     const pick = (v: string) => t.page.locator('#compose select[aria-label="Folder"]').selectOption(v).then(() => t.settle());
+    const input = t.page.locator("#dialog input"), use = t.page.locator('#dialog button:text-is("Use this folder")'), type = (v: string) => input.fill(v).then(() => t.settle(200));
+    const says = async () => (await t.page.locator("#folder-is").textContent())!, chosen = () => t.page.locator('#compose select[aria-label="Folder"]').inputValue();
     await pick("~/dev/tools"); await t.snap("other-folder"); await pick("+"); await t.snap("another-folder");
-    await t.page.locator("#dialog input").fill("~/dev/new/"); await t.click('#dialog button:text-is("Use this folder")'); await t.snap("new-folder");
-    await pick("+"); await t.click('#dialog button:text-is("Cancel")'); await t.snap("folder-cancelled");
+    // A part of a name, a name that is not there, and a folder of another place.
+    await type("~/dev/ne"); await t.snap("part-of-a-name"); t.check(await use.isDisabled(), "a part of a name is not a folder");
+    await type("~/dev/nothing"); await t.snap("no-such-folder"); t.check(await use.isDisabled() && (await says()).includes("no folder"), "says that it is not there"); await t.key("Enter"); t.check(await input.isVisible(), "Enter does not take it");
+    // The keys: down and Enter open a folder, Tab completes a name, and with nothing to complete it goes on.
+    await type("~/dev/ne"); await t.key("Enter"); t.check(await input.inputValue() === "~/dev/new/", "Enter opens the first one"); await t.key("ArrowDown"); await t.snap("way-up"); await t.key("Enter"); t.check(await input.inputValue() === "~/dev/", "goes up");
+    await input.fill("~/dev/new-"); await t.key("Tab"); await t.settle(200); t.check(await input.inputValue() === "~/dev/new-page/", "Tab completes at once"); await t.key("Tab"); t.check(!(await input.evaluate((n) => n === document.activeElement)), "Tab goes to the buttons");
+    await t.click('#folders button:has-text("docs")'); await t.snap("walked-in"); t.check(await input.inputValue() === "~/dev/new-page/docs/", "a click opens a folder");
+    t.fx.fail("GET /api/folders", "The server is away.", 500); await type("~/dev/s"); await t.snap("list-fails"); await t.key("Enter"); t.check(await input.isVisible(), "not chosen without an answer"); t.fx.on.clear();
+    await input.fill("~/dev/new/"); await t.click('#dialog button:text-is("Use this folder")'); await t.snap("new-folder"); t.check(await chosen() === "~/dev/new", "chosen before the list came");
+    await pick("+"); await t.click('#dialog button:text-is("Cancel")'); await t.snap("folder-cancelled"); t.check(await chosen() === "~/dev/new", "cancel keeps the folder");
     await t.go(session(ID.idle)); await t.page.locator(box).focus(); await t.settle(300); await t.click("#foot .saved .edit"); await t.snap("prompts-panel");
     await t.page.locator("#dialog textarea").fill("Check the page on a phone"); await t.click('#dialog button:text-is("Save")'); await t.snap("prompt-saved");
     await t.click('#dialog li button >> nth=1'); await t.snap("prompt-removed");
@@ -862,6 +872,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.go(session(ID.idle)); await t.snap("session-in-the-other-look"); await t.go(); await t.snap("list-in-the-other-look"); await t.go("#/settings/look"); await t.click('.setbody button:text-is("Reset look")'); await t.snap("reset"); await quiet(t);
     await t.go("#/settings/start"); await t.snap("start"); await t.page.locator(".setbody select").nth(1).selectOption("opus"); await t.settle(); await t.page.locator(".setbody select").nth(3).selectOption("plan"); await t.settle(); await t.click(".setbody .choices button"); await t.snap("start-changed");
     await t.page.locator(".setbody select").nth(0).selectOption("+"); await t.settle(); await t.snap("another-folder"); await t.page.locator("#dialog input").fill("~/dev/new/"); await t.click("#dialog .primary"); await t.snap("folder-saved"); await pick("Profile", "Private"); await t.snap("other-profile");
+    await t.page.locator(".setbody select").nth(0).selectOption("+"); await t.settle(); await t.page.locator("#dialog input").fill("~/dev/"); await t.settle(200); await t.snap("folders-of-private"); await t.page.locator("#dialog input").fill("~/dev/acme"); await t.settle(200); await t.snap("folder-of-another-profile"); t.check(await t.page.locator("#dialog .primary").isDisabled(), "a folder of another profile is refused"); await t.click('#dialog button:text-is("Cancel")');
     await t.go("#/settings/messages"); await t.snap("messages"); await pick("Speech to text", "Fast"); await pick("Tool steps", "Open"); await pick("The Run button asks first", "Always"); if (!t.phone) { await pick("Enter key", "Makes a new line"); } await t.snap("messages-changed"); await t.click('.setbody button:text-is("Edit for Private")'); await t.snap("prompts-of-private"); await shut(t);
     await t.go("#/settings/notifications"); await t.snap("notifications"); await pick("Warn when this much of the 5-hour limit is used", "Never"); await t.click(".setbody .choices button"); await t.snap("quiet-hours"); await t.page.locator("input[type=time]").first().fill("07:00"); await t.settle(); await t.snap("same-times"); await quiet(t); await t.page.locator("input[type=time]").first().fill("21:30"); await t.settle(); await t.snap("other-times");
     await t.go("#/settings/sessions"); await t.snap("sessions"); await t.click(".setbody .choices button"); await pick("Close a session that did nothing for", "6 hours"); t.fx.fail("POST /api/settings", "This value is not allowed.", 400); await pick("Show stopped sessions of the last", "3 days"); await t.snap("not-saved"); t.fx.on.clear(); await quiet(t);

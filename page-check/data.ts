@@ -1,6 +1,7 @@
 /** Made-up data for the page tests. It covers every kind of row, message and panel. No real name, path or secret. */
 import { PNG as Picture } from "pngjs";
 import type { Item } from "../src/transcript.ts";
+import type { FolderLook } from "../src/folders.ts";
 import type { Change, Folder, Pr } from "../src/work.ts";
 import type { Session } from "../src/sessions.ts";
 
@@ -87,6 +88,17 @@ export const question = { requestId: "p4", tool: "AskUserQuestion", always: [], 
 export const catalog = { commands: [{ name: "compact", description: "Make the context shorter" }, { name: "clear", description: "Start with an empty context" }, { name: "review", description: "Review a &lt;branch&gt;" }, { name: "deploy", description: "Compare and ship" }],
   models: [{ value: "default", displayName: "Default (recommended)", description: "" }, { value: "opus", displayName: "Opus 5.6", description: "" }, { value: "sonnet", displayName: "Sonnet 5.6", description: "" }] };
 const change = (path: string, kind: Change["kind"], plus: number, minus: number, more: Partial<Change> = {}): Change => ({ path, kind, plus, minus, binary: false, hidden: false, stamp: `s-${path.length}`, ...more });
+/** The folders on the computer, for the window that chooses one. The rules are those of src/folders.ts, made short. */
+const PLACES = ["~/dev", "~/dev/acme", "~/dev/new", "~/dev/new-page", "~/dev/new-page/docs", "~/dev/shop", "~/dev/tools", "~/Documents", "~/Downloads", ...Array.from({ length: 12 }, (_, i) => `~/photos ${2010 + i}`)];
+export function look(profile: string, text: string): FolderLook {
+  const path = text.replace(/(.)\/+$/, "$1"), opened = text.endsWith("/"), at = opened ? path : path.replace(/\/[^/]*$/, ""), part = opened ? "" : path.slice(at.length + 1), git = /^~\/dev\/[^/]+$/.test(path);
+  const row = (p: string) => ({ path: p, name: p.slice(at.length + 1), git: /^~\/dev\/[^/]+$/.test(p), owner: profile !== "acme" && p === "~/dev/acme" ? "Acme" : "" });
+  const folders = PLACES.filter((p) => p.startsWith(`${at}/`) && !p.slice(at.length + 1).includes("/") && p.slice(at.length + 1).toLowerCase().includes(part.toLowerCase())).map(row);
+  const is = { path, git: false, up: opened && at !== "~" ? at.replace(/\/[^/]*$/, "") : "", folders, more: 0 };
+  if (profile !== "acme" && path.startsWith("~/dev/acme")) return { ...is, state: "no", say: "This folder belongs to the profile Acme. Switch to it first, or change its folders in Settings, Profiles." };
+  if (path === "~" || PLACES.includes(path)) return { ...is, state: "ok", git, say: git ? "This folder is a Git project." : "This folder exists. It is not the top of a Git project." };
+  return folders.length ? { ...is, state: "part", say: "No folder has exactly this name. Choose one below, or write on." } : { ...is, state: "no", say: `There is no folder “${part}” in ${at}.` };
+}
 export const folders = (): Folder[] => [
   { path: REPO, branch: "fix-total", base: "origin/main", commits: 2, more: 3, mine: [], mineCommits: 0, mineMore: 0, openFiles: [change("src/total.ts", "changed", 2, 1), change("docs/notes.md", "untracked", 4, 0)],
     branchFiles: [change("src/total.ts", "changed", 12, 3), change("docs/notes.md", "untracked", 4, 0, { viewed: "again" }), change("src/pages/public/cart.tsx", "added", 40, 0), change("src/pages/public/old.tsx", "deleted", 0, 22), change("src/lib/money.ts", "renamed", 0, 0, { old: "src/money.ts" }), change("logo.png", "added", 0, 0, { binary: true }), change("private.txt", "added", 1, 0, { hidden: true })] },

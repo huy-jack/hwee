@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { attempt, call, loadSaved, message, saveSetting } from "./api.ts";
 import { useModels } from "./compose.tsx";
 import { GitDiff } from "./files.tsx";
-import { folderDialog } from "./home.tsx";
+import { folderDialog } from "./folder.tsx";
 import { Icon } from "./icons.tsx";
 import { EFFORTS, fine, joined, KEY, MODES, store, type Options } from "./lib.ts";
 import { Markdown } from "./markdown.tsx";
@@ -66,7 +66,7 @@ function Start() {
   const save = (key: string) => (value: string | boolean) => void saveSetting(key, value, p), known = [...new Set([s.folder, ...(p === here ? knownFolders(p) : [firstFolder(p)])].filter(Boolean))];
   return <>
     <Chips label="Profile" of={all.map((x) => [x.id, x.name] as const)} value={p} pick={(v: Profile) => set({ setPage: { ...get().setPage!, profile: v } })} />
-    <Field label="Folder" value={s.folder} pick={(f) => { if (f === "+") folderDialog(save("folder")); else save("folder")(f); }} of={[LAST, ...known.map((f) => [f, f] as const), ["+", "Another folder…"]]} />
+    <Field label="Folder" value={s.folder} pick={(f) => { if (f === "+") folderDialog(p, save("folder")); else save("folder")(f); }} of={[LAST, ...known.map((f) => [f, f] as const), ["+", "Another folder…"]]} />
     <Field label="Model" name="Model" value={s.model || "default"} pick={(m) => save("model")(m === "default" ? "" : m)} of={models} />
     <Field label="Effort" name="Effort level" value={s.effort} pick={save("effort")} of={[["", "Default"], ...EFFORTS]} />
     <Field label="Mode" value={s.mode} pick={save("mode")} of={[LAST, ...MODES]} note="What Claude may do without asking you." />
