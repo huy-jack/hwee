@@ -138,7 +138,7 @@ function searchable(line: any): Match[] {
     return line.message.content.flatMap((b: any): Match[] =>
       b.type === "text" && b.text?.trim() ? [{ who: "claude", text: b.text, at }] : b.type === "tool_use" ? [{ who: "tool", text: `${b.name} ${toolSummary(b.input ?? {})}`, at }] : []);
   }
-  return line.type === "user" ? toItems(line).flatMap((i): Match[] => (i.kind === "user" ? [{ who: "you", text: i.text, at }] : i.kind === "shell" ? [{ who: "you", text: `${i.command && `! ${i.command}\n`}${i.output}`, at }] : [])) : [];
+  return toItems(line).flatMap((i): Match[] => (i.kind === "user" ? [{ who: "you", text: i.text, at }] : i.kind === "shell" ? [{ who: "you", text: `${i.command && `! ${i.command}\n`}${i.output}`, at }] : []));
 }
 
 /** Newest first, over the whole saved conversation. Line by line, because one file can be 80 MB. */
@@ -197,7 +197,7 @@ export async function earlierPrompts(profile: Profile, cwd: string, path: string
   const here: string[] = [];
   if (path) {
     for await (const l of createInterface({ input: createReadStream(path, "utf8"), crlfDelay: Infinity })) {
-      if (!l.includes('"type":"user"') || l.includes('"tool_result"')) continue;
+      if (!/"type":"(user|queued_command)"/.test(l) || l.includes('"tool_result"')) continue;
       try { for (const i of toItems(JSON.parse(l))) if (i.kind === "user") here.push(i.text.replace(/^\[image\]$/gm, "").trim()); } catch { /* half-written last line */ }
     }
   }

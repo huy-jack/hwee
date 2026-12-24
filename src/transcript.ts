@@ -69,11 +69,15 @@ function shellItem(text: string): Item | null {
   return { kind: "shell", id: "", command: (command ?? "").trim(), output: cut([out, err].filter(Boolean).join("\n").trim(), MAX_TOOL), ...(/(?:^|\n)(?:Exit code \d+|Stopped(?: after 2 minutes)?\.)$/.test(err?.trim() ?? "") ? { failed: true } : {}) };
 }
 
+/** What you wrote while Claude worked, and Claude read before its turn ended. It is saved as an attachment, as are notices and messages of other agents. */
+const sentMeanwhile = (a: any): boolean => a?.type === "queued_command" && a.commandMode === "prompt" && !a.isMeta && (a.origin?.kind ?? "human") === "human";
+
 /** One history line or one SDK message to display items. Both use the same message shape. */
 export function toItems(line: any): Item[] {
   if (!line || line.isSidechain || line.isMeta || line.parent_tool_use_id) return [];
   if (line.type === "system" && line.subtype === "compact_boundary") return [{ kind: "note", text: "Older messages were summarized here." }];
   if (line.isCompactSummary) return [];
+  if (line.type === "attachment") return sentMeanwhile(line.attachment) ? toItems({ type: "user", timestamp: line.timestamp, message: { content: line.attachment.prompt } }) : [];
   const content = line.message?.content, time = Date.parse(line.timestamp), at = time ? { at: time } : {};
   if (line.type === "assistant" && Array.isArray(content)) {
     return content.flatMap((b: any): Item[] => {

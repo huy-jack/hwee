@@ -17,7 +17,7 @@ import { sessionRules, workStep, type Work, listAsk } from "../src/live.ts";
 import { nearLimit, news, parseDevice, wants, type Known } from "../src/push.ts";
 import { isLoop } from "../src/reopen.ts";
 import type { Session } from "../src/sessions.ts";
-import { fileName, pasted, rankFiles, searchConversation } from "../src/extras.ts";
+import { earlierPrompts, fileName, pasted, rankFiles, searchConversation } from "../src/extras.ts";
 import { findImage, imagesBeside, searchAll } from "../src/extras.ts";
 import { foldersIn, parseChanges, prLink, readChanges, readDiff, toPr, toPrFile, trace } from "../src/work.ts";
 import { readFrom, readTail, statusLine, toItems, toolDiff } from "../src/transcript.ts";
@@ -49,6 +49,20 @@ test("history hides injected text and keeps what the person typed", () => {
   assert.deepEqual(user("<command-name>/review</command-name><command-args>12</command-args>"), [{ kind: "user", text: "/review 12" }]);
   assert.deepEqual(user([{ type: "text", text: "[Request interrupted by user]" }]), [{ kind: "note", text: "Stopped." }]);
   assert.deepEqual(user([{ type: "tool_result", tool_use_id: "t", content: "out", is_error: true }]), [{ kind: "result", id: "t", text: "out", error: true }]);
+});
+
+test("a message that Claude read in the middle of its work is in the history, the search and your earlier prompts", async () => {
+  const line = (attachment: object, more = {}) => ({ type: "attachment", timestamp: "2026-12-24T10:00:00.000Z", attachment: { type: "queued_command", commandMode: "prompt", ...attachment }, ...more }), at = Date.parse("2026-12-24T10:00:00Z");
+  const mine = [{ kind: "user", text: "Also the footer", at }];
+  assert.deepEqual(toItems(line({ prompt: "Also the footer" })), mine); // sent from this app
+  assert.deepEqual(toItems(line({ prompt: "Also the footer", origin: { kind: "human" } })), mine); // typed in a terminal
+  assert.deepEqual(toItems(line({ prompt: [{ type: "text", text: "Like this" }, { type: "image", source: {} }] })), [{ kind: "user", text: "Like this\n[image]", at }]);
+  const hidden = [line({ prompt: "Hidden footer", isMeta: true, origin: { kind: "peer" } }), line({ prompt: "Hidden footer", origin: { kind: "peer" } }), line({ prompt: "<task-notification>footer</task-notification>", commandMode: "task-notification" }), line({ prompt: "Hidden footer" }, { isSidechain: true }), { type: "attachment", attachment: { type: "hook_success", content: "footer" } }];
+  assert.deepEqual(hidden.flatMap(toItems), []);
+  const path = join(mkdtempSync(join(tmpdir(), "dash-")), "s.jsonl");
+  writeFileSync(path, [line({ prompt: "Also the footer" }), ...hidden].map((l) => `${JSON.stringify(l)}\n`).join(""));
+  assert.deepEqual((await searchConversation(path, "footer")).map((m) => [m.who, m.text]), [["you", "Also the footer"]]);
+  assert.equal((await earlierPrompts("private", "/nowhere", path))[0], "Also the footer");
 });
 
 test("a half-written line is not lost and not read twice", async () => {
