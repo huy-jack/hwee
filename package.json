@@ -18,6 +18,7 @@
     "check:page": "node page-check/run.ts --new",
     "check:motion": "node page-check/motion.ts",
     "package": "node scripts/pack.ts",
+    "release": "node scripts/release.ts",
     "compare:page": "node page-check/run.ts"
   },
   "dependencies": {

@@ -1,0 +1,154 @@
+/**
+ * Makes a release: `npm run release 1.2.3`. It asks before each step that other people can see.
+ *   --notes=<file>   what is new, as Markdown. Without it: the title of each commit since the last release
+ *   --push           pushes without a question, for a run without a terminal
+ *   --publish        the same for the release on GitHub
+ * Everything is tested and built in a fresh clone of the commit, so a file that is only in your folder cannot hide a mistake.
+ * Run it again after a stop, with the same number: it goes on where it was. What was tested is not tested again.
+ * `git config hwee.ghconfig <folder>`: the login of gh that owns the repo, when it is not the normal one.
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { parseArgs } from "node:util";
+import { privateWords } from "./private.ts";
+
+class Stop extends Error {}
+const ROOT = join(import.meta.dirname, ".."), KEEP = join(ROOT, "out/release"), DONE = join(KEEP, "tested.json");
+const say = (text: string) => console.log(text);
+const git = (...args: string[]) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim();
+const setting = (name: string) => { try { return git("config", "--get", name); } catch { return ""; } };
+const shaOf = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+const versionIn = (text: string) => String(JSON.parse(text).version);
+
+const { positionals: [version = ""], values: flags } = parseArgs({ allowPositionals: true, options: { notes: { type: "string" }, push: { type: "boolean" }, publish: { type: "boolean" } } });
+const env = { ...process.env, ...(setting("hwee.ghconfig") && { GH_CONFIG_DIR: setting("hwee.ghconfig") }) };
+const gh = (...args: string[]) => execFileSync("gh", args, { cwd: ROOT, encoding: "utf8", env }).trim();
+
+/** One command in the clone. Its text shows only when it fails. */
+function step(name: string, cwd: string, command: string, ...args: string[]): Promise<void> {
+  const from = Date.now();
+  return new Promise((done, fail) => {
+    const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    let text = "";
+    for (const out of [child.stdout, child.stderr]) out.setEncoding("utf8").on("data", (d: string) => { text += d; });
+    child.on("error", fail).on("close", (code) => {
+      if (code) return fail(new Stop(`${name} failed:\n\n${text.trim().slice(-4_000)}`));
+      say(`  ok    ${name} (${Math.round((Date.now() - from) / 1000)} s)`); done();
+    });
+  });
+}
+/** All of them end before the first failure is told, so none runs on in a folder that is gone. */
+async function together(...all: Promise<void>[]): Promise<void> {
+  const failed = (await Promise.allSettled(all)).filter((r) => r.status === "rejected");
+  if (failed.length) throw new Stop(failed.map((r) => (r.reason as Error).message).join("\n\n"));
+}
+async function agree(question: string, flag: boolean | undefined, name: string): Promise<void> {
+  if (flag) return;
+  if (!process.stdin.isTTY) throw new Stop(`Stopped before this step: ${question}\nRun it again with --${name} to go on.`);
+  const io = createInterface({ input: process.stdin, output: process.stdout });
+  try { if (!/^y(es)?$/i.test((await io.question(`\n${question} [no] `)).trim())) throw new Stop("Stopped. Run it again with the same number to go on."); } finally { io.close(); }
+}
+
+/** Is `a` a higher number than `b`? */
+function isHigher(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number)), i = x.findIndex((n, k) => n !== y[k]);
+  return i >= 0 && x[i] > y[i];
+}
+
+async function main(): Promise<void> {
+  const now = versionIn(readFileSync(join(ROOT, "package.json"), "utf8")), tag = `v${version}`, name = `hwee-${version}.tgz`;
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Stop(`Give the new number, for example: npm run release ${now.replace(/\d+$/, (n) => String(Number(n) + 1))}`);
+
+  say("1. Look");
+  if (Number(process.versions.node.split(".")[0]) < 24) throw new Stop(`Node.js 24 or newer is needed. This is ${process.version}. Run: nvm use 24`);
+  const repo = git("remote", "get-url", "origin").match(/github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?$/);
+  if (!repo) throw new Stop("The origin of this folder is not on GitHub.");
+  const [, owner, project] = repo, where = `${owner}/${project}`;
+  if (git("branch", "--show-current") !== "main") throw new Stop("Go to the branch main first.");
+  if (git("status", "--porcelain")) throw new Stop("There are changes that are not committed. Commit them first.");
+  if (!setting("hwee.privatewords")) throw new Stop("The list of private words is not set: git config hwee.privatewords <file>");
+  const user = gh("api", "user", "--jq", ".login");
+  if (user !== owner) throw new Stop(`gh is logged in as ${user}, but the repo belongs to ${owner}. Set the right login: git config hwee.ghconfig <folder>`);
+  git("fetch", "--quiet", "--tags", "origin");
+  if (git("rev-list", "--count", "HEAD..origin/main") !== "0") throw new Stop("GitHub has commits that are not here. Get them first: git pull --rebase");
+  if (git("tag", "--list", tag)) throw new Stop(`${tag} is there already. Never replace a release: take a new number.`);
+  const last = git("tag", "--list", "v*", "--sort=-v:refname").split("\n")[0];
+  if (last && !isHigher(version, last.slice(1))) throw new Stop(`${version} is not higher than the last release, ${last}.`);
+  const notes = flags.notes ? readFileSync(flags.notes, "utf8").trim() : git("log", "--reverse", "--format=- %s", last ? `${last}..HEAD` : "HEAD").split("\n").filter((l) => l !== `- Hwee ${version}`).join("\n");
+  if (!notes) throw new Stop(`Nothing changed since ${last}.`);
+  const words = privateWords(notes);
+  if (words.length) throw new Stop(`Private words in the text of the release: ${words.join(", ")}`);
+  say(`  ok    ${last || "no release"} -> ${tag}, for ${where}`);
+
+  say("2. Version");
+  if (now === version) say("  ok    has this number already");
+  else {
+    const readme = readFileSync(join(ROOT, "README.md"), "utf8"), next = readme.replaceAll(`hwee-${now}.tgz`, name);
+    if (next === readme) throw new Stop(`README.md does not name hwee-${now}.tgz, so it would show an old file.`);
+    execFileSync("npm", ["version", version, "--no-git-tag-version", "--ignore-scripts"], { cwd: ROOT, stdio: "ignore" });
+    writeFileSync(join(ROOT, "README.md"), next);
+    git("commit", "--quiet", "-m", `Hwee ${version}`, "--", "package.json", "package-lock.json", "README.md");
+    say("  ok    committed here, not pushed");
+  }
+  const commit = git("rev-parse", "HEAD"), file = join(KEEP, name);
+
+  say("3. Test and build, in a fresh clone");
+  const tested = existsSync(DONE) ? JSON.parse(readFileSync(DONE, "utf8")) as { commit: string; sha: string } : null;
+  if (tested?.commit === commit && existsSync(file) && shaOf(readFileSync(file)) === tested.sha) say("  ok    this commit was tested and built before");
+  else {
+    const temp = mkdtempSync(join(tmpdir(), "hwee-release-")), clone = join(temp, "hwee");
+    try {
+      execFileSync("git", ["clone", "--quiet", ROOT, clone]);
+      const at = (...args: string[]) => execFileSync("git", ["-C", clone, ...args], { encoding: "utf8" }).trim();
+      at("config", "hwee.privatewords", setting("hwee.privatewords"));
+      if (at("rev-parse", "HEAD") !== commit) throw new Stop("The clone has another commit.");
+      await step("packages", clone, "npm", "ci");
+      await together(step("types", clone, "npm", "run", "check"), step("tests", clone, "npm", "test"));
+      const page = (size: string) => step(`page, ${size}`, clone, process.execPath, "page-check/run.ts", "--new", `--size=${size}`, `--out=${join(temp, size)}`);
+      await together(page("desktop"), page("phone"));
+      await step("file", clone, "npm", "run", "package");
+      const made = readFileSync(join(clone, "out", name));
+      rmSync(KEEP, { recursive: true, force: true }); mkdirSync(KEEP, { recursive: true });
+      copyFileSync(join(clone, "out", name), file);
+      writeFileSync(DONE, JSON.stringify({ commit, sha: shaOf(made) }));
+    } finally { rmSync(temp, { recursive: true, force: true }); }
+  }
+  const sha = shaOf(readFileSync(file));
+  say(`  ${file}\n  sha256 ${sha}`);
+
+  say("4. Push");
+  if (git("rev-parse", "origin/main") === commit) say("  ok    is on GitHub already");
+  else {
+    say(git("log", "--reverse", "--format=%h %s", "origin/main..HEAD").replace(/^/gm, "  "));
+    await agree(`Push these commits to ${where}?`, flags.push, "push");
+    try { execFileSync("git", ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "push", "--quiet", "origin", `${commit}:refs/heads/main`], { cwd: ROOT, env, stdio: "inherit" }); } catch { throw new Stop("The push did not work. The reason is above. Nothing is public."); }
+    say("  ok    pushed");
+  }
+
+  say("5. Release");
+  say(notes.replace(/^/gm, "  | "));
+  await agree(`Publish Hwee ${version} on ${where} with this text?`, flags.publish, "publish");
+  const text = join(KEEP, "notes.md");
+  writeFileSync(text, `${notes}\n`);
+  try { say(`  ok    ${gh("release", "create", tag, file, "--repo", where, "--target", commit, "--title", `Hwee ${version}`, "--notes-file", text)}`); }
+  catch { throw new Stop(`GitHub did not make the release. The reason is above. Look if a part of it is there before you run this again: https://github.com/${where}/releases`); }
+
+  say("6. Compare the public file");
+  const url = `https://github.com/${where}/releases/download/${tag}/${name}`;
+  let got = "";
+  for (let i = 0; i < 10 && got !== sha; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 3_000));
+    got = await fetch(url, { signal: AbortSignal.timeout(60_000) }).then(async (r) => (r.ok ? shaOf(new Uint8Array(await r.arrayBuffer())) : `answer ${r.status}`), (e: Error) => e.message);
+  }
+  if (got !== sha) throw new Stop(`Hwee ${version} is public, but the file there is not the one from here (${got}). Look at it: ${url}`);
+  say("  ok    the same\n");
+  say(`Hwee ${version} is out. To run it on this computer:\n\n  npm install -g ${url}\n  hwee update`);
+}
+try { await main(); } catch (e) {
+  if (!(e instanceof Stop)) throw e;
+  console.error(`\n${e.message}`); process.exitCode = 1;
+}
