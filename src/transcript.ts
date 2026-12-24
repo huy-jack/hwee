@@ -5,9 +5,9 @@ import { dirOf, type Profile } from "./profile.ts";
 /** Claude Code writes this line itself when a turn ends without an answer. */
 export const FILLER = "No response requested.";
 export type Item =
-  | { kind: "user"; text: string; uuid?: string; queued?: boolean; /** Small previews, as data URLs. */ photos?: string[] }
+  | { kind: "user"; text: string; uuid?: string; queued?: boolean; /** Small previews, as data URLs. */ photos?: string[]; at?: number }
   | { kind: "shell"; id: string; command: string; output: string; running?: boolean; failed?: boolean }
-  | { kind: "text"; text: string; /** Where a copy of the conversation can end. */ uuid?: string }
+  | { kind: "text"; text: string; /** Where a copy of the conversation can end. */ uuid?: string; /** When it was written. */ at?: number }
   | { kind: "tool"; id: string; name: string; summary: string; detail: string; diff?: string }
   | { kind: "result"; id: string; text: string; error: boolean }
   | { kind: "note"; text: string };
@@ -74,10 +74,10 @@ export function toItems(line: any): Item[] {
   if (!line || line.isSidechain || line.isMeta || line.parent_tool_use_id) return [];
   if (line.type === "system" && line.subtype === "compact_boundary") return [{ kind: "note", text: "Older messages were summarized here." }];
   if (line.isCompactSummary) return [];
-  const content = line.message?.content;
+  const content = line.message?.content, time = Date.parse(line.timestamp), at = time ? { at: time } : {};
   if (line.type === "assistant" && Array.isArray(content)) {
     return content.flatMap((b: any): Item[] => {
-      if (b.type === "text" && b.text?.trim() && b.text !== FILLER) return [{ kind: "text", text: cut(b.text, MAX_TEXT), ...(typeof line.uuid === "string" ? { uuid: line.uuid } : {}) }];
+      if (b.type === "text" && b.text?.trim() && b.text !== FILLER) return [{ kind: "text", text: cut(b.text, MAX_TEXT), ...(typeof line.uuid === "string" ? { uuid: line.uuid } : {}), ...at }];
       if (b.type === "tool_use") {
         const input = b.input ?? {};
         return [{ kind: "tool", id: b.id, name: b.name, summary: toolSummary(input), detail: cut(JSON.stringify(input, null, 2), MAX_TOOL), diff: toolDiff(b.name, input) }];
@@ -90,7 +90,7 @@ export function toItems(line: any): Item[] {
     if (shell && /^\s*<bash-/.test(typeof content === "string" ? content : blockText(content))) return [shell];
     if (typeof content === "string") {
       const text = humanText(content);
-      return text ? [{ kind: "user", text: cut(text, MAX_TEXT) }] : [];
+      return text ? [{ kind: "user", text: cut(text, MAX_TEXT), ...at }] : [];
     }
     if (!Array.isArray(content)) return [];
     const results = content
@@ -98,7 +98,7 @@ export function toItems(line: any): Item[] {
       .map((b: any): Item => ({ kind: "result", id: b.tool_use_id, text: cut(blockText(b.content), MAX_TOOL), error: b.is_error === true }));
     const text = humanText(blockText(content.filter((b: any) => b.type !== "tool_result")));
     if (/^\[Request interrupted by user/.test(text)) return [...results, { kind: "note", text: "Stopped." }];
-    return text ? [...results, { kind: "user", text: cut(text, MAX_TEXT) }] : results;
+    return text ? [...results, { kind: "user", text: cut(text, MAX_TEXT), ...at }] : results;
   }
   return [];
 }

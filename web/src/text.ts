@@ -71,3 +71,19 @@ export function handOnly(command: string): string {
 }
 /** Something is left when the comments are gone. */
 export const isCommand = (command: string) => command.split("\n").some((l) => l.trim() && !/^\s*#/.test(l));
+
+const MAX_QUOTE = 1_000;
+/** Your text with a part of an answer under it, as a Markdown quote. The cursor goes to the end, for your reply. */
+export function quoted(before: string, part: string): string {
+  const all = part.trim(), short = all.length > MAX_QUOTE ? `${all.slice(0, MAX_QUOTE).trimEnd()} …` : all;
+  return `${before.trim() && `${before.trimEnd()}\n\n`}${short.split("\n").map((l) => `> ${l}`.trimEnd()).join("\n")}\n\n`;
+}
+/** The first block that you have not read, by the times that the server gave. What came before a later message of yours you know already. Null: nothing. */
+export function firstNew<T extends { kind: string; at?: number }>(blocks: T[], readTo: number): T | null {
+  let first: T | null = null;
+  for (const b of blocks) {
+    if (!b.at || b.at <= readTo + 5000) continue; // the live time and the saved time of one answer can differ a little
+    if (b.kind === "user") first = null; else if (b.kind === "text") first ??= b;
+  }
+  return first;
+}

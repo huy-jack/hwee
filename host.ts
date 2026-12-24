@@ -243,6 +243,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
       session.say(text, photos);
       return json(res, 200, session.summary());
     }
+    case "takeback": {
+      const back = await needOwned().takeBack(parseText(body.uuid));
+      if (!back) throw new HttpError(409, "Too late: Claude has read this message already.");
+      return json(res, 200, back);
+    }
     case "run": {
       const command = parseText(body.command);
       const session = owned ?? (await resumeHere(parseProfile(body.profile), id, parseMode(body.mode)));

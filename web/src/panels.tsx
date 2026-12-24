@@ -11,7 +11,7 @@ import { $, ago, joined, plural, shortPath } from "./lib.ts";
 import { say } from "./live.ts";
 import { Markdown } from "./markdown.tsx";
 import { checksOf, Mark, prsPanel } from "./prs.tsx";
-import { nameOf, get, isCurrent, place, prNumbers, toast, useApp, useView } from "./state.ts";
+import { nameOf, get, isCurrent, place, prNumbers, sawUntil, toast, useApp, useView } from "./state.ts";
 import type { Match, McpServer, Todo, Work } from "./types.ts";
 import { Choice, closeDialog, confirmDialog, ErrorLine, openDialog, panel, Soft } from "./ui.tsx";
 
@@ -119,6 +119,7 @@ function Copy() {
   const [v] = useState(() => get().view!), line = (t: string) => t.replace(/[#*`>]/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
   const copy = (button: HTMLButtonElement, upTo: string) => attempt(button, async () => {
     const s = await call(`/api/sessions/${v.id}/copy`, { profile: v.session!.profile, upTo, mode: v.mode });
+    sawUntil(s.id, v.readTo); // you read it in the first one
     closeDialog(); await refreshList(); location.hash = `#/s/${s.profile}/${s.id}`; toast("This is the copy. Write a message to go on from here.");
   });
   return <>

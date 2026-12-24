@@ -36,6 +36,7 @@ export function answerByKey(allow: boolean): boolean {
   const card = open ? $("#dialog [data-request]") : view ? $("#foot [data-request]") : sessions.find((s) => s.id === picked)?.ask ? document.getElementById(`s-${picked}`) : null;
   if (!card) return false;
   if (Date.now() - moved < 700) return true;
+  if (card.matches(".shut")) { card.querySelector<HTMLButtonElement>(".fold")!.click(); return true; } // first you see what you answer
   // What you allow, you have seen: a long request first goes on to its next part. A question checks its answers itself.
   if (allow && !card.matches("form") && showMore(card)) return true;
   const buttons = [...card.querySelectorAll<HTMLButtonElement>(".actions button")];

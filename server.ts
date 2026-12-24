@@ -76,7 +76,7 @@ function cookieToken(req: IncomingMessage): string {
 /** Every open page, to end them when their login ends. */
 const pages = new Set<ServerResponse>();
 /** What the session service answers. The rest is answered here, so it also works while that service restarts. */
-const THERE = new Set("stream pending context mcp message run stopshell stopwork takeover stop end continue leave copy interrupt close mode model effort rename answer".split(" "));
+const THERE = new Set("stream pending context mcp message takeback run stopshell stopwork takeover stop end continue leave copy interrupt close mode model effort rename answer".split(" "));
 
 /** These can start a new Claude Code process. */
 const STARTS = new Set(["message", "run", "copy"]);

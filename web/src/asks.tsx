@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { attempt, call, refreshList } from "./api.ts";
 import { browserPanel, freeBrowser } from "./browser.tsx";
 import { KEY, shortPath, toolName } from "./lib.ts";
 import { askMoved } from "./shortcuts.tsx";
 import { Icon } from "./icons.tsx";
+import { isNear, toBottom } from "./layout.tsx";
 import { Markdown } from "./markdown.tsx";
 import { toast, useApp } from "./state.ts";
 import type { Ask, Halted, Pending, Session } from "./types.ts";
@@ -19,7 +21,7 @@ export function AskCard({ p, id, after }: { p: Pending; id: string; after?: () =
   const reason = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => { askMoved(); return askMoved; }, []);
   const reply: Reply = (button, answer) => void attempt(button, async () => { try { await call(`/api/sessions/${id}/answer`, { requestId: p.requestId, ...answer }); } finally { await after?.(); } });
-  if (p.tool === "AskUserQuestion") return <QuestionCard id={p.requestId} of={id} questions={p.input.questions as Question[]} reply={reply} />;
+  if (p.tool === "AskUserQuestion") return <QuestionCard id={p.requestId} of={id} questions={p.input.questions as Question[]} reply={reply} folds={!after} />;
   const i = p.input as { command?: string; plan?: string; description?: string; file_path?: string };
   return <section className="ask" data-request={p.requestId}><h3>{`Allow ${toolName(p.tool)}?`}</h3>{(i.description || i.file_path) && <p>{i.description ?? shortPath(i.file_path!)}</p>}
     {p.diff ? <DiffView diff={p.diff} /> : i.plan ? <Markdown text={i.plan} /> : <pre>{i.command ?? JSON.stringify(i, null, 2)}</pre>}
@@ -29,7 +31,8 @@ export function AskCard({ p, id, after }: { p: Pending; id: string; after?: () =
   </section>;
 }
 type Question = { question: string; multiSelect?: boolean; options: { label: string; description: string }[] };
-function QuestionCard({ id, of, questions, reply }: { id: string; /** The session. */ of: string; questions: Question[]; reply: Reply }) {
+function QuestionCard({ id, of, questions, reply, folds }: { id: string; /** The session. */ of: string; questions: Question[]; reply: Reply; /** It lies over the conversation, so it can make room for it. */ folds: boolean }) {
+  const [folded, setFolded] = useState(false), fold = () => { const near = isNear(); flushSync(() => setFolded(!folded)); if (near) toBottom(); };
   const send = useRef<HTMLButtonElement>(null), browsing = useApp((s) => s.view?.id === of && s.sessions.some((x) => x.id === of && x.browsing));
   /** Your answer means that Claude goes on, so it gets the browser back first. */
   const answer: Reply = async (button, a) => { if (await attempt(button, () => freeBrowser(of))) reply(button, a); };
@@ -41,7 +44,8 @@ function QuestionCard({ id, of, questions, reply }: { id: string; /** The sessio
     if (open >= 0) { e.currentTarget.querySelectorAll("fieldset")[open].querySelector("input")!.focus(); return toast("Answer every question, or press Skip."); }
     void answer(send.current!, { decision: "allow", answers });
   };
-  return <form className="ask" data-request={id} onSubmit={submit}>
+  return <form className={folded ? "ask shut" : "ask"} data-request={id} onSubmit={submit}>
+    {folds && <button className="fold" type="button" aria-expanded={!folded} title={folded ? "Show the question" : "Hide the question, to read the conversation"} onClick={fold}><span>{folded ? <><b>Claude asks:</b> {questions[0].question}</> : "Claude asks"}</span>{folded ? "Show" : "Hide"}<Icon name="down" /></button>}
     {browsing && <button className="btn tobrowser" type="button" onClick={browserPanel}><Icon name="web" />Open Claude's browser</button>}
     {questions.map((q, n) => <fieldset key={n}><legend>{q.question}</legend>
       {q.options.map((o) => <label key={o.label} className="choice"><input type={q.multiSelect ? "checkbox" : "radio"} name={`q${n}`} value={o.label} /><span>{o.label}<small>{o.description}</small></span></label>)}

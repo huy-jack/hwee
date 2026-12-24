@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { toItems } from "../src/transcript.ts";
-import { blankOf, handOnly, isCommand, looksLikeFile, promptParts, risksOf } from "../web/src/text.ts";
+import { blankOf, firstNew, handOnly, isCommand, looksLikeFile, promptParts, quoted, risksOf } from "../web/src/text.ts";
 
 const named = (t: string, attached?: boolean) => promptParts(t, attached).filter(([, kind]) => kind).map(([text, kind, name]) => (kind === "cmd" ? `cmd ${text}` : `${kind} ${name}`));
 
@@ -42,4 +42,22 @@ test("what the dashboard cannot run shows only Copy", () => {
 test("a command from the history that failed is still failed", () => {
   const of = (err: string) => toItems({ type: "user", message: { role: "user", content: `<bash-input>x</bash-input>\n<bash-stdout>a</bash-stdout><bash-stderr>${err}</bash-stderr>` } })[0] as { failed?: boolean };
   assert.deepEqual(["", "a warning", "no such file\nExit code 2", "Stopped.", "Stopped after 2 minutes."].map((e) => of(e).failed ?? false), [false, false, true, true, true]);
+});
+
+test("quote: it goes under your text, line by line, and a long one is cut", () => {
+  assert.equal(quoted("", " Use one table.\n\nThen a second. "), "> Use one table.\n>\n> Then a second.\n\n");
+  assert.equal(quoted("> a\n\nYes.\n", "b"), "> a\n\nYes.\n\n> b\n\n");
+  assert.ok(quoted("", "x".repeat(5000)).length < 1010);
+});
+test("new since you left: the first answer after your last look, and after your own last message", () => {
+  const T = 1_000_000, you = (at?: number) => ({ kind: "user", at }), claude = (at?: number) => ({ kind: "text", at }), steps = { kind: "steps" };
+  const at = (...blocks: { kind: string; at?: number }[]) => blocks.indexOf(firstNew(blocks, T)!);
+  assert.equal(at(you(T - 9e4), claude(T), steps, claude(T + 9e4), claude(T + 9e5)), 3);
+  assert.equal(at(claude(T), claude(T + 2000)), -1); // two times of one answer
+  assert.equal(at(you(T + 1e4), claude(T + 2e4), you(T + 3e4), claude(T + 4e4)), 3); // you went on in a terminal
+  assert.equal(at(you(), claude()), -1);
+});
+test("the time of a message comes from the saved line", () => {
+  assert.deepEqual(toItems({ type: "user", timestamp: "2026-12-24T10:00:00.000Z", message: { content: "Hi" } }), [{ kind: "user", text: "Hi", at: Date.parse("2026-12-24T10:00:00Z") }]);
+  assert.deepEqual(toItems({ type: "user", message: { content: "Hi" } }), [{ kind: "user", text: "Hi" }]);
 });

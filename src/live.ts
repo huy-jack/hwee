@@ -40,7 +40,7 @@ export type LiveEvent =
   | { type: "delta"; text: string }
   | { type: "pending"; pending: Pending[] }
   | { type: "status"; status: Session["status"]; mode: Mode; model: string; effort: string; title: string; cwd: string; halted: Halted }
-  | { type: "delivered"; uuid: string }
+  | { type: "delivered"; uuid: string } | { type: "takenback"; uuid: string }
   | { type: "work"; work: Work[] }
   | { type: "todos"; todos: Todo[] }
   | { type: "meter"; meter: Meter }
@@ -175,8 +175,11 @@ export class LiveSession {
   suggestion = "";
   #shells = new Map<string, ChildProcess>();
   /** Written while a shell command runs: they wait, so Claude reads its output first. */
-  #held: (() => void)[] = [];
-  #queued = new Set<string>();
+  #held: { uuid: string; go: () => void }[] = [];
+  /** What Claude has not read yet, with its photos: you can take it back until then. */
+  #queued = new Map<string, Photo[]>();
+  /** Claude Code ended its last turn and did not start another one. */
+  #over = true;
   #waiting = new Map<string, { pending: Pending; toolUseId: string; rules: PermissionUpdate[]; settle: (r: PermissionResult) => void }>();
   #listeners = new Set<(e: LiveEvent) => void>();
   #queue: SDKUserMessage[] = [];
@@ -356,11 +359,27 @@ export class LiveSession {
   #send(text: string, photos: Photo[]): void {
     const uuid = randomUUID();
     if (this.halted) this.leaveIt();
-    this.#queued.add(uuid);
+    this.#queued.set(uuid, photos);
     this.#push({ kind: "user", text, uuid, queued: this.busy || this.#shells.size > 0, ...(photos.length ? { photos: photos.map((p) => p.thumb) } : {}) });
     const images = photos.map((p) => ({ type: "image" as const, source: { type: "base64" as const, media_type: p.type, data: p.data } }));
     const go = () => this.#enqueue(images.length ? [...(text ? [{ type: "text" as const, text }] : []), ...images] : text, uuid);
-    if (this.#shells.size) this.#held.push(go); else go();
+    if (this.#shells.size) this.#held.push({ uuid, go }); else go();
+  }
+  /** Takes back a message that Claude has not read. Null: it is too late. Gives its photos, so you can send it again. */
+  async takeBack(uuid: string): Promise<{ photos: Photo[] } | null> {
+    const photos = this.#queued.get(uuid);
+    if (!photos) return null;
+    const held = this.#held.findIndex((h) => h.uuid === uuid), here = this.#queue.findIndex((m) => m.uuid === uuid);
+    if (held >= 0) this.#held.splice(held, 1);
+    else if (here >= 0) this.#queue.splice(here, 1);
+    // Claude Code has it already. The SDK has this call, but not in its types.
+    else if (!(await inTime((this.#query as Query & { cancelAsyncMessage(uuid: string): Promise<boolean> }).cancelAsyncMessage(uuid)))) return null;
+    this.#queued.delete(uuid);
+    const at = this.items.findIndex((i) => i.kind === "user" && i.uuid === uuid);
+    if (at >= 0) this.items.splice(at, 1);
+    this.#emit({ type: "takenback", uuid });
+    if (this.#over && !this.#queued.size) this.#setBusy(false); // it waited for this message only
+    return { photos };
   }
 
   /** Runs in the session's folder. Claude sees the output with your next message. */
@@ -389,7 +408,7 @@ export class LiveSession {
       Object.assign(item, { running: false, failed: reason !== "", output: [short(out), errors].filter(Boolean).join("\n") });
       this.#emit({ type: "shell", id, output: item.output, failed: reason !== "" });
       if (!this.#ended) this.#enqueue(`<bash-input>${command}</bash-input>\n<bash-stdout>${short(out)}</bash-stdout><bash-stderr>${errors}</bash-stderr>`, randomUUID(), false);
-      if (!this.#shells.size) for (const go of this.#held.splice(0)) go();
+      if (!this.#shells.size) for (const { go } of this.#held.splice(0)) go();
       this.#emitStatus();
     });
     return id;
@@ -517,16 +536,17 @@ export class LiveSession {
           this.#setWork(workStep(this.work, m));
         } else if (m.type === "stream_event") {
           // A turn that Claude starts by itself, when background work ends.
-          if (m.event.type === "message_start" && !m.parent_tool_use_id) this.#setBusy(true);
+          if (m.event.type === "message_start" && !m.parent_tool_use_id) { this.#over = false; this.#setBusy(true); }
           if (m.event.type === "content_block_delta" && m.event.delta.type === "text_delta") {
             this.partial += m.event.delta.text;
             this.#emit({ type: "delta", text: m.event.delta.text });
           }
         } else if (m.type === "assistant") {
-          if (!m.parent_tool_use_id) { this.partial = ""; this.#setBusy(true); }
+          if (!m.parent_tool_use_id) { this.partial = ""; this.#over = false; this.#setBusy(true); }
           if (Date.now() - this.#meterAt > 10_000) void this.#readMeter(); // a turn can take an hour
           toItems(m).forEach((i) => this.#push(i));
         } else if (m.type === "user") {
+          if ("isReplay" in m) this.#over = false;
           if ("isReplay" in m && m.uuid && this.#queued.delete(m.uuid)) {
             const item = this.items.find((i) => i.kind === "user" && i.uuid === m.uuid);
             if (item?.kind === "user") item.queued = false;
@@ -544,6 +564,7 @@ export class LiveSession {
           if (m.subtype !== "success") this.#push({ kind: "note", text: m.subtype === "error_during_execution" ? "Stopped." : `Stopped: ${m.subtype}` });
           else if (m.is_error) this.#push({ kind: "note", text: m.result });
           this.#setWork(this.work.filter((w) => w.background));
+          this.#over = true;
           this.#setBusy(this.#queued.size > 0);
           void this.#readMeter();
         }
@@ -603,7 +624,7 @@ export class LiveSession {
         .then((u) => put({ cost: u.session.total_cost_usd, ...(u.rate_limits ? { fiveHour: limit(u.rate_limits.five_hour), sevenDay: limit(u.rate_limits.seven_day) } : {}) })),
     ]);
   }
-  #push(item: Item): void { if (item.kind === "text") { this.answeredAt = Date.now(); this.#line = statusLine(item.text) || this.#line; } this.items.push(item); this.#emit({ type: "item", item }); }
+  #push(item: Item): void { if (item.kind === "text" || item.kind === "user") item.at ??= Date.now(); if (item.kind === "text") { this.answeredAt = Date.now(); this.#line = statusLine(item.text) || this.#line; } this.items.push(item); this.#emit({ type: "item", item }); }
   #suggest(text: string): void { if (this.suggestion !== text) { this.suggestion = text; this.#emit({ type: "suggestion", text }); } }
   #setBusy(busy: boolean): void { if (busy) this.#suggest(""); if (this.busy !== busy) { this.busy = busy; this.#emitStatus(); } }
   #emitPending(): void { this.#emit({ type: "pending", pending: this.pending }); this.#emitStatus(); }

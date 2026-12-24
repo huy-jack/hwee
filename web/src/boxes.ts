@@ -6,6 +6,7 @@ export type Box = {
   isEmpty: () => boolean;
   /** Files are in it. */ isBusy: () => boolean;
   /** After sending: no text and no files. */ clear: () => void;
+  /** After you changed its list of files. */ redraw: () => void;
   /** Fits the height again. */ grow: () => void;
   /** On a phone: one line again. */ shrink?: () => void;
   /** The key you hold to speak. "start" gives false when it cannot start now. "send" and "keep" end it with its words, "drop" without them. */ hold: (how: "start" | "send" | "keep" | "drop") => boolean;

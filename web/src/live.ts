@@ -1,10 +1,11 @@
 import { call, readChanges, refreshList } from "./api.ts";
 import { boxes } from "./boxes.ts";
-import { isNear, keepPlace, toBottom } from "./layout.tsx";
+import { isNear, keepPlace, toBottom, toFirstNew } from "./layout.tsx";
 import { dialog, fine, isLogin, store } from "./lib.ts";
-import { addItem, delivered, emptyLog, endSteps, joinEarlier, shellEnded } from "./log.ts";
+import { addItem, delivered, emptyLog, endSteps, joinEarlier, shellEnded, without } from "./log.ts";
 import { isOpen, savedRemarks } from "./remarks.tsx";
-import { get, isCurrent, newKey, prNumbers, setNow, setView, toast, withView, type View } from "./state.ts";
+import { get, isCurrent, lastSeen, newKey, prNumbers, sawUntil, setNow, setView, toast, withView, type View } from "./state.ts";
+import { firstNew } from "./text.ts";
 import type { Item, StreamEvent, Pr } from "./types.ts";
 
 /** The connection of the session on the screen: the server sends everything that happens in it. */
@@ -57,21 +58,24 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
       setView({ session: e.session }); // the items below need its folder
       const goesOn = isNear() ? null : goOn(log, e.items);
       known = goesOn ? [...known, ...goesOn.fresh] : e.items;
+      const next = settle(goesOn ? goesOn.log : e.items.reduce(addItem, emptyLog()), e.session.status), fresh = firstNew(next.blocks, v.readTo)?.key;
       setNow(withView({
+        firstNew: fresh ?? (goesOn ? v.firstNew : 0),
         ...(goesOn ? {} : { visit: newKey(), past: null }), lost: false, mode: e.mode ?? v.mode, model: e.model ?? "default", effort: e.effort ?? "", halted: e.halted ?? null, pending: e.pending, partial: e.partial, work: e.work, todos: e.todos, meter: e.meter ?? null, suggestion: e.suggestion ?? "",
-        log: settle(goesOn ? goesOn.log : e.items.reduce(addItem, emptyLog()), e.session.status),
+        log: next,
       }));
       if (!had) focusBox();
-      if (!goesOn) { toBottom(true); void findPast(e.items); }
+      if (!goesOn) { if (fresh) toFirstNew(); else toBottom(true); void findPast(e.items); }
+      saw(e.items);
       void loadSums(); warnUsage(); return;
     }
-    case "item": known.push(e.item); return follow({ log: addItem(log, e.item), ...(e.item.kind === "text" ? { partial: "" } : {}) });
+    case "item": known.push(e.item); saw([e.item]); return follow({ log: addItem(log, e.item), ...(e.item.kind === "user" ? { firstNew: 0 } : {}), ...(e.item.kind === "text" ? { partial: "" } : {}) });
     case "shell": return follow({ log: shellEnded(log, e.id, e.output, e.failed) });
     case "work": return follow({ work: e.work });
     case "todos": return follow({ todos: e.todos });
     case "meter": setView({ meter: e.meter }); return warnUsage();
     case "suggestion": return setView({ suggestion: e.text });
-    case "pending": return setView({ pending: e.pending });
+    case "pending": return follow({ pending: e.pending }); // the end of the answer stays above the question
     case "status": {
       if (e.status === "idle" && v.session!.status === "busy") void loadSums();
       const session = { ...v.session!, status: e.status, title: e.title || v.session!.title, cwd: e.cwd || v.session!.cwd };
@@ -79,9 +83,16 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
       return void refreshList();
     }
     case "delivered": return setView({ log: delivered(log, e.uuid) });
+    case "takenback": known = known.filter((i) => i.kind !== "user" || i.uuid !== e.uuid); return setView({ log: without(log, e.uuid) });
     case "moved": return location.replace(`#/s/${get().profile}/${e.id}`);
     case "closed": connect(); return void refreshList();
   }
+}
+/** These are on the screen, and you look at it. */
+function saw(items: Item[]) {
+  const v = get().view!, at = Math.max(v.readTo, ...items.map((i) => (i.kind === "text" && i.at) || 0));
+  if (document.hidden || at === v.readTo) return;
+  setView({ readTo: at }); sawUntil(v.id, at);
 }
 /** The session just opened, so you can type at once. Not on a phone: there it would open the keyboard. Not when you are at work in another place. */
 function focusBox() {
@@ -145,5 +156,5 @@ function warnUsage() {
 }
 export const say = (text: string) => { const { view, profile } = get(); return call(`/api/sessions/${view!.id}/message`, { profile, mode: view!.mode, text }); };
 export function openView(id: string): Partial<ReturnType<typeof get>> {
-  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", past: null, sum: undefined, prs: null, remarks: savedRemarks(id), files: [] } };
+  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, prs: null, remarks: savedRemarks(id), files: [] } };
 }

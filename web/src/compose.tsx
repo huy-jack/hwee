@@ -71,7 +71,7 @@ export function MessageBox({ name, first, placeholder, hint, label, where, files
 
   const own = useRef<Box>(null);
   useLayoutEffect(() => { text.current!.value = first; }, []);
-  useLayoutEffect(() => { own.current = { text: text.current!, take, changed, grow, shrink, hold, hush: voice.drop, isEmpty: () => !text.current!.value && !files.length, isBusy: () => files.length > 0, clear: () => { askMoved(); /* a second press of the keys that sent it must not answer a request */ files.length = 0; text.current!.value = ""; onText(""); flushSync(() => { setValue(""); setFilesTurn(newKey()); }); } }; boxes[name] = own.current; });
+  useLayoutEffect(() => { own.current = { text: text.current!, take, changed, redraw, grow, shrink, hold, hush: voice.drop, isEmpty: () => !text.current!.value && !files.length, isBusy: () => files.length > 0, clear: () => { askMoved(); /* a second press of the keys that sent it must not answer a request */ files.length = 0; text.current!.value = ""; onText(""); flushSync(() => { setValue(""); setFilesTurn(newKey()); }); } }; boxes[name] = own.current; });
   useLayoutEffect(() => () => { if (boxes[name] === own.current) boxes[name] = null; }, [name]);
   useLayoutEffect(grow, [value, filesTurn, fit, talking]);
 

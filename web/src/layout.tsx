@@ -12,6 +12,12 @@ export function toBottom(now = false) {
   if (now) requestAnimationFrame(() => { l.scrollTop = l.scrollHeight; });
 }
 
+/** To the mark above the first new part. When all of it fits on the screen, this is the end. */
+export function toFirstNew() {
+  const l = log(), go = () => { const mark = $("#log > .since"); if (mark) l.scrollTop += mark.getBoundingClientRect().top - l.getBoundingClientRect().top - 12; else l.scrollTop = l.scrollHeight; };
+  go(); requestAnimationFrame(go);
+}
+
 /** Draws more above what you read, and what you read stays at its place. Safari does not do this by itself. */
 export function keepPlace(draw: () => void) {
   const l = log(), top = l.getBoundingClientRect().top, node = [...l.children].find((n) => !n.classList.contains("earlier") && n.getBoundingClientRect().bottom > top), was = node?.getBoundingClientRect().top;

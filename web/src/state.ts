@@ -17,6 +17,7 @@ export type View = {
   halted: Halted; pending: Pending[]; work: Work[]; todos: Todo[]; meter: Meter | null;
   /** What you may want to write next. Empty: no idea. */ suggestion: string;
   log: Log; partial: string;
+  /** Until when you read this session here. */ readTo: number; /** The first block that came after that. 0: none. */ firstNew: number;
   /** What is before the conversation on the screen. Null: nothing, or not asked yet. */ past: Past | null;
   /** Changed files. Undefined: not asked yet. Null: none. */ sum: { files: number; plus: number; minus: number } | null | undefined;
   prs: Pr[] | null;
@@ -80,14 +81,17 @@ export const hideToast = () => set({ toast: { ...state.toast, shown: false } });
 /* What this device has read. Everything from before its first visit counts as read. */
 const since = Number(store.get("seen:since", "")) || Date.now();
 store.set("seen:since", String(since));
-const lastSeen = (s: Session) => Math.max(since, state.seen[s.id] ?? 0);
+export const lastSeen = (s: { id: string }) => Math.max(since, state.seen[s.id] ?? 0);
 export const isOpen = (s: { id: string }) => state.view?.id === s.id;
 // The live time and the saved time of one answer can differ a little.
 export const isNew = (s: Session) => (s.status === "idle" || s.status === "stopped") && s.answeredAt > lastSeen(s) + 5000;
 export function markSeen() {
   const s = document.hidden ? null : state.sessions.find(isOpen);
-  if (!s || !(s.answeredAt > lastSeen(s))) return;
-  const seen = Object.fromEntries(Object.entries({ ...state.seen, [s.id]: s.answeredAt }).filter(([, t]) => t > Date.now() - 30 * 86_400_000));
+  if (s) sawUntil(s.id, s.answeredAt);
+}
+export function sawUntil(id: string, at: number) {
+  if (!(at > lastSeen({ id }))) return;
+  const seen = Object.fromEntries(Object.entries({ ...state.seen, [id]: at }).filter(([, t]) => t > Date.now() - 30 * 86_400_000));
   store.set("seen", JSON.stringify(seen)); set({ seen });
 }
 export const isPinned = (id: string) => state.pins.includes(id);

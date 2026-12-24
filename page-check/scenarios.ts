@@ -639,6 +639,62 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await line(0); await t.page.keyboard.type("Only this."); await t.click('.remark button:text-is("Send now")'); await t.settle(300); await t.snap("sent-one");
     t.check(says().at(-1)!.includes("Only this.") && !says().at(-1)!.includes("My comments"), "one comment goes alone"); t.check(await t.page.locator(".remark").count() === 0, "its box is closed");
   },
+  /** You come back to a session: the page opens at the first thing that you have not read. */
+  async comeback(t) {
+    const long = (n: number, at: number, more = 14): Item => ({ kind: "text", uuid: `c${n}`, at, text: `## Answer ${n}\n\n${Array.from({ length: more }, (_, i) => `Part ${i + 1}. ${"The checkout asks the payment service first. ".repeat(4)}`).join("\n\n")}` });
+    const you = (text: string, at: number): Item => ({ kind: "user", text, uuid: text, at }), T = data.NOW - 600_000, old: Item[] = [you("Question 1", T - 90_000), long(1, T)];
+    const end = () => t.page.evaluate(() => { const l = document.querySelector("#log")!; return l.scrollHeight - l.scrollTop - l.clientHeight < 3; }), marks = () => t.page.locator(".since").count();
+    const top = () => t.page.evaluate(() => Math.round(document.querySelector(".since")!.getBoundingClientRect().top - document.querySelector("#log")!.getBoundingClientRect().top));
+    const away = async (then: () => void) => { for (const hidden of [true, false]) { await t.page.evaluate((h) => { Object.defineProperty(document, "hidden", { value: h, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, hidden); if (hidden) then(); await t.settle(300); } };
+    await t.page.addInitScript(([id, at]) => { if (!localStorage.getItem("seen")) { localStorage.setItem("seen:since", "1"); localStorage.setItem("seen", JSON.stringify({ [id]: at })); } }, [ID.idle, T] as const);
+    t.fx.get(ID.idle).answeredAt = T;
+    t.fx.snapshot[ID.idle] = { items: old }; await t.go(session(ID.idle)); t.check(await end() && (await marks()) === 0, "nothing new: the page opens at the end");
+    // You left, and the page was closed.
+    t.fx.snapshot[ID.idle] = { items: [...old, you("Question 2", T + 1000), long(2, T + 60_000)] }; t.fx.get(ID.idle).answeredAt = T + 60_000; await t.go("#/"); await t.go(session(ID.idle));
+    t.check((await marks()) === 1 && Math.abs((await top()) - 12) <= 2, `the first new part is at the top, not at ${await top()}`); t.check(await t.page.locator(".since + .md", { hasText: "Answer 2" }).count() === 1, "the mark is right above it"); await t.snap("new");
+    await t.go("#/"); await t.go(session(ID.idle)); t.check(await end() && (await marks()) === 0, "read once, it is not new any more");
+    // You look at another app, and the session stays open.
+    const more = [...old, you("Question 2", T + 1000), long(2, T + 60_000), you("Question 3", T + 70_000), long(3, T + 120_000)];
+    await away(() => { t.fx.snapshot[ID.idle] = { items: more }; t.fx.send(ID.idle, ...more.slice(-2).map((item) => ({ type: "item", item }))); });
+    t.check((await marks()) === 1 && Math.abs((await top()) - 12) <= 2 && await t.page.locator(".since + .md", { hasText: "Answer 3" }).count() === 1, "the same after another app"); await t.snap("other-app");
+    // A short answer fits, so you see the end as before.
+    await t.page.evaluate(() => { const l = document.querySelector("#log")!; l.scrollTop = l.scrollHeight; }); await away(() => { t.fx.snapshot[ID.idle] = { items: [...more, long(4, T + 180_000, 1)] }; }); t.check(await end() && (await marks()) === 1, "a short answer: the end is on the screen"); await t.snap("short");
+    t.fx.send(ID.idle, { type: "item", item: you("Thanks", T + 200_000) }); await t.settle(); t.check((await marks()) === 0, "your next message takes the mark away");
+  },
+  /** A message that Claude has not read: change it or take it back. */
+  async takeback(t) {
+    const waits = (uuid: string, text: string): Item => ({ kind: "user", text, uuid, queued: true }), address = `POST /api/sessions/${ID.idle}/takeback`, value = () => t.page.locator(box).inputValue(), press = (name: string) => t.page.locator(`.waiting button:text-is("${name}")`).first().click();
+    const file = '@"/home/me/.local/share/hwee/files/0a1b2c3d/log.txt"', thumb = `data:image/png;base64,${data.PNG.toString("base64")}`;
+    t.fx.snapshot[ID.idle] = { items: [{ kind: "user", text: "Start", uuid: "u0" }, waits("u1", `Also test the empty kart\n${file}`), waits("u2", "And the full one")] };
+    t.fx.on.set(address, (b: any) => { t.fx.send(ID.idle, { type: "takenback", uuid: b.uuid }); return { photos: b.uuid === "u1" ? [{ data: "/9j/AAAA", thumb }] : [] }; });
+    await t.go(session(ID.idle)); await t.snap("queued"); t.check(await t.page.locator(".waiting").count() === 2, "only a message that waits has the buttons");
+    await type(t, box, "Written since then"); await press("Edit"); await t.settle(); await t.snap("edit");
+    t.check(await value() === "Also test the empty kart\n\nWritten since then", `the text is back, and nothing is lost: ${await value()}`); t.check(await t.page.locator("#foot .photos button").count() === 2, "its file and its photo are back too"); t.check(await t.page.locator(".user").count() === 2, "it left the conversation");
+    await t.page.locator(box).fill("Also test the empty cart"); await t.click('#act [type="submit"]'); const out = t.fx.log.findLast((l) => /\/message /.test(l))!; t.check(out.includes("empty cart") && out.includes("0a1b2c3d/log.txt") && out.includes("/9j/AAAA"), "sent again with both");
+    await press("Cancel"); await t.settle(); t.check(await t.page.locator(".waiting").count() === 0 && await value() === "", "taken back, and the box stays empty");
+    t.fx.fail(address, "Too late: Claude has read this message already."); t.fx.send(ID.idle, { type: "item", item: waits("u3", "One more") }); await t.settle(); await press("Edit"); await t.settle(); await t.snap("late"); t.check(await value() === "" && await t.page.locator(".user").count() === 2, "too late: the message stays where it is"); t.check((await t.page.locator("#toast").textContent())!.includes("Too late"), "and the page says why");
+  },
+  /** A question makes room for the conversation. */
+  async askfold(t) {
+    await t.go(session(ID.bash)); t.fx.send(ID.bash, { type: "pending", pending: [data.question] }); await t.settle(800);
+    const high = () => t.page.evaluate(() => document.querySelector("#log")!.clientHeight), was = await high(), answers = () => t.fx.log.filter((l) => /\/answer /.test(l)).length; await t.snap("open");
+    await t.page.locator('#foot .ask label:has-text("Green")').click(); await t.click(".fold"); await t.snap("folded"); t.check(await high() > was + 100, `the conversation gets the room: ${was} to ${await high()}`); t.check((await t.page.locator(".fold").textContent())!.includes("Which colour?"), "one line says what it asks");
+    if (!t.phone) { await t.page.locator(box).focus(); await t.key("Control+Enter"); t.check(answers() === 0 && await t.page.locator("#foot .shut").count() === 0, "the key first shows the question"); } else await t.click(".fold");
+    t.check(await t.page.locator('#foot .ask input[value="Green"]').isChecked(), "your choice is still there"); await t.snap("open-again");
+    t.fx.on.set(`GET /api/sessions/${ID.question}/pending`, { pending: [data.question] }); await t.go("#/"); await t.page.locator(`${row(ID.question)} button:text-is("Answer")`).click(); await t.settle(); t.check(await t.page.locator("#dialog .ask").count() === 1 && await t.page.locator("#dialog .fold").count() === 0, "over the list there is nothing to make room for");
+  },
+  /** Reply to a part of an answer. */
+  async quote(t) {
+    t.fx.snapshot[ID.idle] = { items: [{ kind: "user", text: "Give me ideas", uuid: "u" }, { kind: "text", uuid: "a", text: "Two ideas:\n\n1. **Open** at the first new line.\n2. Cancel a message.\n\n```js\nlet a = 1;\n```" }] };
+    const choose = async (from: string, to = from, word = "") => { await t.page.evaluate(([a, b, w]) => { const s = getSelection()!, x = document.querySelector(a)!, y = document.querySelector(b)!; s.removeAllRanges(); const r = document.createRange(); if (w) { const n = x.lastChild as Text, at = n.data.indexOf(w); r.setStart(n, at); r.setEnd(n, at + w.length); } else { r.setStart(x, 0); r.setEnd(y, y.childNodes.length); } s.addRange(r); }, [from, to, word]); await t.settle(400); };
+    const button = t.page.locator("#quote button"), value = () => t.page.locator(box).inputValue();
+    await t.go(session(ID.idle)); t.check(await button.count() === 0, "no button without a choice");
+    await choose("#log li:first-child"); await t.snap("chosen"); const at = (await button.boundingBox())!; t.check(at.x >= 0 && at.x + at.width <= t.size.width && at.y > 0 && at.y + at.height < t.size.height, "the button is on the screen");
+    await button.click(); await t.settle(); await t.snap("quoted"); t.check(await value() === "> Open at the first new line.\n\n", `the quote is in the box: ${JSON.stringify(await value())}`); t.check(await button.count() === 0 && await t.page.locator(box).evaluate((n) => n === document.activeElement), "you write on at once");
+    await t.page.keyboard.type("Yes."); await choose("#log li:last-child", undefined, "message"); await button.click(); await t.settle();
+    t.check(await value() === `> Open at the first new line.\n\nYes.\n\n> ${t.phone ? "Cancel a message." : "message"}\n\n`, `the second one goes under it, and a long press on a phone takes the whole line: ${JSON.stringify(await value())}`); await t.snap("two");
+    await choose("#log .user"); t.check(await button.count() === 0, "not for your own message"); await choose("#log .user", "#log li"); t.check(await button.count() === 0, "and not for both together");
+  },
   /** The page has only the end of a long conversation. */
   async earlier(t) {
     const text = (n: number): Item => ({ kind: "text", uuid: `x${n}`, text: `Answer ${n}. ${"One more line of text for this answer. ".repeat(6)}` }), tool = (id: string): Item => ({ kind: "tool", id, name: "Read", summary: `src/${id}.ts`, detail: id }), result = (id: string): Item => ({ kind: "result", id, text: `out of ${id}`, error: false });
