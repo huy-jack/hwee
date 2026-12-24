@@ -20,6 +20,7 @@
     "shots": "node page-check/shots.ts",
     "package": "node scripts/pack.ts",
     "release": "node scripts/release.ts",
+    "release:key": "node scripts/release-key.ts",
     "compare:page": "node page-check/run.ts"
   },
   "dependencies": {

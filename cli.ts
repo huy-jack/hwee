@@ -12,8 +12,10 @@ import { BUILD, withNode } from "./src/part.ts";
 import { gb } from "./src/health.ts";
 import { measureMac } from "./src/mac.ts";
 import { DIR, HOME, LINUX, OS } from "./src/paths.ts";
+import { clearWork, foundRelease, HOMEDIR, isAlive, lastJob, prepare, renewCommand, runNew, saveJob, STOPS_SESSIONS, UPDATE_UNIT, usedBy, wasBad, WENT_BACK, type Job, type Live } from "./src/job.ts";
 import { FILE, foundDirs, NORMAL_DIR, profileIds, profiles } from "./src/profile.ts";
 import { checkProfile, loginCommand, saveProfile } from "./src/profiles.ts";
+import { isHigher, urlOf as releaseUrl } from "./src/release.ts";
 import { claudeBin } from "./src/sessions.ts";
 import { settings } from "./src/settings.ts";
 import { LINK, socketAt } from "./src/socket.ts";
@@ -37,15 +39,17 @@ ${LINUX ? `  hwee update      Put the version of this command live
 ` : ""}
   init and start:  --host <address>  --port <number>
   init:            --yes   use the normal answers; the password comes from standard input
+  start:           --older   also when your last update from the page is newer than this command
   voice:           v3 or small, for one of the two models${LINUX ? `
-  update:          --sessions   also when open sessions stop for a moment` : ""}`;
+  update:          --sessions   also when open sessions stop for a moment
+                   --older      also to an older version than the one that runs` : ""}`;
 
 const ROOT = import.meta.dirname;
 /** The folder of the npm package, with its own node_modules. */
 const PACKAGE = dirname(ROOT);
-const HOMEDIR = `${HOME}/.local/share/hwee`, VERSIONS = join(HOMEDIR, "versions"), CURRENT = join(HOMEDIR, "current");
+const VERSIONS = join(HOMEDIR, "versions"), CURRENT = join(HOMEDIR, "current"), LIVES = join(HOMEDIR, "live.json");
 const UNITS = `${process.env.XDG_CONFIG_HOME || `${HOME}/.config`}/systemd/user`, PASSWORD = join(DIR, "password");
-class Stop extends Error {}
+class Stop extends Error { code: number; constructor(text: string, code = 1) { super(text); this.code = code; } }
 const say = (text = "") => console.log(text), ok = (text: string) => say(`  ok    ${text}`), bad = (text: string) => say(`  !!    ${text}`);
 type Where = { host: string; port: number };
 const saved = (): Where => ({ host: "127.0.0.1", port: 5197, ...readState<Partial<Where>>("server.json", {}) });
@@ -56,7 +60,7 @@ const hasSystemd = () => LINUX && works("systemctl", ["--user", "show", "-p", "V
 const isActive = (unit: string) => works("systemctl", ["--user", "-q", "is-active", unit]);
 
 const { positionals: [does = "help", ...rest], values: flags } = (() => {
-  try { return parseArgs({ allowPositionals: true, options: { host: { type: "string" }, port: { type: "string" }, yes: { type: "boolean" }, sessions: { type: "boolean" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" } } }); }
+  try { return parseArgs({ allowPositionals: true, options: { host: { type: "string" }, port: { type: "string" }, yes: { type: "boolean" }, sessions: { type: "boolean" }, older: { type: "boolean" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" } } }); }
   catch (e) { console.error(`${(e as Error).message}\n\n${HELP}`); process.exit(2); }
 })();
 
@@ -107,11 +111,14 @@ function needs(): void {
 }
 const isFree = (w: Where) => new Promise<boolean>((done) => { const s = createServer().once("error", () => done(false)).listen(w.port, w.host, () => s.close(() => done(true))); });
 const answers = (w: Where) => fetch(urlOf(w), { signal: AbortSignal.timeout(3_000) }).then((r) => r.status === 200, () => false);
-/** The name of the version of the session service that runs. */
-const livePart = (w: Where) => new Promise<string>((done) => {
-  const req = request({ socketPath: socketAt(DIR, w.port), path: "/live", headers: { "x-link": LINK }, timeout: 5_000 }, (res) => { let text = ""; res.setEncoding("utf8").on("data", (d) => { text += d; }).on("end", () => { try { done(JSON.parse(text).part ?? ""); } catch { done(""); } }); });
-  req.on("error", () => done("")).on("timeout", () => req.destroy()).end();
+/** What the session service says about itself. Null: it does not answer. */
+const asksLive = (w: Where) => new Promise<{ part?: string; started?: number; sessions?: unknown[] } | null>((done) => {
+  const req = request({ socketPath: socketAt(DIR, w.port), path: "/live", headers: { "x-link": LINK }, timeout: 5_000 }, (res) => { let text = ""; res.setEncoding("utf8").on("data", (d) => { text += d; }).on("end", () => { try { done(JSON.parse(text)); } catch { done(null); } }); });
+  req.on("error", () => done(null)).on("timeout", () => req.destroy()).end();
 });
+/** The name of the version of the session service that runs. */
+const livePart = async (w: Where): Promise<string> => (await asksLive(w))?.part ?? "";
+const openCount = async (w: Where): Promise<number> => (await asksLive(w))?.sessions?.length ?? -1;
 async function doctor(): Promise<boolean> {
   let fine = true;
   const check = (good: boolean, yes: string, no: string, must = true) => { if (good) ok(yes); else { bad(no); if (must) fine = false; } };
@@ -159,15 +166,23 @@ function putVersion(): string {
   const half = `${to}.new`;
   mkdirSync(VERSIONS, { recursive: true, mode: 0o700 }); rmSync(half, { recursive: true, force: true });
   cpSync(PACKAGE, half, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
-  rmSync(to, { recursive: true, force: true }); renameSync(half, to);
+  moveIn(half, to);
   return to;
+}
+/** Puts a complete version in its place. A session service can still run from the folder that is there, so that one goes away last. */
+function moveIn(from: string, to: string): void {
+  const old = `${to}.old`;
+  rmSync(old, { recursive: true, force: true }); if (existsSync(to)) renameSync(to, old);
+  renameSync(from, to); rmSync(old, { recursive: true, force: true });
 }
 const currentVersion = (): string | null => { try { return resolve(HOMEDIR, readlinkSync(CURRENT)); } catch { return null; } };
 /** In one step: there is no moment without a version. */
 function point(to: string): void {
   const next = `${CURRENT}.new`;
   rmSync(next, { force: true }); symlinkSync(to, next); renameSync(next, CURRENT);
+  writeFileSync(LIVES, JSON.stringify([...lives(), { version: basename(to), at: Date.now() }].slice(-50)));
 }
+const lives = (): Live[] => { try { return JSON.parse(readFileSync(LIVES, "utf8")); } catch { return []; } };
 const unitFiles = (w: Where) => units({ app: join(CURRENT, "app"), node: process.execPath, path: process.env.PATH ?? "", dir: DIR, ...w });
 const readUnits = () => Object.fromEntries([PAGE, SESSIONS, RECORDER, SLICE].map((n) => [n, existsSync(join(UNITS, n)) ? readFileSync(join(UNITS, n), "utf8") : null]));
 function writeUnits(files: Record<string, string | null>): void {
@@ -179,6 +194,7 @@ async function isLive(w: Where, part: string): Promise<boolean> {
   for (let i = 0; i < 40; i++) { if (await answers(w) && await livePart(w) === part) return true; await new Promise((r) => setTimeout(r, 500)); }
   return false;
 }
+const versionOf = (app: string): string => JSON.parse(readFileSync(join(app, "build.json"), "utf8")).version;
 const partOf = (version: string) => withNode(JSON.parse(readFileSync(join(version, "app/build.json"), "utf8")).part);
 /** The service of the app under its old name uses the same settings, so the two must never run together. */
 function refuseOld(): void {
@@ -231,23 +247,36 @@ async function init(): Promise<void> {
 const ON_LINUX = "On a Mac, Hwee runs only while hwee start runs, so there is nothing to set up or remove.";
 async function update(): Promise<void> {
   needs(); refuseOld();
-  if (!LINUX) throw new Stop(`${ON_LINUX} For a new version: stop it with Ctrl+C, install the new file with npm install -g, and run hwee start again.`);
+  if (!LINUX) throw new Stop(`${ON_LINUX} For a new version: use Settings, Updates on the page. Or stop it with Ctrl+C, install the new file with npm install -g, and run hwee start again.`);
   if (!existsSync(join(UNITS, PAGE))) throw new Stop("Hwee is not set up yet. Run: hwee init");
+  if (!process.env.HWEE_JOB && isActive(UPDATE_UNIT)) throw new Stop("An update from the page runs now. Wait until it ends.");
+  const live = currentVersion();
+  if (BUILD && live && !flags.older && isHigher(basename(live), BUILD.version)) throw new Stop(`${basename(live)} runs, and this command is older: ${BUILD.version}. Nothing changed. To go back to the older one: hwee update --older`);
   const w = saved(), was = currentVersion(), old = readUnits(), to = putVersion(), next = unitFiles(w), part = partOf(to);
   if (!was || !existsSync(join(was, "app/build.json"))) throw new Stop("The version that runs was not found. Run hwee uninstall, then hwee init. Your settings stay.");
   const stops = await livePart(w) !== part || old[SESSIONS] !== next[SESSIONS];
-  if (stops && !flags.sessions) throw new Stop("This update restarts your open sessions. They open again by themselves; one that works waits for your Continue. Nothing changed yet. To go on: hwee update --sessions");
+  // Without your yes, only when none is open. Asked once more when the page is off, because then nobody can open one.
+  if (stops && !flags.sessions) {
+    const refuse = async () => { if ((await openCount(w)) !== 0) throw new Stop("This update restarts your open sessions. They open again by themselves; one that works waits for your Continue. Nothing changed yet. To go on: hwee update --sessions", STOPS_SESSIONS); };
+    await refuse(); await ctl("stop", PAGE);
+    try { await refuse(); } catch (e) { await ctl("start", PAGE).catch(() => bad(`The page did not start again. Run: systemctl --user start ${PAGE}`)); throw e; }
+  }
   const restart = async () => { await ctl("daemon-reload"); if (stops) { await ctl("stop", PAGE); await ctl("restart", SESSIONS); await ctl("start", PAGE); } else await ctl("restart", PAGE); if (isActive(RECORDER)) await ctl("restart", RECORDER); };
-  point(to); writeUnits(next);
+  const tries = (does: () => void) => { try { does(); } catch (e) { bad((e as Error).message.split("\n")[0]); } };
+  try { point(to); writeUnits(next); } catch (e) {
+    tries(() => point(was)); tries(() => writeUnits(old)); await ctl("start", PAGE).catch(() => {});
+    throw new Stop(`The new version could not be put in place: ${(e as Error).message.split("\n")[0]} ${basename(was)} still runs.`);
+  }
   let good = false;
   try { await restart(); good = await isLive(w, part); } catch (e) { bad((e as Error).message.split("\n")[0]); }
   if (!good) {
     say("The new version does not answer. Going back.");
-    point(was); writeUnits(old); await restart().catch((e: Error) => bad(e.message.split("\n")[0]));
-    throw new Stop(await isLive(w, partOf(was)) ? `Went back to ${basename(was)}. It answers.` : `Went back to ${basename(was)}, but it does not answer. Look at: journalctl --user -u ${PAGE} -n 50`);
+    tries(() => point(was)); tries(() => writeUnits(old)); await restart().catch((e: Error) => bad(e.message.split("\n")[0]));
+    throw new Stop(await isLive(w, partOf(was)) ? `Went back to ${basename(was)}. It answers.` : `Went back to ${basename(was)}, but it does not answer. Look at: journalctl --user -u ${PAGE} -n 50`, WENT_BACK);
   }
-  // This one and the one before stay.
-  for (const v of readdirSync(VERSIONS)) if (![basename(to), basename(was)].includes(v)) rmSync(join(VERSIONS, v), { recursive: true, force: true });
+  // This one and the one before stay, and the one that the session service still runs from: it needs its files for each new session.
+  const host = await asksLive(w), all = readdirSync(VERSIONS), keep = [basename(to), basename(was), ...usedBy(host?.started ?? 0, lives(), all.filter((v) => { try { return partOf(join(VERSIONS, v)) === part; } catch { return false; } }))];
+  for (const v of all) if (!keep.includes(v)) tries(() => rmSync(join(VERSIONS, v), { recursive: true, force: true }));
   say(`${basename(to)} is live.${stops ? "" : " Your sessions went on."}`);
 }
 
@@ -259,19 +288,85 @@ async function uninstall(): Promise<void> {
   // The slice stays: the app under its old name uses the same one.
   writeUnits({ [PAGE]: null, [SESSIONS]: null, [RECORDER]: null }); await ctl("daemon-reload");
   if (existsSync(CURRENT) && lstatSync(CURRENT).isSymbolicLink()) rmSync(CURRENT);
-  rmSync(VERSIONS, { recursive: true, force: true });
+  rmSync(VERSIONS, { recursive: true, force: true }); rmSync(LIVES, { force: true });
   say(`The services and the program files are gone. Your settings are still in ${DIR.replace(HOME, "~")}, and your Claude folders were not touched.\nThe command itself: npm uninstall -g ${NAME}`);
 }
 
+/** Starts the server of one version in this terminal. Gives the process, and its end. */
+function serve(app: string, w: Where) {
+  const child = spawn(process.execPath, [...(existsSync(join(DIR, "env")) ? [`--env-file=${join(DIR, "env")}`] : []), join(app, `server${BUILD ? ".js" : ".ts"}`)], { stdio: ["inherit", "inherit", "inherit", "ipc"], env: { ...process.env, DASHBOARD_HOST: w.host, DASHBOARD_PORT: String(w.port), DASHBOARD_SPLIT: "", DASHBOARD_STARTER: "1" } });
+  return { app, child, end: new Promise<number>((done) => child.on("exit", (code) => done(code ?? 1)).on("error", () => done(1))) };
+}
+/** The server and the sessions are one program here, so an update stops both. This program stays, and goes back when the new version does not answer. */
 async function start(): Promise<void> {
   needs();
   const w = where();
   if (!existsSync(PASSWORD)) { say("Choose a password for the page."); await setPassword(); }
   if (!(await isFree(w))) throw new Stop(`${urlOf(w)} cannot be used: another program has it, or this computer does not have the address.`);
+  // With services, the versions belong to them. Else an update from the page put them there. When it could not renew the command, this one is older than what ran last, so that one starts.
+  const alone = BUILD && !existsSync(join(UNITS, PAGE)) && !currentVersion(), last = lastJob();
+  const ran = last?.step === "done" ? last.version : last?.from; // a try that failed left the one before
+  const newer = alone && !flags.older && ran && existsSync(join(VERSIONS, ran, "app/build.json")) && isHigher(ran, BUILD!.version) ? ran : "";
+  // Another `hwee start` that did the update can still run, and uses them.
+  if (alone && !isAlive(last?.pid ?? 0)) { for (const v of existsSync(VERSIONS) ? readdirSync(VERSIONS) : []) if (v !== newer) rmSync(join(VERSIONS, v), { recursive: true, force: true }); clearWork(); }
+  if (newer) say(`Hwee ${newer} starts, from your last update. This command is still ${BUILD!.version}. To renew it: npm install -g ${releaseUrl(newer)}\nTo start ${BUILD!.version}: hwee start --older`);
   say(`Open ${urlOf(w)}. Ctrl+C stops it, and with it every session that is open in Hwee.`);
-  const file = join(ROOT, `server${BUILD ? ".js" : ".ts"}`), child = spawn(process.execPath, [...(existsSync(join(DIR, "env")) ? [`--env-file=${join(DIR, "env")}`] : []), file], { stdio: "inherit", env: { ...process.env, DASHBOARD_HOST: w.host, DASHBOARD_PORT: String(w.port), DASHBOARD_SPLIT: "" } });
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => child.kill(signal)); // SIGHUP: the window of the terminal was closed
-  process.exitCode = await new Promise<number>((done) => child.on("exit", (code) => done(code ?? 1)));
+  let now = serve(newer ? join(VERSIONS, newer, "app") : ROOT, w), stopped = false, swap: Promise<void> | null = null, quit = () => {};
+  const asked = new Promise<void>((done) => { quit = done; });
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stopped = true; now.child.kill(signal); quit(); }); // SIGHUP: the window of the terminal was closed
+  const isGood = (app: string) => Promise.race([isLive(w, partOf(dirname(app))), now.end.then(() => false)]);
+  const change = async (version: string, sessions: boolean): Promise<void> => {
+    const old = now, from = versionOf(old.app), job = begin(version, from);
+    try {
+      const r = foundRelease();
+      if (r?.version !== version) throw new Error("The new version was not found. Look again.");
+      say(`Loading Hwee ${version}. The page goes on until it is ready.`);
+      const { pkg, file } = await prepare(r, job.step), to = join(VERSIONS, version);
+      if (stopped) return;
+      if (!sessions && !(await Promise.race([new Promise<boolean>((done) => { old.child.on("message", (m: { free?: boolean }) => { if (typeof m?.free === "boolean") done(m.free); }); old.child.send({ free: true }); }), new Promise<boolean>((done) => setTimeout(done, 5_000, false))]))) throw new Error(OPENED);
+      if (stopped) return;
+      mkdirSync(VERSIONS, { recursive: true, mode: 0o700 }); moveIn(pkg, to);
+      job.step("switch"); old.child.kill("SIGTERM"); await old.end;
+      if (stopped) return;
+      now = serve(join(to, "app"), w); listen();
+      if (!(await isGood(now.app))) {
+        if (stopped) return;
+        say("The new version does not answer. Going back."); now.child.kill("SIGTERM"); const gone = setTimeout(() => now.child.kill("SIGKILL"), 10_000); await now.end; clearTimeout(gone);
+        if (stopped) return;
+        now = serve(old.app, w); listen();
+        return job.fail(`Hwee ${version} did not answer, so ${from} runs again.`, true);
+      }
+      job.step("command"); job.done(await renewCommand(version, file)); say(`Hwee ${version} is live.`);
+      if (!currentVersion()) for (const v of readdirSync(VERSIONS)) if (v !== version) rmSync(join(VERSIONS, v), { recursive: true, force: true });
+    } catch (e) { job.fail((e as Error).message); say(`The update did not work. ${(e as Error).message}`); }
+    finally { clearWork(); }
+  };
+  const listen = () => { now.child.on("message", (m: { update?: unknown; sessions?: unknown }) => { if (typeof m?.update === "string" && !swap) swap = change(m.update, m.sessions === true).finally(() => { swap = null; }); }); };
+  listen();
+  // An update ends the server too. Then the next one is there when it is ready.
+  for (;;) { const of = now, code = await of.end; if (swap) await Promise.race([swap, asked]); if (stopped) await now.end; if (stopped || of === now) process.exit(code); }
+}
+
+const OPENED = "This update restarts open sessions, and one was opened in between. Nothing changed. Look again.";
+/** Writes for the page how far an update is. */
+function begin(version: string, from: string) {
+  let j: Job = saveJob({ version, from, step: "download", text: "", bad: wasBad(version), at: Date.now(), pid: process.pid });
+  const put = (more: Partial<Job>) => { j = saveJob({ ...j, ...more, at: Date.now() }); };
+  return { step: (step: Job["step"]) => put({ step }), done: (text = "") => put({ step: "done", text, bad: false }), fail: (text: string, bad = false) => put({ step: "failed", text, bad: bad || j.bad }) };
+}
+/** The page starts this one in a systemd unit of its own: `hwee job <version>`. The new version puts itself live with its own `hwee update`, and that one also goes back. */
+async function job(): Promise<void> {
+  const [version = ""] = rest, r = foundRelease();
+  if (!r || r.version !== version) throw new Stop("The page of Hwee starts this command. Use: hwee update");
+  const j = begin(version, basename(currentVersion() ?? ""));
+  try {
+    const { pkg, file } = await prepare(r, j.step);
+    j.step("switch");
+    const { code, last } = await runNew(pkg, "update", ...(flags.sessions ? ["--sessions"] : []));
+    if (code) { j.fail(code === WENT_BACK ? `Hwee ${version} did not answer. ${last}` : code === STOPS_SESSIONS ? OPENED : last || "The new version could not start its update.", code === WENT_BACK); process.exitCode = 1; return; }
+    j.step("command"); j.done(await renewCommand(version, file));
+  } catch (e) { j.fail((e as Error).message); throw new Stop((e as Error).message); }
+  finally { clearWork(); }
 }
 
 async function status(): Promise<void> {
@@ -287,12 +382,13 @@ async function voice(): Promise<void> {
   if (!(await getVoices(voices))) process.exitCode = 1;
 }
 
-const DOES: Record<string, () => unknown> = { init, start, status, update, uninstall, voice, password: async () => { await setPassword(); say("The password is changed. It works at once."); }, doctor: async () => { if (!(await doctor())) process.exitCode = 1; }, help: () => say(HELP) };
+const DOES: Record<string, () => unknown> = { init, start, status, update, job, uninstall, voice, password: async () => { await setPassword(); say("The password is changed. It works at once."); }, doctor: async () => { if (!(await doctor())) process.exitCode = 1; }, help: () => say(HELP) };
 try {
   if (flags.version) say(BUILD?.version ?? "project folder");
   else if (flags.help || !Object.hasOwn(DOES, does)) { say(HELP); if (!flags.help) process.exitCode = 2; }
   else { if (does !== "help") { mkdirSync(DIR, { recursive: true, mode: 0o700 }); accessSync(DIR, constants.W_OK); } await DOES[does](); }
 } catch (e) {
-  if (!(e instanceof Stop)) throw e;
-  console.error(e.message); process.exitCode = 1;
+  // The page shows the last line of an update, so that must be the reason and not the end of a stack.
+  if (!(e instanceof Stop) && !process.env.HWEE_JOB) throw e;
+  console.error((e as Error).message); process.exitCode = e instanceof Stop ? e.code : 1;
 }

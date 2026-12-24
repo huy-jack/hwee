@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loads, type Build } from "../src/part.ts";
+import { unitPrint } from "../src/release.ts";
 import { privateWords } from "./private.ts";
 
 const ROOT = join(import.meta.dirname, ".."), OUT = join(ROOT, "out"), STAGE = join(OUT, "package"), APP = join(STAGE, "app");
@@ -35,7 +36,7 @@ mkdirSync(join(APP, "scripts")); cpSync(join(ROOT, "scripts/devmem"), join(APP, 
 // The same as long as nothing that runs the sessions changed: then an update does not stop them.
 const hash = createHash("sha256").update(pkg.dependencies[SERVER[0]]);
 for (const [file, text] of [...loads(join(ROOT, "host.ts"))].sort(([a], [b]) => (a < b ? -1 : 1))) hash.update(`\0${file.slice(ROOT.length)}\0${text}`);
-const build: Build = { version: pkg.version, date: new Date().toISOString().slice(0, 10), part: hash.digest("hex").slice(0, 12) };
+const build: Build & { unit: string } = { version: pkg.version, date: new Date().toISOString().slice(0, 10), part: hash.digest("hex").slice(0, 12), unit: unitPrint() };
 writeFileSync(join(APP, "build.json"), JSON.stringify(build));
 
 /** What is built into the page keeps its licence. A package without a licence file is named with its licence. */
@@ -56,8 +57,26 @@ writeFileSync(join(STAGE, "THIRD-PARTY.txt"), notices());
 cpSync(join(ROOT, "README.md"), join(STAGE, "README.md"));
 writeFileSync(join(STAGE, "package.json"), JSON.stringify({
   name: pkg.name, version: pkg.version, description: pkg.description, private: true, license: "UNLICENSED", type: "module", bin: { hwee: "app/hwee.js" }, os: ["darwin", "linux"], engines: pkg.engines,
-  dependencies: Object.fromEntries(SERVER.map((d) => [d, pkg.dependencies[d]])), files: ["app", "THIRD-PARTY.txt"],
+  dependencies: Object.fromEntries(SERVER.map((d) => [d, lock[`node_modules/${d}`].version])), files: ["app", "THIRD-PARTY.txt", "npm-shrinkwrap.json"],
 }, null, 2));
+/** The exact version and sum of every package below ours, taken from the tested lock file. The update job installs from it with `npm ci`. `npm install -g` reads such a list only for a package from npm's registry, so there only our own packages, with an exact version above, are the tested ones. */
+function shrinkwrap(): object {
+  const keep: Record<string, any> = {}, todo = SERVER.map((name) => ({ name, from: "", must: true }));
+  for (let one; (one = todo.pop()); ) {
+    let at = one.from, path = "";
+    for (;;) { path = `${at ? `${at}/` : ""}node_modules/${one.name}`; if (lock[path] || !at) break; at = at.includes("/node_modules/") ? at.slice(0, at.lastIndexOf("/node_modules/")) : ""; }
+    const is = lock[path];
+    if (!is) { if (one.must) throw new Error(`${one.name} is not in the lock file.`); continue; }
+    if (keep[path]) continue;
+    const { dev, devOptional, peer, ...rest } = is; keep[path] = rest;
+    const peers = is.peerDependenciesMeta ?? {};
+    for (const [deps, must] of [[is.dependencies, true], [is.optionalDependencies, false]] as const) for (const name of Object.keys({ ...deps })) todo.push({ name, from: path, must });
+    for (const name of Object.keys({ ...is.peerDependencies })) todo.push({ name, from: path, must: !peers[name]?.optional });
+  }
+  const { name, version, license, dependencies, engines, os, bin } = JSON.parse(readFileSync(join(STAGE, "package.json"), "utf8"));
+  return { name, version, lockfileVersion: 3, requires: true, packages: { "": { name, version, license, dependencies, bin, engines, os }, ...Object.fromEntries(Object.entries(keep).sort(([a], [b]) => (a < b ? -1 : 1))) } };
+}
+writeFileSync(join(STAGE, "npm-shrinkwrap.json"), JSON.stringify(shrinkwrap(), null, 1));
 const [made] = JSON.parse(execFileSync("npm", ["pack", "--json", "--pack-destination", OUT], { cwd: STAGE, encoding: "utf8" }));
 
 // The last look: a name from this computer must not go to somebody else.

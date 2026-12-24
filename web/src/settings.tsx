@@ -1,10 +1,10 @@
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import { attempt, call, loadSaved, message, saveSetting } from "./api.ts";
+import { attempt, call, loadSaved, saveSetting } from "./api.ts";
 import { useModels } from "./compose.tsx";
 import { GitDiff } from "./files.tsx";
 import { folderDialog } from "./folder.tsx";
 import { Icon } from "./icons.tsx";
-import { EFFORTS, fine, joined, KEY, MODES, store, type Options } from "./lib.ts";
+import { EFFORTS, fine, KEY, MODES, store, type Options } from "./lib.ts";
 import { Markdown } from "./markdown.tsx";
 import { Profiles } from "./profiles.tsx";
 import { endpointHere, Push } from "./push.tsx";
@@ -15,12 +15,13 @@ import { canTalk, listen, PHONE, talkKey, talkKeyName, talkSends } from "./talk.
 import { FIRST_KEY } from "./talkkey.ts";
 import type { Profile } from "./types.ts";
 import { Usage } from "./usage.tsx";
-import { Choice, confirmDialog, OptionList, Soft, useMedia } from "./ui.tsx";
+import { Choice, confirmDialog, OptionList, useMedia } from "./ui.tsx";
+import { Updates } from "./update.tsx";
 
 /* The settings page. A choice counts at once: there is no Save button. The look and the Enter key belong to this device, the rest to the server. */
 const SECTIONS: Record<string, [name: string, sign: string, note: string, part: () => ReactNode]> = {
   look: ["Look", "eye", "Theme, fonts and sizes", Look], profiles: ["Profiles", "plug", "Claude logins and their folders", Profiles], start: ["New sessions", "plus", "Folder, model and mode", Start], messages: ["Messages", "reply", "Enter key, speech and Run", Messages],
-  notifications: ["Notifications", "bell", "What you hear, and when", Notices], sessions: ["Sessions", "side", "Restart, idle time and more", Sessions], usage: ["Usage", "tokens", "Tokens for each session", Usage], security: ["Security and version", "default", "Password and devices", Security],
+  notifications: ["Notifications", "bell", "What you hear, and when", Notices], sessions: ["Sessions", "side", "Restart, idle time and more", Sessions], usage: ["Usage", "tokens", "Tokens for each session", Usage], updates: ["Updates", "install", "New versions of Hwee", () => <Updates />], security: ["Security", "default", "Password and devices", Security],
 };
 /** `at` is "" on the list of the sections, which only a phone shows alone. */
 export function SettingsPage({ at }: { at: string }) {
@@ -136,11 +137,7 @@ function Sessions() {
 
 /* ---------- security ---------- */
 function Security() {
-  const send = useRef<HTMLButtonElement>(null), out = useRef<HTMLButtonElement>(null), [version, setVersion] = useState("Loading…");
-  useEffect(() => {
-    const day = (t: string) => new Date(t).toLocaleDateString([], { dateStyle: "medium" }), moment = (t: number) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-    call<{ id: string; date: string; started: number }>("/api/version").then((v) => setVersion(joined(v.id && `Version ${v.id}`, v.date && `made ${day(v.date)}`, `running since ${moment(v.started)}`)), (e) => setVersion(message(e)));
-  }, []);
+  const send = useRef<HTMLButtonElement>(null), out = useRef<HTMLButtonElement>(null);
   const change = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget, [now, next] = [...form.querySelectorAll("input")].map((i) => i.value);
@@ -152,6 +149,5 @@ function Security() {
   return <>
     <h3>Password</h3><form className="set" onSubmit={change}><label>Current password<input type="password" required autoComplete="current-password" /></label><label>New password<small>At least 8 characters.</small><input type="password" required minLength={8} maxLength={200} autoComplete="new-password" /></label><div className="actions"><button ref={send} className="btn primary" type="submit">Change password</button></div></form>
     <h3>Devices</h3><div className="set"><small>Use this when a phone or a computer is lost.</small><div className="actions"><button ref={out} className="btn bad" type="button" onClick={logOut}>Log out all other devices</button></div></div>
-    <h3>Version</h3><Soft>{version}</Soft>
   </>;
 }

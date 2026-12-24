@@ -5,15 +5,18 @@
  *   --publish        the same for the release on GitHub
  * Everything is tested and built in a fresh clone of the commit, so a file that is only in your folder cannot hide a mistake.
  * Run it again after a stop, with the same number: it goes on where it was. What was tested is not tested again.
+ * `git config hwee.signkey <file>`: the key that signs a release, made once with `npm run release:key`. Without a signature no Hwee takes the update.
  * `git config hwee.ghconfig <folder>`: the login of gh that owns the repo, when it is not the normal one.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, createPrivateKey, sign } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
+import { KEYS } from "../src/release-key.ts";
+import { isHigher, openRelease, type Release } from "../src/release.ts";
 import { privateWords } from "./private.ts";
 
 class Stop extends Error {}
@@ -53,12 +56,6 @@ async function agree(question: string, flag: boolean | undefined, name: string):
   try { if (!/^y(es)?$/i.test((await io.question(`\n${question} [no] `)).trim())) throw new Stop("Stopped. Run it again with the same number to go on."); } finally { io.close(); }
 }
 
-/** Is `a` a higher number than `b`? */
-function isHigher(a: string, b: string): boolean {
-  const [x, y] = [a, b].map((v) => v.split(".").map(Number)), i = x.findIndex((n, k) => n !== y[k]);
-  return i >= 0 && x[i] > y[i];
-}
-
 async function main(): Promise<void> {
   const now = versionIn(readFileSync(join(ROOT, "package.json"), "utf8")), tag = `v${version}`, name = `hwee-${version}.tgz`;
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Stop(`Give the new number, for example: npm run release ${now.replace(/\d+$/, (n) => String(Number(n) + 1))}`);
@@ -71,6 +68,9 @@ async function main(): Promise<void> {
   if (git("branch", "--show-current") !== "main") throw new Stop("Go to the branch main first.");
   if (git("status", "--porcelain")) throw new Stop("There are changes that are not committed. Commit them first.");
   if (!setting("hwee.privatewords")) throw new Stop("The list of private words is not set: git config hwee.privatewords <file>");
+  if (!setting("hwee.signkey")) throw new Stop("There is no key to sign the release. Make one: npm run release:key");
+  if (!KEYS.length) throw new Stop("src/release-key.ts has no key, so no Hwee would trust this release. Make one: npm run release:key");
+  const key = createPrivateKey(readFileSync(setting("hwee.signkey")));
   const user = gh("api", "user", "--jq", ".login");
   if (user !== owner) throw new Stop(`gh is logged in as ${user}, but the repo belongs to ${owner}. Set the right login: git config hwee.ghconfig <folder>`);
   git("fetch", "--quiet", "--tags", "origin");
@@ -97,8 +97,9 @@ async function main(): Promise<void> {
   const commit = git("rev-parse", "HEAD"), file = join(KEEP, name);
 
   say("3. Test and build, in a fresh clone");
-  const tested = existsSync(DONE) ? JSON.parse(readFileSync(DONE, "utf8")) as { commit: string; sha: string } : null;
-  if (tested?.commit === commit && existsSync(file) && shaOf(readFileSync(file)) === tested.sha) say("  ok    this commit was tested and built before");
+  const tested = existsSync(DONE) ? JSON.parse(readFileSync(DONE, "utf8")) as { commit: string; sha: string; build: { part: string; unit: string } } : null;
+  let build = tested?.build;
+  if (build && tested?.commit === commit && existsSync(file) && shaOf(readFileSync(file)) === tested.sha) say("  ok    this commit was tested and built before");
   else {
     const temp = mkdtempSync(join(tmpdir(), "hwee-release-")), clone = join(temp, "hwee");
     try {
@@ -114,7 +115,8 @@ async function main(): Promise<void> {
       const made = readFileSync(join(clone, "out", name));
       rmSync(KEEP, { recursive: true, force: true }); mkdirSync(KEEP, { recursive: true });
       copyFileSync(join(clone, "out", name), file);
-      writeFileSync(DONE, JSON.stringify({ commit, sha: shaOf(made) }));
+      build = JSON.parse(readFileSync(join(clone, "out/package/app/build.json"), "utf8")) as { part: string; unit: string };
+      writeFileSync(DONE, JSON.stringify({ commit, sha: shaOf(made), build }));
     } finally { rmSync(temp, { recursive: true, force: true }); }
   }
   const sha = shaOf(readFileSync(file));
@@ -132,9 +134,13 @@ async function main(): Promise<void> {
   say("5. Release");
   say(notes.replace(/^/gm, "  | "));
   await agree(`Publish Hwee ${version} on ${where} with this text?`, flags.publish, "publish");
-  const text = join(KEEP, "notes.md");
+  const text = join(KEEP, "notes.md"), latest = join(KEEP, "latest.json"), engines = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).engines.node;
   writeFileSync(text, `${notes}\n`);
-  try { say(`  ok    ${gh("release", "create", tag, file, "--repo", where, "--target", commit, "--title", `Hwee ${version}`, "--notes-file", text)}`); }
+  // What the page of every Hwee reads. It is signed as text, so nothing about its form can change the result.
+  const signed = JSON.stringify({ version, date: new Date().toISOString(), size: statSync(file).size, sha256: sha, node: parseInt(engines.replace(/\D+/, "")), notes, part: build.part, unit: build.unit } satisfies Release);
+  writeFileSync(latest, JSON.stringify({ signed, signature: sign(null, Buffer.from(signed), key).toString("base64") }));
+  try { openRelease(readFileSync(latest, "utf8")); } catch (e) { throw new Stop(`The signature does not fit a key in src/release-key.ts. Nothing is published. ${(e as Error).message}`); }
+  try { say(`  ok    ${gh("release", "create", tag, file, latest, "--repo", where, "--target", commit, "--title", `Hwee ${version}`, "--notes-file", text)}`); }
   catch { throw new Stop(`GitHub did not make the release. The reason is above. Look if a part of it is there before you run this again: https://github.com/${where}/releases`); }
 
   say("6. Compare the public file");
@@ -145,8 +151,14 @@ async function main(): Promise<void> {
     got = await fetch(url, { signal: AbortSignal.timeout(60_000) }).then(async (r) => (r.ok ? shaOf(new Uint8Array(await r.arrayBuffer())) : `answer ${r.status}`), (e: Error) => e.message);
   }
   if (got !== sha) throw new Stop(`Hwee ${version} is public, but the file there is not the one from here (${got}). Look at it: ${url}`);
+  const wants = readFileSync(latest, "utf8"); let info = "";
+  for (let i = 0; i < 10 && info !== wants; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 3_000));
+    info = await fetch(`https://github.com/${where}/releases/latest/download/latest.json`, { signal: AbortSignal.timeout(60_000) }).then((r) => r.text(), () => "");
+  }
+  if (info !== wants) throw new Stop(`Hwee ${version} is public, but GitHub does not give its latest.json yet, so no Hwee sees the update. Look at it: https://github.com/${where}/releases/latest`);
   say("  ok    the same\n");
-  say(`Hwee ${version} is out. To run it on this computer:\n\n  npm install -g ${url}\n  hwee update`);
+  say(`Hwee ${version} is out. To run it on this computer: Settings, Updates on the page. Or:\n\n  npm install -g ${url}\n  hwee update`);
 }
 try { await main(); } catch (e) {
   if (!(e instanceof Stop)) throw e;

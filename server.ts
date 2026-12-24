@@ -25,6 +25,7 @@ import { DIR } from "./src/state.ts";
 import { readPage, sendFile } from "./src/static.ts";
 import { findTranscript } from "./src/transcript.ts";
 import { tokenUse } from "./src/tokens.ts";
+import { look, shownUpdate, skip, startUpdate, updateNow, watchUpdates } from "./src/update.ts";
 import { whoUses } from "./src/usage.ts";
 import { hear, isAwake, NO_MODEL, readSound, wake } from "./src/voice.ts";
 import { voiceFiles, type Voice } from "./src/voices.ts";
@@ -105,13 +106,14 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const profile = (findProfile(url.searchParams.get("profile")) ?? profiles()[0]).id;
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, problem: e.message }));
     const { sessions, errors } = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem);
-    return json(res, 200, { profile, profiles: shown(), sessions: await withBrowsers(sessions), errors, pins: pins(profile), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), ...can });
+    return json(res, 200, { profile, profiles: shown(), sessions: await withBrowsers(sessions), errors, pins: pins(profile), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
   }
   if (req.method === "GET" && url.pathname === "/api/folder") { const cwd = parseFolder(url.searchParams.get("cwd")); return json(res, 200, { git: gitTop(cwd) === cwd }); }
   if (req.method === "GET" && url.pathname === "/api/folders") return json(res, 200, await lookFolder(parseProfile(url.searchParams.get("profile")), (url.searchParams.get("path") ?? "").slice(0, 1_000)));
   if (req.method === "GET" && url.pathname === "/api/profiles") return json(res, 200, details());
   if (req.method === "GET" && url.pathname === "/api/profiles/check") return json(res, 200, await checkProfile(parseProfile(url.searchParams.get("profile"))));
   if (req.method === "GET" && url.pathname === "/api/version") return json(res, 200, { ...VERSION, started: STARTED });
+  if (req.method === "GET" && url.pathname === "/api/update") return json(res, 200, await shownUpdate());
   if (req.method === "GET" && url.pathname === "/api/usage") return json(res, 200, await tokenUse(parseProfile(url.searchParams.get("profile")), Number(url.searchParams.get("from")) || 0));
   if (url.pathname.startsWith("/api/server") && !can.measures) throw new HttpError(409, "Memory and disk are not measured, because python3 is missing on this computer.");
   if (req.method === "GET" && url.pathname === "/api/server") return json(res, 200, { health: health(), ...(await whoUses()) });
@@ -227,6 +229,9 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       if (body.key === "warnAt") for (const p of profileIds()) setWarned(p, 0); // a new level gets its own warning
       return json(res, 200, { settings: next });
     }
+    case "/api/update/check": await look(); return json(res, 200, await shownUpdate());
+    case "/api/update/start": await startUpdate(body.version, body.sessions === true); return json(res, 200, await shownUpdate());
+    case "/api/update/skip": skip(body.version); return json(res, 200, await shownUpdate());
     case "/api/voice/wake": wake(admitVoice()); return json(res, 200, {});
     case "/api/profiles/save": { const id = saveProfile(body); return json(res, 200, { id, profile: id, profiles: shown() }); }
     case "/api/profiles/remove": {
@@ -339,6 +344,7 @@ setTimeout(sweep, 60_000); setInterval(sweep, 86_400_000);
 setInterval(() => void closeQuiet().catch(() => {}), 60_000);
 await startHealth(); // before the first message can ask for a new session
 void watch();
+watchUpdates();
 setInterval(() => { if (settings().idleHours) closeUnused(settings().idleHours).catch((e: Error) => console.error(`Unused sessions: ${e.message}`)); }, Number(process.env.DASHBOARD_IDLE_POLL_MS ?? 60_000));
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
   if (host) { host.stop(); process.exit(0); }

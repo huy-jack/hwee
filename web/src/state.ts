@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { fileName, store } from "./lib.ts";
 import type { Log } from "./log.ts";
 import type { Remark } from "./remarks.tsx";
-import type { Halted, Health, Item, Meter, Pending, Pr, Profile, Session, Settings, ShownProfile, StartWith, Todo, Work } from "./types.ts";
+import type { Halted, Health, Item, Meter, Pending, Pr, Profile, Session, Settings, ShownProfile, StartWith, Todo, UpdateNow, Work } from "./types.ts";
 
 /** A file you added to a message. `data` is a photo inside the message, `path` is a file that was sent before it. */
 export type Attached = { id: number; name: string; busy: boolean; photo: boolean; data?: string; thumb?: string; path?: string };
@@ -39,7 +39,7 @@ export type State = {
   toast: { text: string; shown: boolean };
   /** By profile. Undefined: not asked yet. */ saved: Partial<Record<Profile, string[]>>;
   installed: boolean;
-  /** Memory and disk of the server. Null: nothing measures them. */ health: Health | null; /** False on a Linux without python3: there are no numbers, so the page shows nothing about them. */ measures: boolean; /** False on a Mac, and on a Linux without systemd: a session has no memory limit. */ limits: boolean;
+  /** Memory and disk of the server. Null: nothing measures them. */ health: Health | null; /** New versions of Hwee. Null: not known. */ update: UpdateNow | null; /** False on a Linux without python3: there are no numbers, so the page shows nothing about them. */ measures: boolean; /** False on a Mac, and on a Linux without systemd: a session has no memory limit. */ limits: boolean;
 };
 
 const NO_START: StartWith = { folder: "", model: "", effort: "", mode: "", worktree: false };
@@ -47,8 +47,8 @@ let seen = {};
 try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
   profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], tells: [], listErrors: [], listLoaded: false,
-  settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3" },
-  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, toast: { text: "", shown: false }, saved: {}, installed: true, health: null, measures: true, limits: true,
+  settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", updates: "tell" },
+  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, toast: { text: "", shown: false }, saved: {}, installed: true, health: null, update: null, measures: true, limits: true,
 };
 const listeners = new Set<() => void>();
 export const get = () => state;

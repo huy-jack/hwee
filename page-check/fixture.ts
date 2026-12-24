@@ -14,7 +14,7 @@ export class Fixture {
   errors: string[] = [];
   locked = false;
   /** What the server keeps from the settings page. */
-  settings: any = { start: { acme: { folder: "", model: "", effort: "", mode: "", worktree: false }, "private": { folder: "", model: "", effort: "", mode: "", worktree: false } }, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, voice: "v3" };
+  settings: any = { start: { acme: { folder: "", model: "", effort: "", mode: "", worktree: false }, "private": { folder: "", model: "", effort: "", mode: "", worktree: false } }, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, voice: "v3", updates: "tell" };
   prompts: Record<string, string[]> = { acme: ["Run the tests and fix what fails", "merge", "Explain this in simple words, with one example for each part"], "private": [] };
   profiles: any[] = [{ id: "acme", name: "Acme", colour: "pink", first: "~/dev/acme/shop" }, { id: "private", name: "Private", colour: "teal", first: "~/dev" }];
   details: any = { profiles: [
@@ -23,6 +23,8 @@ export class Fixture {
   /** Memory and disk of the server. Null: nothing measures them, so the page shows nothing. */
   health: any = null;
   /** `limits` is false on a Mac. `measures` is false on a Linux without python3. */ measures = true; limits = true;
+  /** New versions of Hwee. Null: this server knows nothing about them. The first is what each look at the list brings, the second is for the settings. */
+  update: any = null; updates: any = null;
   /** What a session says when its page opens. */
   snapshot: Record<string, object> = {};
   /** Answers for one address, for example "POST /api/sessions". They win over the normal ones. */
@@ -94,7 +96,7 @@ export class Fixture {
     switch (what) {
       case "GET /api/sessions": { // a new device has no profile yet, and one can be removed: then it is the first one
         const at = this.profiles.some((p) => p.id === profile) ? profile : this.profiles[0].id, own = at === "acme";
-        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], tells: this.tells, settings: this.settings, health: this.health, measures: this.measures, limits: this.limits };
+        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits };
       }
       case "GET /api/profiles": return this.details;
       case "GET /api/profiles/check": return profile === "private" ? { ok: false, text: "Not logged in." } : { ok: true, text: "Logged in as me@example.com (max)" };
@@ -114,6 +116,8 @@ export class Fixture {
       case "GET /api/usage": return data.uses;
       case "GET /api/server/disk": case "POST /api/server/clean": return { places: data.places };
       case "GET /api/version": return { id: "abc1234", date: "2026-12-20", started: data.NOW - 60 * 60_000 };
+      case "GET /api/update": case "POST /api/update/check": case "POST /api/update/start": return this.updates;
+      case "POST /api/update/skip": this.updates = { ...this.updates, skipped: body.version !== "" }; this.update = { ...this.update, next: body.version ? "" : this.updates.next.version }; return this.updates;
       case "POST /api/settings": {
         const s = this.settings;
         this.settings = profile ? { ...s, start: { ...s.start, [profile]: { ...s.start[profile], [body.key]: body.value } } } : { ...s, [body.key]: body.value };

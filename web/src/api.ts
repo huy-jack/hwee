@@ -33,11 +33,11 @@ export async function refreshList() {
   if (document.hidden || isLogin()) return;
   const asked = get().profile;
   try {
-    const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "tells" | "settings" | "health" | "measures" | "limits"> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
+    const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "tells" | "settings" | "health" | "update" | "measures" | "limits"> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
     if (asked !== get().profile) return; // switched while this was loading
     if (data.profile !== asked) store.set("profile", data.profile); // a new device, or this profile was removed
-    const { settings, profiles, setPage } = get(), next = data.settings && !saving && JSON.stringify(data.settings) !== JSON.stringify(settings) ? data.settings : settings;
-    set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, tells: data.tells, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, measures: data.measures, limits: data.limits });
+    const { settings, profiles, setPage, update } = get(), next = data.settings && !saving && JSON.stringify(data.settings) !== JSON.stringify(settings) ? data.settings : settings;
+    set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, tells: data.tells, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, update: JSON.stringify(data.update) === JSON.stringify(update) ? update : data.update ?? null, measures: data.measures, limits: data.limits });
     if (setPage && !data.profiles.some((p) => p.id === setPage.profile)) set({ setPage: { ...setPage, profile: data.profile } });
     markSeen();
   } catch (e) { if (asked === get().profile && !isLogin()) set({ listErrors: [`No connection to the computer: ${message(e)}`] }); }

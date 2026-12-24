@@ -10,6 +10,7 @@ import { List } from "./list.tsx";
 import { keepPush, pushPanel } from "./push.tsx";
 import { go, openNew, route, start } from "./route.ts";
 import { Meter } from "./server.tsx";
+import { UpdateRow } from "./update.tsx";
 import { SessionView } from "./session.tsx";
 import { SettingsPage } from "./settings.tsx";
 import { get, hideToast, isProfile, nameOf, set, setNow, toast, useApp } from "./state.ts";
@@ -58,6 +59,7 @@ function Side() {
       <a id="new" className="ico" href="#/" aria-label="New session" title="New session" onClick={(e) => { e.preventDefault(); openNew(); }}><Icon name="plus" /></a>
       <button id="hide" className="ico" type="button" aria-label="Hide the session list" title="Hide the session list" onClick={() => showList(false)}><Icon name="side" /></button>
     </header>
+    <UpdateRow />
     <Meter />
     <SearchBox />
     <List />

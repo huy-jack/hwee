@@ -351,6 +351,13 @@ form.set > label { display: block; max-width: 420px; margin-bottom: 14px; font-w
 
 /* ---------- the server: the line under the header, and its panel ---------- */
 #server { display: flex; flex: none; align-items: center; gap: 4px 14px; width: calc(100% - 16px); min-height: 28px; margin: 0 8px 4px; padding: 2px 8px; border: 0; border-radius: 8px; background: none; color: var(--soft); font-size: var(--f12); text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; overflow: hidden; }
+#news { display: flex; flex: none; align-items: center; gap: 8px; width: calc(100% - 16px); min-height: 32px; margin: 0 8px 4px; padding: 4px 8px; border: 0; border-radius: 8px; background: var(--sunk); color: inherit; font: inherit; font-size: var(--f13); text-align: left; text-decoration: none; cursor: pointer; }
+#news:hover { background: var(--hover); } #news svg { flex: none; color: var(--link); } #news b { min-width: 0; font-weight: 600; } #news span { margin-left: auto; color: var(--link); } #news.warn :is(svg, b) { color: var(--warn); }
+body:not(.detail) #news { width: calc(100% - 32px); max-width: 1168px; margin: 0 auto 8px; } @media (max-width: 800px) { #news { min-height: 44px; } }
+.newer { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); } .newer h4 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin: 0 0 10px; font-size: var(--f16); font-weight: 600; } .newer p { margin: 10px 0 0; font-size: var(--f14); } .newer .md { font-size: var(--f14); } .newer .effect { font-weight: 600; }
+.steps { margin: 0 0 12px; padding: 0; list-style: none; font-size: var(--f14); } .steps li { display: flex; align-items: center; gap: 10px; min-height: 32px; color: var(--soft); } .steps .now { color: var(--text); font-weight: 600; } .steps .done svg { color: var(--plus); } .steps .now svg { color: var(--link); }
+.command { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: var(--sunk); } .command code { flex: 1; min-width: 0; overflow-wrap: anywhere; font: var(--c13)/1.45 var(--mono); }
+.look { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; } .setbody > .state { margin: 26px 0 0; }
 #server:hover { background: var(--hover); } #server svg { margin-right: -8px; } #server i { font-style: normal; } #server b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 #server.warn :is(svg, b) { color: var(--warn); } #server.critical :is(svg, b) { color: var(--bad); }
 .detail #server { gap: 4px 10px; } .detail #server :is(.more, i) { display: none; }

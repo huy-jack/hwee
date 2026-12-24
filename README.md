@@ -111,14 +111,27 @@ Install Node.js with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating
 
 ## Update
 
-Take the install command from the [newest release](https://github.com/huy-jack/hwee/releases/latest) or from this page. To hear about new versions: **Watch**, **Custom**, **Releases**.
+A line above the list says when a new version is out. **Settings, Updates** shows what is new and has the button **Update now**. It works on a Mac, on Linux and in WSL 2.
+
+To know about a new version, Hwee asks GitHub once a day. Nothing about you goes with it, and **Off** stops it.
+
+- Before the click you see if your open sessions go on or restart. After a restart they open again by themselves; one that works waits for your Continue. With `hwee start`, so always on a Mac, they restart.
+- Every version is signed. Hwee refuses a file without the right signature.
+- When the new version does not answer, the old one comes back, and the page says why.
+- **Tell me** is the normal setting. **Automatic** updates by itself when a version is 3 days old, no session works, and no open session has to restart.
+
+<details>
+<summary><b>By hand, or when your version has no "Updates" in the settings</b></summary>
+
+Take the install command from the [newest release](https://github.com/huy-jack/hwee/releases/latest) or from this page.
 
 | Your computer | What to do |
 |---|---|
 | **Mac** | Press Ctrl+C where Hwee runs, install the new version, then run `hwee start` |
 | **Linux, WSL 2** | Install the new version, then run `hwee update` |
 
-When open sessions have to stop for it, `hwee update` says so and changes nothing. `hwee update --sessions` goes on, and the sessions open again by themselves. When the new version does not answer, the old one comes back. Run `hwee update` also after you changed your version of Node.js.
+When open sessions have to stop for it, `hwee update` says so and changes nothing. `hwee update --sessions` goes on. It also refuses a version that is older than the one that runs: `hwee update --older` goes back to it. On a Mac, `hwee start --older` does the same after an update from the page. Run `hwee update` also after you changed your version of Node.js.
+</details>
 
 ## On your phone or another computer
 
@@ -214,7 +227,7 @@ npm ci
 npm run package
 ```
 
-That writes `out/hwee-<version>.tgz`, the same kind of file as in Releases.
+That writes `out/hwee-<version>.tgz`, the same kind of file as in Releases. For a release of your own: `npm run release:key` once makes the key that signs it, then `npm run release`.
 
 | Command | What it does |
 |---|---|
