@@ -14,7 +14,7 @@ const ROOT = join(import.meta.dirname, ".."), OUT = join(ROOT, "docs"), files = 
 const id = (n: number) => data.id(n), row = (n: number, minutes: number, title: string, more: object) => ({ id: id(n), profile: "acme", title, cwd: REPO, control: "full", status: "idle", updatedAt: data.NOW - minutes * MIN, answeredAt: 0, line: "", prs: [], ...more });
 const sessions = () => [
   row(1, 1, "Fix the rounding in the checkout total", { status: "needs-you", ask: { requestId: "r1", tool: "Bash", text: "npm test -- --run checkout", whole: true, more: 0 } }),
-  row(2, 4, "Pick a colour for the main button", { status: "needs-you", cwd: "/home/me/dev/website", ask: { requestId: "r2", tool: "AskUserQuestion", text: "Which colour do you want for the main button?", whole: false, more: 0 } }),
+  row(2, 4, "Pick a colour for the main button", { status: "needs-you", cwd: "/home/me/dev/website", ask: { requestId: "r2", tool: "AskUserQuestion", text: "Which colour do you want for the main button?", whole: false, more: 0, options: [{ label: "Green", description: "The colour of the logo" }, { label: "Blue", description: "As it is now" }] } }),
   row(3, 0, "Write tests for the cart", { status: "busy", line: "Runs 48 tests in src/cart" }),
   row(4, 2, "Move the images to the new storage", { status: "busy", cwd: "/home/me/dev/photos", line: "Copies 1,204 of 3,580 files" }),
   row(5, 6, "Dark mode for the settings page", { line: "Done. The page follows the theme of your device.", answeredAt: data.NOW, prs: [41] }),

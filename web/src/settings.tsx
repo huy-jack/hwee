@@ -51,7 +51,7 @@ function Look() {
   const row = (key: LookKey, more: { note?: string; off?: boolean; sample?: string } = {}) => <Chips label={LOOK[key][0]} of={LOOK[key][1]} value={key === "scheme" && black ? "dark" : lookOf(key)} pick={(v) => { setLook(key, v); redraw(); }} {...more} />;
   return <>
     <small>For this device only.</small><Preview />
-    {row("scheme", { off: black, note: black ? "The Black theme is always dark." : "" })}{row("theme", { sample: "theme" })}{row("accent", { sample: "accent", note: "The send button, links and the selected row." })}{row("font")}{row("code")}{row("size")}{row("codesize")}{row("spacing")}
+    {row("scheme", { off: black, note: black ? "The Black theme is always dark." : "" })}{row("theme", { sample: "theme" })}{row("accent", { sample: "accent", note: "Normal colours only the main button, and None colours nothing. The others also colour links and the selected row." })}{row("font")}{row("code")}{row("size")}{row("codesize")}{row("spacing")}
     {!slim && row("width", { note: "The width of the text in a session." })}{row("lines")}{row("motion", { note: "Windows, panels and buttons move a little. A device with less motion set shows none." })}{row("mark", { note: "Each profile has a colour: a dot beside the name and a line on the message box. Choose it in Profiles." })}
     <div className="actions"><button className="btn" type="button" disabled={keys.every((k) => lookOf(k) === lookFirst(k))} onClick={() => { for (const k of keys) setLook(k, null); redraw(); toast("The normal look is back."); }}>Reset look</button></div>
   </>;

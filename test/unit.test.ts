@@ -181,6 +181,27 @@ test("the list offers Allow only when it shows the whole command", () => {
   assert.deepEqual(ask("AskUserQuestion", { questions: [{ question: "Red or blue?" }] }), { requestId: "r", tool: "AskUserQuestion", text: "Red or blue?", whole: false, more: 0 });
 });
 
+test("the list offers the options only when the card can show the whole question", () => {
+  const two = [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold" }], question = { question: "Red or blue?", header: "Colour", multiSelect: false, options: two };
+  const options = (...questions: unknown[]) => listAsk([{ requestId: "r", tool: "AskUserQuestion", input: { questions }, always: [] }])!.options;
+  const withOne = (one: object) => options({ ...question, options: [two[0], one] });
+  assert.deepEqual(options(question), two);
+  assert.deepEqual(withOne({ label: "Blue" }), [two[0], { label: "Blue", description: "" }]);
+  assert.equal(options(question, question), undefined, "two questions");
+  assert.equal(options({ ...question, multiSelect: true }), undefined, "more than one answer");
+  assert.equal(options({ ...question, question: "x".repeat(301) }), undefined, "the answer goes with the full text of the question");
+  assert.equal(options({ ...question, options: [two[0]] }), undefined, "nothing to choose");
+  assert.equal(options({ ...question, options: undefined }), undefined);
+  assert.equal(options({ ...question, options: "Red" }), undefined);
+  assert.equal(options(null), undefined);
+  assert.equal(options({ ...question, options: [two[0], null] }), undefined);
+  assert.equal(withOne({ label: "Red", description: "Again" }), undefined, "two with the same name");
+  assert.equal(withOne({ label: "Blue", description: "x".repeat(600) }), undefined, "too long for a card");
+  assert.equal(withOne({ label: "Blue", description: "Cold", preview: "<b>" }), undefined, "it has more to show");
+  assert.equal(withOne({ label: "Blue \u202e deR", description: "" }), undefined, "a hidden character");
+  assert.equal(listAsk([{ requestId: "r", tool: "Bash", input: { command: "ls", questions: [question] }, always: [] }])!.options, undefined);
+});
+
 test("a notification comes once, only for a request that still waits at the second look", () => {
   const base: Session = { id: "a", profile: "acme", title: "Fix login", cwd: "/x", control: "full", status: "busy", updatedAt: 0, answeredAt: 0, line: "", prs: [] };
   const need = (requestId: string, more: Partial<Session> = {}): Session => ({ ...base, status: "needs-you", ask: { requestId, tool: "Bash", text: "rm secret", whole: true, more: 0 }, ...more });

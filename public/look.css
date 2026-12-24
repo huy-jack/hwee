@@ -27,13 +27,16 @@
 :root[data-theme="paper"] { --link: light-dark(#1955bd, #7db0ff); --warn: light-dark(#8a4600, #f0a94b); --bad: light-dark(#a02d24, #f08b80); --plus: light-dark(#145c31, #6fcf97); --file: light-dark(#184fae, #7db0ff); --cmd: light-dark(#863d00, #ffab5e); }
 :root[data-theme="slate"] { --ins: light-dark(#17693a, #6fd09a); --dels: light-dark(#a3302a, #f08b80); }
 :root[data-theme="contrast"] { --link: light-dark(#0a3f9e, #a8caff); --warn: light-dark(#743a00, #ffc46b); --bad: light-dark(#8f140b, #ffb0a8); --ins: light-dark(#0b5227, #8be5b0); --dels: light-dark(#8f140b, #ffb0a8); --plus: light-dark(#0b5227, #8be5b0); --ghok: light-dark(#0b5227, #6fdc8c); --cmd: light-dark(#743a00, #ffc48a); --skill: light-dark(#4d1fa8, #d0bcff); --file: light-dark(#0a3f9e, #a8caff); }
+/* The main button: the green of the app icon, in every theme. "None" makes it as dark as the text. The test of these reads only plain selectors, so there is no :not() here. */
+:root, [data-accent="normal"] { --main: light-dark(#1f6b4a, #4fae85); --on-main: light-dark(#fff, #151514); }
+[data-accent="none"], [data-accent="blue"], [data-accent="purple"], [data-accent="green"], [data-accent="orange"], [data-accent="pink"] { --main: var(--accent); --on-main: var(--on-accent); }
 [data-accent="blue"] { --tone: light-dark(#1d5fd0, #7db0ff); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
 [data-accent="purple"] { --tone: light-dark(#6b3bd0, #b79bff); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
 [data-accent="green"] { --tone: light-dark(#17693a, #6fd09a); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
 [data-accent="orange"] { --tone: light-dark(#9c4700, #ffab5e); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
 [data-accent="pink"] { --tone: light-dark(#b01f68, #ff93c2); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
-:root[data-accent] { --link: var(--accent); --on: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
-:root[data-accent][data-theme="contrast"] { --accent: light-dark(color-mix(in srgb, var(--tone) 72%, #000), color-mix(in srgb, var(--tone) 72%, #fff)); }
+:root[data-accent="blue"], :root[data-accent="purple"], :root[data-accent="green"], :root[data-accent="orange"], :root[data-accent="pink"] { --link: var(--accent); --on: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+:root[data-accent="blue"][data-theme="contrast"], :root[data-accent="purple"][data-theme="contrast"], :root[data-accent="green"][data-theme="contrast"], :root[data-accent="orange"][data-theme="contrast"], :root[data-accent="pink"][data-theme="contrast"] { --accent: light-dark(color-mix(in srgb, var(--tone) 72%, #000), color-mix(in srgb, var(--tone) 72%, #fff)); }
 [data-font="inter"] { --sans: "Inter", system-ui, sans-serif; } [data-font="vietnam"] { --sans: "Be Vietnam", system-ui, sans-serif; } [data-font="serif"] { --sans: "Source Serif", ui-serif, Georgia, serif; } [data-font="lexend"] { --sans: "Lexend", system-ui, sans-serif; }
 [data-code="jetbrains"] { --mono: "JetBrains", ui-monospace, Menlo, monospace; } [data-code="plex"] { --mono: "Plex Mono", ui-monospace, Menlo, monospace; }
 /* From the normal 15 px: 14, 17 and 19. A phone starts at 16. */
@@ -47,7 +50,7 @@
 [data-mark="on"] #profile-name::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--who); vertical-align: 1px; }
 [data-mark="on"] .frame { position: relative; } [data-mark="on"] .frame::before { content: ""; position: absolute; z-index: 1; inset: 16px auto 16px -1px; width: 3px; border-radius: 2px; background: var(--who); }
 /* The samples in the settings. */
-.sample { flex: none; width: 18px; height: 18px; border: 1px solid var(--line2); border-radius: 50%; } .sample.theme { background: linear-gradient(135deg, var(--panel) 50%, var(--text) 50%); } .sample.accent { background: var(--accent); } .sample[data-accent="none"] { --accent: var(--text); }
+.sample { flex: none; width: 18px; height: 18px; border: 1px solid var(--line2); border-radius: 50%; } .sample.theme { background: linear-gradient(135deg, var(--panel) 50%, var(--text) 50%); } .sample.accent { background: var(--main); } .sample[data-accent="none"] { --accent: var(--text); }
 :root[data-lines="blue"] { --add: light-dark(#dfebfd, #1a3150); --del: light-dark(#fdebd8, #452b11); --ins: light-dark(#1955bd, #8ab8ff); --dels: light-dark(#8f4100, #ffb066); }
 
 /* Settings, Profiles. */

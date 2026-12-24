@@ -522,6 +522,30 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.page.locator(box).fill("/re"); await t.settle(); await t.snap("command-menu"); if (!t.phone) { await t.key("Enter"); await t.snap("command-chosen"); }
     await t.go(session(ID.idle)); await t.snap("draft-kept");
   },
+  /** One tap on a card answers a question. */
+  async options(t) {
+    const card = row(ID.question), at = (name: string) => t.page.locator(`${card} .options button:has(b:text-is("${name}"))`), press = async (name: string) => { if (t.phone) await at(name).tap(); else await at(name).click(); };
+    const answers = () => t.fx.log.filter((l) => l.includes(`/${ID.question}/answer`)), list = async () => { await t.settle(5100); }, s = t.fx.get(ID.question);
+    const options = [{ label: "Blue", description: "As the button is now, so nobody has to learn a new colour" }, { label: "Green", description: "" }];
+    s.ask = { ...s.ask!, options };
+    await t.go(); await press("Green"); await t.settle(); t.check(!answers().length, "nothing in the first 0.7 seconds");
+    await t.settle(800); await t.snap("options"); t.check((await at("Blue").boundingBox())!.height >= (t.phone ? 44 : 32), "a finger hits it");
+    if (!t.phone) {
+      for (let n = 0; n < 30 && !(await t.page.locator(`${card}.picked`).count()); n++) await t.page.keyboard.press(n < 15 ? "ArrowUp" : "ArrowDown");
+      t.fx.on.set(`GET /api/sessions/${ID.question}/pending`, { pending: [data.question] });
+      for (const key of ["Control+Enter", "Control+Backspace"]) { await t.settle(800); await t.key(key); if (!(await t.page.locator("#dialog[open]").count())) await t.key(key); t.check(!answers().length && (await t.page.locator("#dialog[open] .ask").count()) === 1, `${key} opens the question and chooses nothing`); await t.key("Escape"); }
+    }
+    await t.click(`${card} button:text-is("Other answer")`); t.check(await t.page.locator("#dialog[open] .ask").count(), "your own answer is behind the button"); await t.page.keyboard.press("Escape"); await t.settle(800);
+    // The next question of this session comes with the answer: the second tap of a quick finger is not for it.
+    t.fx.hold = /answer/; await press("Green"); await t.snap("waits"); t.check(await at("Blue").isDisabled(), "no second answer while it waits");
+    s.ask = { ...s.ask!, requestId: "r4", text: "And which one for the links?" }; t.fx.release(); await t.settle();
+    t.check(answers().length === 1 && answers()[0].includes(`{"requestId":"r3","decision":"allow","answers":{"Which colour do you want for the main button?":"Green"}}`), `one tap answers: ${answers()}`);
+    t.check(t.page.url().endsWith("#/"), "and you stay on the list");
+    await press("Green"); await t.settle(); t.check(answers().length === 1, "a quick second tap does not answer the next question"); await t.snap("next-question");
+    await t.settle(800); t.fx.fail(`POST /api/sessions/${ID.question}/answer`, "This request was already answered."); await press("Blue"); await t.settle(); await t.snap("too-late"); t.check(answers().length === 2 && answers()[1].includes('"requestId":"r4"') && !(await at("Blue").isDisabled()), "an answer that comes too late says so");
+    s.browsing = true; await list(); t.check(!(await at("Blue").count()) && (await t.page.locator(`${card} button:text-is("Answer")`).count()) === 1, "with a browser open you look first");
+    delete s.browsing; await list(); await t.go(session(ID.idle)); if (!t.phone) { t.check(!(await at("Blue").isVisible()), "beside a session the card stays small"); await t.snap("beside-a-session"); }
+  },
   async asks(t) {
     t.fx.snapshot[ID.bash] = { pending: [data.bash], partial: "I need", work: data.work.slice(0, 1) };
     await t.go(session(ID.bash)); await t.snap("bash");
@@ -843,6 +867,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
   async folds(t) {
     const head = (name: string) => t.page.locator(`#list h2 button:has-text("${name}")`), rows = () => t.page.locator("#list [data-id]").count(), shows = (id: string) => t.page.locator(row(id)).count();
     await t.go(); const all = await rows(); await head("Earlier").click(); await t.settle(); await t.snap("earlier"); t.check(await shows(ID.stopped) === 0 && await rows() < all, "the rows of a folded group are gone");
+    t.check((await head("Needs you").textContent()) === "Needs you6" && (await head("Ready").textContent()) === "Ready", "only the group that waits for you says how many it has while it is open");
     await head("Ready").click(); await head("Needs you").click(); await t.settle(); await t.snap("three"); t.check(/^Needs you6/.test((await head("Needs you").textContent())!), "a folded group says how many it has");
     await t.page.reload(); await t.page.waitForSelector("#list h2"); await t.settle(); t.check(await shows(ID.idle) === 0 && await shows(ID.busy) === 1, "it stays folded after a reload");
     if (!t.phone) {

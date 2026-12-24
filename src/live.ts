@@ -9,7 +9,7 @@ import { endedText, groupState, start } from "./contain.ts";
 import { EFFORTS, type Mode } from "./modes.ts";
 import { claudeEnv, FILES_DIR, sessionEnv, type Profile } from "./profile.ts";
 import type { Open } from "./reopen.ts";
-import type { Ask, Session } from "./sessions.ts";
+import type { Ask, Option, Session } from "./sessions.ts";
 import { readTodos, statusLine, toItems, toolDiff, type Item, type Todo } from "./transcript.ts";
 
 export type Pending = {
@@ -77,6 +77,17 @@ export function sessionRules(suggestions: PermissionUpdate[] = []): { updates: P
   return { updates, labels };
 }
 
+/** The choices of a question that a card of the list can show completely. Undefined: it needs the full view, for more than one answer, or for something that is long, hidden or not known here. */
+function listOptions(questions: unknown): Option[] | undefined {
+  if (!Array.isArray(questions) || questions.length !== 1) return undefined;
+  const { question, multiSelect, options } = (questions[0] ?? {}) as { question?: unknown; multiSelect?: unknown; options?: unknown };
+  const isPlain = (t: unknown): t is string => typeof t === "string" && !/[^\P{C}\n\t]/u.test(t);
+  if (multiSelect || !isPlain(question) || !question.trim() || question.length > 300 || !Array.isArray(options) || options.length < 2 || options.length > 4) return undefined;
+  const all = options.map((o) => (o ?? {}) as Record<string, unknown>).map(({ label, description = "", ...rest }) => (!Object.keys(rest).length && isPlain(label) && label.trim() && label.length <= 80 && isPlain(description) ? { label, description } : null));
+  const fit = all.filter((o) => o !== null);
+  return fit.length === all.length && new Set(fit.map((o) => o.label)).size === fit.length && fit.reduce((n, o) => n + o.label.length + o.description.length, 0) <= 600 ? fit : undefined;
+}
+
 /** The first open request, short enough for the session list. */
 export function listAsk(pending: Pending[]): Ask | undefined {
   const p = pending[0];
@@ -86,7 +97,8 @@ export function listAsk(pending: Pending[]): Ask | undefined {
   // Only a short, plain command can be judged from the list. An option or a hidden character needs the full view.
   const plain = Object.keys(p.input).every((k) => ["command", "description", "timeout"].includes(k)) && !/[^\P{C}\n\t]/u.test(text);
   const whole = p.tool === "Bash" && command === text && plain && text.trim() !== "" && text.length <= 300 && text.split("\n").length <= 8;
-  return { requestId: p.requestId, tool: p.tool, text: text.slice(0, 300), whole, more: pending.length - 1 };
+  const options = p.tool === "AskUserQuestion" ? listOptions(questions) : undefined;
+  return { requestId: p.requestId, tool: p.tool, text: text.slice(0, 300), whole, more: pending.length - 1, ...(options && { options }) };
 }
 
 /** The page puts a Run button on every such block, so a block must be ready to run as it is. */

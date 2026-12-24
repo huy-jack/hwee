@@ -3,7 +3,7 @@
 const LOOK = {
   scheme: ["Light or dark", [["auto", "Same as the device"], ["light", "Light"], ["dark", "Dark"]]],
   theme: ["Theme", [["quiet", "Quiet"], ["paper", "Paper"], ["slate", "Slate"], ["black", "Black"], ["contrast", "High contrast"]]],
-  accent: ["Main colour", [["none", "None"], ["blue", "Blue"], ["purple", "Purple"], ["green", "Green"], ["orange", "Orange"], ["pink", "Pink"]]],
+  accent: ["Main colour", [["normal", "Normal"], ["none", "None"], ["blue", "Blue"], ["purple", "Purple"], ["green", "Green"], ["orange", "Orange"], ["pink", "Pink"]]],
   font: ["Text font", [["system", "System"], ["inter", "Inter"], ["vietnam", "Be Vietnam Pro"], ["serif", "Source Serif 4"], ["lexend", "Lexend"]]],
   code: ["Code font", [["system", "System"], ["jetbrains", "JetBrains Mono"], ["plex", "IBM Plex Mono"]]],
   size: ["Text size", [["small", "Small"], ["normal", "Normal"], ["large", "Large"], ["huge", "Extra large"]]],

@@ -9,11 +9,11 @@ import { $, ago, joined, shortPath, store } from "./lib.ts";
 import { allPanel } from "./panels.tsx";
 import { focusHome, pickables } from "./route.ts";
 import { get, isNew, isOpen, isPinned, place, set, setNow, toast, useApp, type Attached } from "./state.ts";
-import type { Session } from "./types.ts";
+import type { Ask, Option, Session } from "./types.ts";
 import { Choice, confirmDialog, panel, Soft, useMedia } from "./ui.tsx";
 
 type DotKind = "need" | "asks" | "busy" | "new" | "";
-const DOT = { need: "Needs you", asks: "Asks you something", busy: "Working", new: "New answer" };
+const NEED = "Needs you", DOT = { need: NEED, asks: "Asks you something", busy: "Working", new: "New answer" };
 export const Dot = ({ kind }: { kind: DotKind }) => (kind ? <span className={`dot ${kind}`} role="img" aria-label={DOT[kind]} /> : <span className="dot" />);
 export const dotOf = (s: Session): DotKind => (s.status === "busy" ? "busy" : isNew(s) ? "new" : "");
 /** A phone has no room for the status line, so there a dot says that the answer ends with a question. Not for a stopped session: that question is old. */
@@ -26,10 +26,10 @@ const isSteady = () => Date.now() - moved >= 700;
 /* ---------- the list ---------- */
 /** The groups that you folded, on this device. The same ones on the start screen, beside a session, and in both profiles. */
 const foldedNow = (): string[] => { try { const saved = JSON.parse(store.get("folded", "[]")); return Array.isArray(saved) ? saved : []; } catch { return []; } };
-/** A folded group still says how many it has, and that one waits for you or has a new answer. A press with the mouse leaves the cursor where it is: you may be writing. */
-function Heading({ name, folded, flip, hidden, phone }: { name: string; folded: boolean; flip: () => void; hidden: Session[]; phone: boolean }) {
-  const kind = hidden.some((s) => s.status === "needs-you") ? "need" : hidden.some((s) => rowDot(s, phone) === "asks") ? "asks" : hidden.some((s) => dotOf(s) === "new") ? "new" : "";
-  return <h2 className={folded ? "folded" : undefined}><button type="button" aria-expanded={!folded} onMouseDown={(e) => e.preventDefault()} onClick={flip}>{name}{folded && hidden.length > 0 && <small>{hidden.length}</small>}{kind && <Dot kind={kind} />}<Icon name={folded ? "right" : "down"} /></button></h2>;
+/** "Needs you" always says how many it has. A folded group does too, and that one waits for you or has a new answer. A press with the mouse leaves the cursor where it is: you may be writing. */
+function Heading({ name, folded, flip, hidden, count, phone }: { name: string; folded: boolean; flip: () => void; hidden: Session[]; count: number; phone: boolean }) {
+  const kind = hidden.some((s) => s.status === "needs-you") ? "need" : hidden.some((s) => rowDot(s, phone) === "asks") ? "asks" : hidden.some((s) => dotOf(s) === "new") ? "new" : "", n = folded ? hidden.length : name === NEED ? count : 0;
+  return <h2 className={folded ? "folded" : undefined}><button type="button" aria-expanded={!folded} onMouseDown={(e) => e.preventDefault()} onClick={flip}>{name}{n > 0 && <small className={name === NEED ? "need" : undefined}>{n}</small>}{kind && <Dot kind={kind} />}<Icon name={folded ? "right" : "down"} /></button></h2>;
 }
 export function List() {
   const sessions = useApp((s) => s.sessions), errors = useApp((s) => s.listErrors), loaded = useApp((s) => s.listLoaded), pins = useApp((s) => s.pins), picked = useApp((s) => s.picked);
@@ -47,10 +47,10 @@ export function List() {
     if (!of.length) return;
     const isFolded = !q && folded.includes(name), stays = isFolded ? of.filter((x) => isOpen(x) || x.id === reply?.id) : of;
     const flip = () => { const next = isFolded ? folded.filter((n) => n !== name) : [...folded, name]; store.set("folded", JSON.stringify(next)); setFolded(next); };
-    kids.push({ node: q ? <h2 key={name}>{name}</h2> : <Heading key={name} name={name} folded={isFolded} flip={flip} hidden={of.filter((x) => !stays.includes(x))} phone={phone} /> }, ...(stays.length ? draw(stays) : []));
+    kids.push({ node: q ? <h2 key={name}>{name}</h2> : <Heading key={name} name={name} folded={isFolded} flip={flip} count={of.length} hidden={of.filter((x) => !stays.includes(x))} phone={phone} /> }, ...(stays.length ? draw(stays) : []));
   };
   const rows = (of: Session[]) => of.map((x) => ({ id: x.id, node: <Row key={x.id} s={x} on={x.id === picked} phone={phone} /> }));
-  section("Needs you", need, (need) => [{ id: need.some((x) => x.id === reply?.id) ? reply!.id : undefined, node: <div key="cards" className="cards">{need.map((x) => <Card key={x.id} s={x} on={x.id === picked} />)}</div> }]);
+  section(NEED, need, (need) => [{ id: need.some((x) => x.id === reply?.id) ? reply!.id : undefined, node: <div key="cards" className="cards">{need.map((x) => <Card key={x.id} s={x} on={x.id === picked} />)}</div> }]);
   section("Pinned", pinned, rows); section("Working", work, rows); section("Ready", rest("idle"), rows); section("Earlier", rest("stopped"), rows);
   if (!shown.length && !errors.length) kids.push({ node: <p key="empty" className="empty">{!loaded ? "Loading sessions…" : q ? "No session matches this search." : "No sessions yet. Start one in the box below."}</p> });
   if (q.length > 2) kids.push({ node: <button key="all" className="all" type="button" onClick={() => allPanel(search)}><b>{`Search all conversations for “${search}”`}</b><small>In the text of every saved session</small></button> });
@@ -104,37 +104,41 @@ function rowPanel(s: Session) {
 }
 
 /* ---------- a session that waits for you ---------- */
-/** Allow and Deny are here only when the card shows the whole request. Everything else opens the session. */
+/** Allow and Deny, or the options of a question, are here only when the card shows the whole request. Everything else opens it. */
 function Card({ s, on }: { s: Session; on: boolean }) {
   const { ask } = s, where = place(s.cwd), open = isOpen(s), plain = !ask && !s.halted && s.control !== "view" && s.line; // the heading says "Needs you" already
   return <div className={["card", plain && "plain", open && "on", on && "picked"].filter(Boolean).join(" ")} id={`s-${s.id}`} data-id={s.id}>
     <a href={hrefOf(s)}><b>{s.title}</b>{where && <span className="p">{where}</span>}<time>{ago(s.updatedAt)}</time></a>
     <p>{s.halted ? "Stopped by a restart" : ask ? askLine(ask) : s.control === "view" ? `Waits for you in ${appOf(s.held)}` : "Waits for your answer"}</p>
     {ask?.text ? <Request ask={ask} /> : s.line && <span className="part">{s.line}</span>}
-    {!open && <CardActions s={s} />}{/* else the full request is already on the screen */}
+    {!open && s.ask?.options && !s.browsing && !s.halted && <Options s={s} ask={s.ask} options={s.ask.options} />}{!open && <CardActions s={s} />}{/* else the full request is already on the screen */}
   </div>;
 }
 function Request({ ask }: { ask: NonNullable<Session["ask"]> }) {
   const cls = ask.whole ? undefined : "part", text = ask.whole || ask.tool === "Bash" ? ask.text : shortPath(ask.text);
   return ask.tool === "AskUserQuestion" ? <span className={cls}>{text}</span> : <code className={cls}>{text}</code>;
 }
+/** One answer from the card. No button of it takes a second one until the list is new. */
+const answerFrom = (s: Session, answer: object) => async (e: React.MouseEvent<HTMLButtonElement>) => {
+  if (!isSteady()) return;
+  const buttons = [...e.currentTarget.closest(".card")!.querySelectorAll("button")];
+  for (const b of buttons) b.disabled = true;
+  try { await call(`/api/sessions/${s.id}/answer`, { requestId: s.ask!.requestId, ...answer }); } catch (e) { toast(message(e)); }
+  await refreshList();
+  for (const b of buttons) b.disabled = false;
+};
+/** One tap answers a question. Not in `.actions`: there the keys press the first and the last button, and that must not choose for you. While Claude has a browser open, "Done" can be an option, so you go and look first. */
+const Options = ({ s, ask, options }: { s: Session; ask: Ask; options: Option[] }) => <div className="options" role="group" aria-label={ask.text}>
+  {options.map((o) => <button key={o.label} className="btn" type="button" onClick={answerFrom(s, { decision: "allow", answers: { [ask.text]: o.label } })}><b>{o.label}</b>{o.description && <small>{o.description}</small>}</button>)}</div>;
 function CardActions({ s }: { s: Session }) {
   const { ask } = s;
   if (s.halted) return <div className="actions"><HaltedButtons id={s.id} ready={isSteady} /></div>;
   if (!ask) return <div className="actions"><a className="btn" href={hrefOf(s)}>Open</a>{s.control === "view" ? s.held && <button className="btn primary" type="button" aria-label={`Take over: ${s.title}`} onClick={() => takeOver(s)}>Take over</button> : <button className="btn primary" type="button" aria-label={`Reply: ${s.title}`} onClick={() => openReply(s.id)}>Reply</button>}</div>;
   if (!ask.whole) {
-    const label = ask.tool === "AskUserQuestion" ? "Answer" : "Review";
-    return <div className="actions"><button className="btn primary" type="button" aria-label={`${label}: ${s.title}`} onClick={(e) => { if (isSteady()) void attempt(e.currentTarget, () => askPanel(s)); }}>{label}</button></div>;
+    const other = ask.options && !s.browsing, label = other ? "Other answer" : ask.tool === "AskUserQuestion" ? "Answer" : "Review";
+    return <div className="actions"><button className={other ? "btn" : "btn primary"} type="button" aria-label={`${label}: ${s.title}`} onClick={(e) => { if (isSteady()) void attempt(e.currentTarget, () => askPanel(s)); }}>{label}</button></div>;
   }
-  const answer = (decision: "allow" | "deny") => async (e: React.MouseEvent<HTMLButtonElement>) => {
-    if (!isSteady()) return;
-    const buttons = [...e.currentTarget.closest(".card")!.querySelectorAll("button")];
-    for (const b of buttons) b.disabled = true;
-    try { await call(`/api/sessions/${s.id}/answer`, { requestId: ask.requestId, decision }); } catch (e) { toast(message(e)); }
-    await refreshList();
-    for (const b of buttons) b.disabled = false;
-  };
-  return <div className="actions"><button className="btn" type="button" aria-label={`Deny: ${ask.text}`} onClick={answer("deny")}>Deny</button><button className="btn primary" type="button" aria-label={`Allow once: ${ask.text}`} onClick={answer("allow")}>Allow</button></div>;
+  return <div className="actions"><button className="btn" type="button" aria-label={`Deny: ${ask.text}`} onClick={answerFrom(s, { decision: "deny" })}>Deny</button><button className="btn primary" type="button" aria-label={`Allow once: ${ask.text}`} onClick={answerFrom(s, { decision: "allow" })}>Allow</button></div>;
 }
 
 /* ---------- reply from the list ---------- */

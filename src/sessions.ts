@@ -54,8 +54,9 @@ export type Session = {
   /** Claude has a browser open that you can see and use. */
   browsing?: true;
 };
-/** `whole` means `text` is the complete request, so it may be answered without opening the session. */
-export type Ask = { requestId: string; tool: string; text: string; whole: boolean; more: number };
+/** `whole` means `text` is the complete request, so it may be answered without opening the session. `options` means the same for a question: `text` and these are all of it, and one of them is the answer. */
+export type Ask = { requestId: string; tool: string; text: string; whole: boolean; more: number; options?: Option[] };
+export type Option = { label: string; description: string };
 
 export type Running = { sessionId: string; pid?: number; id?: string; kind: string; name?: string; cwd: string; status?: string; state?: string; waitingFor?: string; startedAt: number; /** The profile it runs on. */ on?: Profile; held?: Holder };
 

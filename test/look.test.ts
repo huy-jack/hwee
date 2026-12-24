@@ -33,8 +33,8 @@ const PAIRS: [string, string, number][] = [
   ...["bg", "panel", "sunk", "hover", "on"].flatMap((b): [string, string, number][] => [["text", b, 4.5], ["soft", b, 4.5]]),
   ...["bg", "panel", "sunk"].flatMap((b): [string, string, number][] => ["link", "warn", "bad", "plus", "cmd", "skill", "file"].map((t) => [t, b, 4.5])),
   ...["panel", "hover", "on"].flatMap((b): [string, string, number][] => [["ins", b, 4.5], ["dels", b, 4.5]]),
-  ["text", "add", 4.5], ["text", "del", 4.5], ["soft", "add", 4.5], ["soft", "del", 4.5], ["text", "mark", 4.5], ["on-accent", "accent", 4.5], ["bad", "hover", 4.5], ["bg", "text", 4.5], ["panel", "bad", 4.5], ["panel", "cmd", 4.5],
-  ["accent", "panel", 3], ["ghok", "panel", 3], ["new", "bg", 3],
+  ["text", "add", 4.5], ["text", "del", 4.5], ["soft", "add", 4.5], ["soft", "del", 4.5], ["text", "mark", 4.5], ["on-accent", "accent", 4.5], ["on-main", "main", 4.5], ["bad", "hover", 4.5], ["bg", "text", 4.5], ["panel", "bad", 4.5], ["panel", "cmd", 4.5],
+  ["accent", "panel", 3], ["main", "panel", 3], ["ghok", "panel", 3], ["new", "bg", 3],
 ];
 /** Every pair below its limit, over all combinations. */
 export function weak(limit = (n: number, _look: Record<string, string>) => n) {
@@ -55,4 +55,8 @@ export function weak(limit = (n: number, _look: Record<string, string>) => n) {
 }
 /** Quiet is the look from before the themes, and it stays as it was: these four are a little under 4.5. */
 const KNOWN = /^quiet \w+ (green|blue) (light|dark): (soft on (on|add|del)|ins on on) 4\.[2-4]\d$/;
+test("a box has one of three corner sizes: a control 8, a card 12, a window or the message box 20", () => {
+  const known = ["8px", "12px", "20px", "20px 20px 0 0", "calc(20px - 1px)", /* round, and no box */ "0", "50%", "99px", /* inside a line, or a bar */ "2px", "3px", "4px", "5px"];
+  assert.deepEqual([...css.matchAll(/border-radius:\s*([^;}]+)/g)].map((m) => m[1].trim()).filter((r) => !known.includes(r)), []);
+});
 test("every theme and main colour is readable, light and dark (WCAG AA)", () => assert.deepEqual(weak().filter((w) => !KNOWN.test(w)), []));
