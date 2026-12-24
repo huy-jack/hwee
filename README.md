@@ -2,7 +2,7 @@
 
 One page for all your Claude Code sessions, on your own computer. You see what each one does, answer its questions, read its changes and start new ones.
 
-Claude Code does the work with your own login: a Claude subscription is enough, and you need no API key. Everything stays on your computer. Only you can open the page, at `http://127.0.0.1:5197`. Hwee is a private tool, not a product of Anthropic.
+Claude Code does the work with your own login: a Claude subscription is enough, and you need no API key. Everything stays on your computer. Only you can open the page, at `http://127.0.0.1:5197`. Hwee is a personal tool, not a product of Anthropic.
 
 ## What you need
 
@@ -20,7 +20,7 @@ If `node -v` shows less than 24, or npm says `EACCES: permission denied`, instal
 ## Install on a Mac
 
 ```text
-npm install -g ./hwee-1.1.0.tgz
+npm install -g ./hwee-1.2.0.tgz
 hwee init
 hwee start
 ```
@@ -34,7 +34,7 @@ On a Mac, Hwee does not start by itself with the computer. It also has no memory
 ## Install on Linux or WSL
 
 ```text
-npm install -g ./hwee-1.1.0.tgz
+npm install -g ./hwee-1.2.0.tgz
 hwee init
 ```
 
@@ -55,7 +55,7 @@ Run `hwee doctor`. It checks everything and says what to do.
 
 ## Talk instead of typing
 
-The microphone button writes what you say in the message box. English only. Your voice stays on your computer. The speech models are not in the package, so load them once:
+Hold Alt+V (Option+V on a Mac), speak, and release it: the message is sent. The microphone button only writes what you say in the message box. On a phone, hold the empty message box and speak. English only, 2 minutes at most. Your voice stays on your computer. **Settings, Messages** chooses another key, or writes the words without sending them. The speech models are not in the package, so load them once:
 
 ```text
 hwee voice
