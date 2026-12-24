@@ -30,9 +30,9 @@ export type Tab = { id: number; url: string; title: string };
 export type Touch =
   | { t: "seen" } | { t: "tab"; id: number }
   | { t: "move"; x: number; y: number } | { t: "down" | "up"; x: number; y: number; right: boolean; count: number } | { t: "wheel"; x: number; y: number; dx: number; dy: number }
-  | { t: "type"; text: string } | { t: "key"; key: string } | { t: "go"; url: string } | { t: "nav"; to: "back" | "forward" | "reload" };
+  | { t: "type"; text: string } | { t: "key"; key: string } | { t: "go"; url: string } | { t: "nav"; to: "back" | "forward" | "reload" } | /** Is the cursor in a text field now? The answer is a "field". */ { t: "field" };
 export type ToView = { type: "browsers"; browsers: Shared[] } | { type: "check" } | { type: "touch"; events: Touch[] } | /** Closes these browsers, and then itself. */ { type: "end"; browsers: Shared[] };
-export type FromView = { type: "frame"; data: string; width: number; height: number } | { type: "tabs"; tabs: Tab[]; shown: number } | { type: "problem"; text: string };
+export type FromView = { type: "frame"; data: string; width: number; height: number } | { type: "tabs"; tabs: Tab[]; shown: number } | { type: "problem"; text: string } | { type: "field"; on: boolean };
 /** Can there be text in a password field? Never the text. */
 type Checked = { type: "checked"; secret: boolean };
 /** What the page gets. `control`: "wait" means Claude first finishes its step. */
@@ -78,7 +78,7 @@ const isAt = (e: any) => [e.x, e.y].every((n) => Number.isFinite(n) && n >= 0 &&
 /** Null when it is not something the page sends. The answer never repeats what came in: it can be a password. */
 export function parseTouch(e: any): Touch | null {
   switch (e?.t) {
-    case "seen": return { t: "seen" };
+    case "seen": case "field": return { t: e.t };
     case "tab": return Number.isInteger(e.id) ? { t: "tab", id: e.id } : null;
     case "move": return isAt(e) ? { t: "move", x: e.x, y: e.y } : null;
     case "down": case "up": return isAt(e) ? { t: e.t, x: e.x, y: e.y, right: e.right === true, count: [2, 3].includes(e.count) ? e.count : 1 } : null;

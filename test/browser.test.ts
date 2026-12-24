@@ -16,7 +16,7 @@ const DIR = (process.env.PWTEST_SERVER_REGISTRY = mkdtempSync(join(tmpdir(), "da
 const { parseShared, parseTouch, sharedBrowsers, showScreen, touchScreen, withBrowsers } = await import("../src/browser.ts");
 
 test("only what the page sends is let through, and never an address of a file", () => {
-  for (const good of [{ t: "seen" }, { t: "tab", id: 2 }, { t: "move", x: 1, y: 0 }, { t: "wheel", x: 1, y: 1, dx: 0, dy: -40 }, { t: "type", text: "pässword 1" }, { t: "key", key: "Control+a" }, { t: "key", key: "Shift+Tab" }, { t: "go", url: "https://a.b/?token=1" }, { t: "nav", to: "back" }]) assert.deepEqual(parseTouch(good), good);
+  for (const good of [{ t: "seen" }, { t: "field" }, { t: "tab", id: 2 }, { t: "move", x: 1, y: 0 }, { t: "wheel", x: 1, y: 1, dx: 0, dy: -40 }, { t: "type", text: "pässword 1" }, { t: "key", key: "Control+a" }, { t: "key", key: "Shift+Tab" }, { t: "go", url: "https://a.b/?token=1" }, { t: "nav", to: "back" }]) assert.deepEqual(parseTouch(good), good);
   for (const bad of [null, {}, { t: "run" }, { t: "tab", id: "2" }, { t: "move", x: -1, y: 0 }, { t: "move", x: NaN, y: 0 }, { t: "type", text: "" }, { t: "type", text: "a".repeat(5_001) }, { t: "key", key: "Meta+q" }, { t: "key", key: "Enter\n" }, { t: "go", url: "file:///etc/passwd" }, { t: "go", url: "javascript:alert(1)" }, { t: "nav", to: "home" }]) assert.equal(parseTouch(bad), null, JSON.stringify(bad));
 });
 
@@ -94,6 +94,11 @@ test("you see Claude's browser, log in there, and give it back", async (t) => {
   await post({ control: true }); await until("waiting", () => control() === "wait"); assert.equal((await act({ t: "type", text: "x" })).status, 409);
   ready = true; await until("control", () => control() === "you");
   const click = (y: number) => [{ t: "down", x: 20, y, right: false, count: 1 }, { t: "up", x: 20, y, right: false, count: 1 }] as Touch[];
+  // A phone asks after a tap if it needs its keyboard: for a field, also in a frame of another site, and not for a button.
+  const field = async (...events: Touch[]) => { const had = of("field").length; await act(...events, { t: "field" }); await until("the answer", () => of("field").length > had); return of("field").at(-1)!.on; };
+  assert.equal(await field(), false); assert.equal(await field(...click(20)), true); assert.equal(await field(...click(300)), false);
+  await page.evaluate((src) => new Promise((done) => { const f = document.createElement("iframe"); f.id = "f"; f.style.cssText = "position:absolute;top:400px;left:0;border:0"; f.onload = done; f.src = src; document.body.append(f); }), `http://localhost:${(site.address() as AddressInfo).port}/`);
+  assert.equal(await field(...click(420)), true); assert.equal(await field(...click(530)), false, "nothing to write in, in the frame"); await page.evaluate(() => document.querySelector("#f")!.remove());
   await act(...click(20), { t: "type", text: "húy" }, { t: "key", key: "Tab" }, ...[..."S3cret!"].map((text): Touch => ({ t: "type", text })));
   await until("the password", async () => (await page.inputValue("#p")) === "S3cret!");
   assert.deepEqual((await post({ control: false })).body, { secret: true }); assert.equal(control(), "you"); assert.equal(held.at(-1), true);

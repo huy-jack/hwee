@@ -5,6 +5,7 @@ import { boxes, write } from "./boxes.ts";
 import { fine, isLogin } from "./lib.ts";
 import { Icon } from "./icons.tsx";
 import { get, toast, useApp, useView } from "./state.ts";
+import { BLANK, isUsedUp, typed } from "./typed.ts";
 import type { ScreenEvent, Tab, Touch } from "./types.ts";
 import { closeDialog, confirmDialog, CopyButton, ErrorLine, panel, Small, Soft } from "./ui.tsx";
 
@@ -63,6 +64,25 @@ function Screen({ id, profile }: { id: string; profile: string }) {
   const view = useRef(""), picture = useRef<HTMLImageElement>(null), frame = useRef<HTMLDivElement>(null), /** You had control when the connection broke. */ again = useRef(false), now = useRef<Control>("claude");
   const post = (body: object) => call<{ secret?: true }>(`/api/sessions/${id}/touch`, { view: view.current, ...body });
 
+  /* A phone opens its keyboard only for a real text field, and only during your tap. So a tap goes to this hidden one, and what changes in it goes to the page. */
+  const pad = useRef<HTMLTextAreaElement>(null), padText = useRef(BLANK), /** Taps without an answer yet: did it land in a text field? */ asked = useRef(0), tapped = useRef(false);
+  const isTyping = () => document.activeElement === pad.current && pad.current !== null;
+  /** The cursor in the page went somewhere else, so what you typed before does not count any more. */
+  const blank = () => { if (!isTyping()) return; const p = pad.current!; p.value = padText.current = BLANK; p.setSelectionRange(BLANK.length, BLANK.length); };
+  /** The hidden field lies where you tapped, so the phone keeps that place above its keyboard. */
+  const openKeyboard = (e?: { clientX: number; clientY: number }) => {
+    const p = pad.current!, img = picture.current!, r = img.getBoundingClientRect(), inside = (n: number, all: number) => `${Math.max(0, Math.min(n, all))}px`;
+    if (e) { p.style.left = inside(e.clientX - r.left, r.width - 2); p.style.top = inside(e.clientY - r.top - 10, r.height - 22); }
+    p.focus(); blank();
+  };
+  const onPad = () => {
+    const now = pad.current!.value, { back, text, moved } = typed(padText.current, now);
+    padText.current = now;
+    for (let n = 0; n < back; n++) void send({ t: "key", key: "Backspace" });
+    if (text) void send({ t: "type", text });
+    if (moved || isUsedUp(now)) blank();
+  };
+
   /* One request at a time, so everything arrives in the order you did it. What comes meanwhile goes together in the next one. */
   const waiting = useRef<Touch[]>([]), sending = useRef(false);
   const send = async (e: Touch) => {
@@ -73,7 +93,7 @@ function Screen({ id, profile }: { id: string; profile: string }) {
     else list.push(e);
     if (sending.current) return;
     sending.current = true;
-    try { while (waiting.current.length) await post({ events: waiting.current.splice(0, 100) }); } catch (x) { waiting.current = []; if (!lost) setError(message(x)); }
+    try { while (waiting.current.length) await post({ events: waiting.current.splice(0, 100) }); } catch (x) { waiting.current = []; asked.current = 0; if (!lost) setError(message(x)); }
     sending.current = false;
   };
 
@@ -86,10 +106,12 @@ function Screen({ id, profile }: { id: string; profile: string }) {
         if (source !== mine) return;
         const e: ScreenEvent = JSON.parse(m.data);
         switch (e.type) {
-          case "open": view.current = e.view; waiting.current = []; setLost(false); setError(""); if (again.current) void post({ control: true }).catch(() => {}); return;
+          case "open": view.current = e.view; waiting.current = []; asked.current = 0; setLost(false); setError(""); if (again.current) void post({ control: true }).catch(() => {}); return;
           case "tabs": setTabs({ list: e.tabs, shown: e.shown }); return;
           case "about": setAbout(e); return;
           case "problem": setError(e.text); return;
+          // You tapped a button or a link: the keyboard closes again. Only the answer to your last tap counts.
+          case "field": asked.current = Math.max(0, asked.current - 1); if (!e.on && !asked.current && isTyping()) frame.current?.focus({ preventScroll: true }); return;
           case "control": now.current = e.control; if (e.control !== "wait") again.current = e.control === "you"; setControl(e.control); setSecret(false); setError(e.text ?? ""); if (e.control === "you") frame.current?.focus({ preventScroll: true }); return;
           case "frame": {
             const img = picture.current;
@@ -134,8 +156,8 @@ function Screen({ id, profile }: { id: string; profile: string }) {
   const pointer = {
     onPointerDown: (e: React.PointerEvent) => {
       if (e.button === 1) return;
+      if (e.pointerType === "touch") { tapped.current = false; finger.current = { x: e.clientX, y: e.clientY, moved: false }; return; }
       frame.current!.focus({ preventScroll: true });
-      if (e.pointerType === "touch") { finger.current = { x: e.clientX, y: e.clientY, moved: false }; return; }
       e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
       void send({ t: "down", ...at(e), right: e.button === 2, count: count(e) });
     },
@@ -153,9 +175,12 @@ function Screen({ id, profile }: { id: string; profile: string }) {
       const f = finger.current; finger.current = null;
       if (e.pointerType !== "touch") return void (e.button !== 1 && send({ t: "up", ...at(e), right: e.button === 2, count: clicks.current.n || 1 }));
       if (!f || f.moved) return;
-      const n = count(e);
+      const n = count(e); tapped.current = true;
       void send({ t: "down", ...at(e), right: false, count: n }); void send({ t: "up", ...at(e), right: false, count: n });
     },
+    // After a tap. An iPhone opens the keyboard here, and not later.
+    onClick: (e: React.MouseEvent) => { if (!tapped.current) return; tapped.current = false; openKeyboard(e); asked.current++; void send({ t: "field" }); },
+    onMouseDown: (e: React.MouseEvent) => e.preventDefault(), // else the frame takes the cursor, and an open keyboard closes and opens
     onPointerCancel: () => { finger.current = null; },
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   };
@@ -174,7 +199,9 @@ function Screen({ id, profile }: { id: string; profile: string }) {
       if (e.nativeEvent.isComposing) return;
       if (e.key === "Escape" && e.shiftKey) { e.preventDefault(); frame.current!.closest(".screen")!.querySelector<HTMLElement>(".giveback")?.focus(); return; }
       const touch = toTouch(e);
-      if (touch) { e.preventDefault(); void send(touch); }
+      // These change the hidden field, and that change is sent. 229: the keyboard still works on a word.
+      if (e.target === pad.current && (touch?.t === "type" || (touch?.t === "key" && touch.key === "Backspace") || e.nativeEvent.keyCode === 229)) return;
+      if (touch) { e.preventDefault(); void send(touch); blank(); }
     },
     onPaste: (e: React.ClipboardEvent) => { const text = e.clipboardData.getData("text/plain"); if (text) { e.preventDefault(); void send({ t: "type", text: text.slice(0, 4_000) }); } },
   };
@@ -192,17 +219,19 @@ function Screen({ id, profile }: { id: string; profile: string }) {
     {about.others.length > 0 && <p className="shared"><b>Also in use by {about.others.map((t) => `"${t}"`).join(" and ")}.</b> It is Chrome on your computer, and all sessions share it. Let one session work at a time.</p>}
     {error && <ErrorLine>{error}</ErrorLine>}
     <div className="lead" hidden={(!shown && control === "claude") || lost}>
-      {you ? <p><b>You have control.</b> Claude waits. Log in completely, then give the browser back.{fine() && " Click the page to type in it. Shift+Esc leaves it."}</p> : <p>{control === "wait" ? "Claude finishes its step in the browser first…" : "You only watch. Take control to log in, click or type."}</p>}
+      {you ? <p><b>You have control.</b> Claude waits. Log in completely, then give the browser back.{fine() && " Click the page to type in it. Shift+Esc leaves it."}{!fine() && " Tap a field to type in it."}</p> : <p>{control === "wait" ? "Claude finishes its step in the browser first…" : "You only watch. Take control to log in, click or type."}</p>}
       {control === "claude" ? <button className="btn primary" type="button" onClick={(e) => void attempt(e.currentTarget, () => post({ control: true }))}>Take control</button> : <button className="btn giveback" type="button" onClick={(e) => void attempt(e.currentTarget, () => giveBack())}>{you ? "Give back" : "Cancel"}</button>}
     </div>
     {secret && <div className="ask"><h3>A password may still be in the page</h3><p>Claude can read every field. Press the login button in the page first, or empty the field.</p><div className="actions"><button className="btn bad" type="button" onClick={(e) => void attempt(e.currentTarget, () => giveBack(true))}>Give back anyway</button><button className="btn primary" type="button" onClick={() => setSecret(false)}>Keep control</button></div></div>}
     <div ref={frame} id="screen" className={large ? "large" : undefined} hidden={!shown} data-control={control} tabIndex={you ? 0 : -1} role={you ? "application" : "img"} aria-label={you ? "The page in Claude's browser. Your keys go there. Shift+Escape leaves it." : "The page in Claude's browser"} {...(you ? keys : {})}>
       <img ref={picture} alt="" draggable={false} {...(you ? pointer : {})} />
+      {you && <textarea ref={pad} defaultValue={BLANK} onInput={onPad} tabIndex={-1} aria-label="Keyboard for the page" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} />}
     </div>
     {you && <form autoComplete="off" onSubmit={write}><input type={hide ? "password" : "text"} name="typed" aria-label="Text for the page" placeholder="Text for the field you tapped" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} /><button className="btn" type="submit">Type it</button></form>}
-    {shown && <div className="keys">
+    {shown && <div className="keys" onMouseDown={(e) => { if (isTyping()) e.preventDefault(); /* the keyboard stays open */ }}>
       {you && <>
-        {[["Tab", "Tab"], ["Enter", "Enter"], ["Backspace", "Backspace"], ["Up", "ArrowUp"], ["Down", "ArrowDown"]].map(([name, key]) => <button key={key} className="btn" type="button" onClick={() => void send({ t: "key", key })}>{name}</button>)}
+        {[["Tab", "Tab"], ["Enter", "Enter"], ["Backspace", "Backspace"], ["Up", "ArrowUp"], ["Down", "ArrowDown"]].map(([name, key]) => <button key={key} className="btn" type="button" onClick={() => { void send({ t: "key", key }); blank(); }}>{name}</button>)}
+        {!fine() && <Small label="Keyboard" sign="keyboard" onClick={() => openKeyboard()} />}
         <Small label={hide ? "Show text" : "Hide text"} sign="eye" onClick={() => setHide(!hide)} />
         <Small label="Back" sign="back" onClick={() => void send({ t: "nav", to: "back" })} /><Small label="Reload" sign="reload" onClick={() => void send({ t: "nav", to: "reload" })} />
       </>}

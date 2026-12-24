@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
 import type { FromView, Shared, ToView, Touch } from "./browser.ts";
 
 /*
@@ -90,6 +90,19 @@ async function end(all: Shared[]): Promise<void> {
   process.exit(0);
 }
 
+/** Can you write where the cursor of the page is? It can be in a frame of another site. */
+async function inField(page: Page): Promise<boolean> {
+  for (let frame: Frame = page.mainFrame(); ; ) {
+    const at = (await frame.evaluateHandle(() => { let n = document.activeElement; while (n?.shadowRoot?.activeElement) n = n.shadowRoot.activeElement; return n; })).asElement();
+    if (!at) return false;
+    try {
+      const inner = await at.contentFrame();
+      if (inner) { frame = inner; continue; }
+      return await at.evaluate((n) => (n instanceof HTMLInputElement ? !/^(button|submit|reset|image|checkbox|radio|file|range|color)$/.test(n.type) : n instanceof HTMLTextAreaElement) ? !(n as HTMLInputElement).readOnly : n instanceof HTMLElement && n.isContentEditable);
+    } finally { void at.dispose().catch(() => {}); }
+  }
+}
+
 async function touch(e: Touch): Promise<void> {
   if (e.t === "seen") { seen?.(); seen = null; return; }
   if (e.t === "tab") { const tab = tabs.find((t) => t.id === e.id); if (tab) show(tab); return; }
@@ -102,6 +115,8 @@ async function touch(e: Touch): Promise<void> {
     case "wheel": await page.mouse.move(e.x, e.y); return page.mouse.wheel(e.dx, e.dy);
     case "type": return page.keyboard.type(e.text);
     case "key": return page.keyboard.press(e.key);
+    // Not waited for: the letters you type go on. No answer in time counts as yes, so the keyboard of your phone stays.
+    case "field": void inTime(inField(page), true).then((on) => tell({ type: "field", on })); return;
     // These wait for the whole page. The pictures show how far it is.
     case "go": void page.goto(e.url, { waitUntil: "commit" }).catch(() => tell({ type: "problem", text: "This address did not open." })); return;
     case "nav": void (e.to === "back" ? page.goBack({ waitUntil: "commit" }) : e.to === "forward" ? page.goForward({ waitUntil: "commit" }) : page.reload({ waitUntil: "commit" })).catch(() => {}); return;

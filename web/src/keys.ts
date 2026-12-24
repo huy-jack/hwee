@@ -19,7 +19,7 @@ const empty = (at: Element) => [boxes.session, boxes.home, boxes.reply].some((bo
 /** Text is chosen, so Ctrl+C copies it. */
 const chosen = (at: Element) => Boolean(getSelection()?.toString()) || ((at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement) && at.selectionStart !== at.selectionEnd);
 /** You have control of Claude's browser, and every key goes there. */
-const inBrowser = () => document.activeElement?.matches('#screen[data-control="you"]') === true;
+const inBrowser = () => Boolean(document.activeElement?.closest('#screen[data-control="you"]'));
 /** The key you hold to speak comes first of all: while you hold it, or choose a new one, no other key does its work. */
 addEventListener("keydown", (e) => { talkDown(e, () => (e.isComposing || inBrowser() ? null : attachTo())); }, true);
 addEventListener("keyup", talkUp, true);

@@ -150,7 +150,28 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.settle();
     const down = JSON.parse(t.fx.log.find((l) => l.includes('"t":"down"'))!.replace(/^POST \S+ /, "")).events.find((e: any) => e.t === "down");
     t.check(Math.abs(down.x - 390) <= 2 && Math.abs(down.y - 246) <= 2, `a click in the middle lands at ${down.x},${down.y}`);
+    if (t.phone) {
+      // The keys of a phone go to a hidden text field, and from there to the browser.
+      const pad = "#screen textarea", isOpen = () => t.page.evaluate(() => document.activeElement?.matches("#screen textarea")), tap = async () => { await t.page.touchscreen.tap(...middle); await t.settle(); };
+      const sent = () => { const all = t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${id}/touch`)).flatMap((l) => JSON.parse(l.replace(/^POST \S+ /, "")).events ?? []).filter((e: any) => e.t === "type" || e.t === "key").map((e: any) => e.text ?? `<${e.key}>`).join(""); return all; };
+      const after = async (what: () => Promise<unknown>) => { const had = sent().length; await what(); await t.settle(); return sent().slice(had); };
+      t.check(await isOpen(), "a tap opens the keyboard"); t.check(posts('"t":"field"') === 1, "and asks if it is a text field");
+      const spot = await t.page.locator(pad).evaluate((n) => { const r = n.getBoundingClientRect(); return [r.x, r.y + r.height / 2]; }); t.check(Math.abs(spot[0] - middle[0]) <= 3 && Math.abs(spot[1] - middle[1]) <= 3, `the hidden field is under the finger: ${spot} and ${middle}`);
+      t.fx.send(at, { type: "field", on: true }); await t.settle(300); t.check(await isOpen(), "it stays for a text field");
+      let got = await after(() => t.page.keyboard.type("n /1")); t.check(got === "n /1", `letters go once to the browser, and are no shortcuts here: ${got}`);
+      got = await after(() => t.key("Backspace")); t.check(got === "<Backspace>", `Backspace goes once: ${got}`);
+      got = await after(() => t.key("Enter", "Backspace")); t.check(got === "<Enter><Backspace>", `Backspace also works where nothing was typed: ${got}`);
+      got = await after(() => t.page.evaluate(() => { for (const c of "huy") document.execCommand("insertText", false, c); const p = document.activeElement as HTMLTextAreaElement; p.setSelectionRange(p.value.length - 2, p.value.length); document.execCommand("insertText", false, "úy"); }));
+      t.check(got === "huy<Backspace><Backspace>úy", `an accent that comes later: ${got}`);
+      got = await after(() => t.page.evaluate(() => { (document.activeElement as HTMLTextAreaElement).setSelectionRange(40, 40); for (const c of "xy") document.execCommand("insertText", false, c); })); t.check(got === "xy", `the cursor moved up in the hidden field: ${got}`);
+      got = await after(async () => { for (let n = 0; n < 120; n++) await t.page.keyboard.press("Backspace"); }); t.check(got === "<Backspace>".repeat(120), "holding Backspace never runs out");
+      await t.click('.screen button:text-is("Tab")'); t.check(await isOpen(), "the keyboard stays open for the next field");
+      await tap(); t.fx.send(at, { type: "field", on: false }); await t.settle(300); t.check(!(await isOpen()), "it closes when you tap a button of the page");
+      await tap(); await tap(); t.fx.send(at, { type: "field", on: false }); await t.settle(300); t.check(await isOpen(), "the answer to an older tap does not close it"); t.fx.send(at, { type: "field", on: false }); await t.settle(300);
+      await t.click('.screen button:has-text("Keyboard")'); t.check(await isOpen(), "you can open it yourself");
+    }
     if (!t.phone) {
+      t.check(await t.page.evaluate(() => document.activeElement?.id === "screen"), "a mouse needs no hidden field");
       await t.page.keyboard.type("n /1"); await t.key("Tab", "Control+a", "Escape", "Enter");
       const sent = t.fx.log.filter((l) => l.includes("/touch")).join("\n");
       t.check(["Tab", "Control+a", "Escape", "Enter"].every((k) => sent.includes(`"key":"${k}"`)), "keys go to the browser");
