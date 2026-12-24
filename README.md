@@ -123,12 +123,31 @@ That writes `out/hwee-<version>.tgz`, the same kind of file as in Releases. `npm
 
 You can read the code here, but it has no open licence. Ask before you use it in something else.
 
-## Optional: on your phone
+## Optional: from another computer or your phone
 
-You do not need this on one computer. Hwee listens only on the computer itself. To open it on your phone, install [Tailscale](https://tailscale.com) on both, with the same account. Then run this on the computer:
+You do not need this on one computer. Install Hwee on the computer that has your code and Claude Code, for example a Linux server. The other device needs only a browser. Hwee listens only on its own computer, so choose one of these ways to reach it.
+
+### With Tailscale: laptop and phone
+
+Install [Tailscale](https://tailscale.com) on both, with the same account. Then run this on the computer with Hwee:
 
 ```text
 tailscale serve --bg 5197
 ```
 
 It prints an `https://` address that only your own devices can open. Notifications on the phone and "Install as an app" need this address.
+
+### With SSH: laptop only
+
+Use this when `ssh <name>` already works from your laptop. Run it on the laptop, and keep the window open. It shows nothing while it works:
+
+```text
+ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -L 5198:127.0.0.1:5197 <name>
+```
+
+Then open http://localhost:5198. The microphone works there too.
+
+- When the connection is lost, the command ends after about a minute. Run it again. The sessions go on, and you stay logged in.
+- Ctrl+C closes only the connection, not Hwee.
+- Did you set Hwee up with `--host` or `--port`? Put that address and port in the place of `127.0.0.1:5197`. `hwee status` shows them.
+- Do you also use Hwee on the laptop itself? Open that one at `http://127.0.0.1:5197` and the remote one at `http://localhost:5198`. With the same name in both addresses, one login ends the other.
