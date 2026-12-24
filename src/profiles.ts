@@ -1,13 +1,15 @@
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { HttpError } from "./http.ts";
-import { full, HOME, tilde } from "./paths.ts";
+import { full, HOME } from "./paths.ts";
 import { claudeEnv, COLOURS, dirOf, FILE, findProfile, firstFolder, foundDirs, isId, nameOf, NORMAL_DIR, profiles, real, type Colour, type Profile, type ProfileInfo } from "./profile.ts";
 import { claude, LOGIN_HELP } from "./sessions.ts";
 import { writeState } from "./state.ts";
 
 /** Changes the list of profiles. Only the page service uses this file, so the list has one writer. */
 
+/** A path in your home folder with "~". Here and not in paths.ts: the sessions load that one, and an update would restart them. */
+export const tilde = (path: string) => (path === HOME || path.startsWith(`${HOME}/`) ? path.replace(HOME, "~") : path);
 const save = (list: ProfileInfo[]) => writeState(FILE, { profiles: list });
 
 /** What the page needs to draw the profiles. `first` is the folder of a new session. */

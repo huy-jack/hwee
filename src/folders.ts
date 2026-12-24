@@ -2,8 +2,9 @@ import { existsSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parseFolder } from "./http.ts";
-import { HOME, OS, tilde } from "./paths.ts";
+import { HOME, OS } from "./paths.ts";
 import { gitTop, ownerOf, wrongFolder, type Profile } from "./profile.ts";
+import { tilde } from "./profiles.ts";
 
 /* The window that chooses a folder: what is in it, and if a session can start there. */
 

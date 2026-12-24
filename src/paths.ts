@@ -25,5 +25,3 @@ export const EXT = extname(import.meta.filename);
 export const PORT = Number(process.env.DASHBOARD_PORT ?? 5197);
 /** "~/dev" as a full path, without a slash at the end. */
 export const full = (path: string) => path.trim().replace(/^~(?=\/|$)/, HOME).replace(/(.)\/+$/, "$1");
-/** The other way: a path in your home folder with "~". */
-export const tilde = (path: string) => (path === HOME || path.startsWith(`${HOME}/`) ? path.replace(HOME, "~") : path);
