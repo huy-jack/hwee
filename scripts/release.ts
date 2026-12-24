@@ -87,7 +87,7 @@ async function main(): Promise<void> {
   say("2. Version");
   if (now === version) say("  ok    has this number already");
   else {
-    const readme = readFileSync(join(ROOT, "README.md"), "utf8"), next = readme.replaceAll(`hwee-${now}.tgz`, name);
+    const readme = readFileSync(join(ROOT, "README.md"), "utf8"), next = readme.replaceAll(`/v${now}/`, `/${tag}/`).replaceAll(`hwee-${now}.tgz`, name);
     if (next === readme) throw new Stop(`README.md does not name hwee-${now}.tgz, so it would show an old file.`);
     execFileSync("npm", ["version", version, "--no-git-tag-version", "--ignore-scripts"], { cwd: ROOT, stdio: "ignore" });
     writeFileSync(join(ROOT, "README.md"), next);

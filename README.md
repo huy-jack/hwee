@@ -1,147 +1,147 @@
+<div align="center">
+
+<img src="public/icon.svg" width="72" alt="">
+
 # Hwee
 
-One page for all your Claude Code sessions, on your own computer. You see what each one does, answer its questions, read its changes and start new ones.
+**All your Claude Code sessions on one page.**
 
-Claude Code does the work with your own login: a Claude subscription is enough, and you need no API key. Everything stays on your computer. Only you can open the page, at `http://127.0.0.1:5197`. Hwee is a personal tool, not a product of Anthropic.
+See what each one does, answer its questions, read its changes and start new ones.<br>On your computer, and on your phone.
 
-## What you need
+[![Release](https://img.shields.io/github/v/release/huy-jack/hwee?label=release&color=1f6b4a)](https://github.com/huy-jack/hwee/releases/latest)
+![Works on macOS, Linux and WSL 2](https://img.shields.io/badge/macOS%20·%20Linux%20·%20WSL%202-1f6b4a)
+![Node.js 24 or newer](https://img.shields.io/badge/Node.js-24%2B-1f6b4a)
 
-- A Mac, Linux, or Windows with WSL 2
-- [Node.js](https://nodejs.org) 24 or newer. Check with `node -v`
-- [Claude Code](https://claude.com/claude-code), logged in: run `claude auth login` once
-- Good to have: `git`, and `gh` for pull requests
+[Install](#install) · [What it does](#what-it-does) · [On your phone](#on-your-phone-or-another-computer) · [Help](#help)
 
-## Get the file
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/home-dark.png">
+  <img src="docs/home-light.png" alt="The list of sessions on the left: two need you, two are working, four are ready. On the right, the conversation of one session with a diagram and a command to run.">
+</picture>
 
-Open **Releases** on the right side of this page and download the newest `hwee-<version>.tgz`. Open a terminal in the folder with that file for the install. To hear about new versions: **Watch**, **Custom**, **Releases**.
+</div>
 
-If `node -v` shows less than 24, or npm says `EACCES: permission denied`, install Node.js with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating), open a new terminal and run `nvm install 24`. Do not use `sudo`.
+## Why
 
-## Install on a Mac
+Claude Code is one terminal for each session. With five of them, you no longer see which one waits for you.
 
-```text
-npm install -g ./hwee-1.2.2.tgz
+Hwee puts them all on one page. What needs you is at the top, and one click answers it.
+
+- **Your own login.** A Claude subscription is enough. You need no API key.
+- **On your computer.** There is no Hwee account and no Hwee cloud.
+- **The real Claude Code.** It uses your own settings, commands and MCP servers.
+
+## What it does
+
+| You can | How |
+|---|---|
+| **Answer from the list** | Allow a command, choose an option or approve a plan, without opening the session |
+| **Read the changes** | Every changed file beside the conversation. Click a line to comment, and Claude gets your comments as one message |
+| **Follow pull requests** | Checks, reviews and conversation, with the login of `gh` |
+| **Talk instead of typing** | Hold a key or a button, speak, release. The words are made on your own computer |
+| **Run a command** | Commands in an answer have a Run button. The ones known as risky ask first |
+| **See diagrams** | A diagram in an answer is a picture. Zoom in, copy it or save it |
+| **Watch the browser** | See the page that Claude has open, and take over for a login |
+| **Keep work and private apart** | A profile for each Claude login, with its own folders |
+| **Hear when it is done** | A notification when a session needs you, or when one that you chose is finished |
+
+### The changes beside the conversation
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/changes-dark.png">
+  <img src="docs/changes-light.png" alt="The changed files of a session beside the conversation">
+</picture>
+
+### The same page on your phone
+
+<p align="center">
+  <img src="docs/phone-list.png" width="31%" alt="Phone: the list of sessions, with Allow and Deny">
+  <img src="docs/phone-ask.png" width="31%" alt="Phone: Claude asks to run the tests">
+  <img src="docs/phone-answer.png" width="31%" alt="Phone: an answer with a diagram, in dark mode">
+</p>
+
+## Install
+
+You need [Node.js](https://nodejs.org) 24 or newer, and [Claude Code](https://claude.com/claude-code), logged in with `claude auth login`. Good to have: `git`, and `gh` for pull requests.
+
+```sh
+npm install -g https://github.com/huy-jack/hwee/releases/download/v1.2.2/hwee-1.2.2.tgz
 hwee init
-hwee start
 ```
 
-`hwee init` asks for your profiles and a password. `hwee start` runs Hwee in that terminal window. Open http://127.0.0.1:5197. Ctrl+C stops it, and with it every session that is open in Hwee. They open again at the next start.
+`hwee init` asks for your profiles and a password. Then:
 
-Use the Terminal of the Mac itself. Over ssh, Claude Code often cannot read its login.
+| Your computer | What to do |
+|---|---|
+| **Mac** | Run `hwee start`. Hwee runs as long as that terminal window is open |
+| **Linux, WSL 2** | Nothing more. Hwee runs as a service, and starts with the computer |
 
-On a Mac, Hwee does not start by itself with the computer. It also has no memory limit for a session. It shows memory and disk, and it warns when macOS itself says that memory is low.
+Open **http://127.0.0.1:5197** and log in with your password.
 
-## Install on Linux or WSL
+To talk instead of typing, load the speech models once (0.6 GB): `hwee voice`
 
-```text
-npm install -g ./hwee-1.2.2.tgz
-hwee init
-```
+<details>
+<summary><b>npm says <code>EACCES</code>, or Node.js is too old</b></summary>
 
-`hwee init` asks for your profiles and a password. Then it starts Hwee as a service, and starts it again with the computer. Only to try it, without a service: `hwee start`. With `python3`, the page also shows memory and disk. It shows only what your computer has: in WSL also the memory of Windows and the Windows drive that holds your Linux. A memory limit for each session needs systemd.
+Install Node.js with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating), open a new terminal and run `nvm install 24`. Then install Hwee again. Do not use `sudo`.
+</details>
 
-In WSL, turn systemd on if it is off. Put this in `/etc/wsl.conf`, then run `wsl --shutdown` in Windows:
+<details>
+<summary><b>More about a Mac</b></summary>
 
-```text
-[boot]
-systemd=true
-```
+- Ctrl+C stops Hwee, and with it every session that is open in Hwee. They open again at the next start.
+- Use the Terminal of the Mac itself. Over ssh, Claude Code often cannot read its login.
+- Hwee does not start by itself with the computer. It has no memory limit for a session, and it does not show memory and disk.
+</details>
 
-WSL stops by itself some time after you close its last window, and Hwee stops with it. Keep one WSL window open.
+<details>
+<summary><b>More about Linux and WSL 2</b></summary>
 
-## When something does not work
+- Only to try it, without a service: `hwee start`.
+- With `python3`, the page also shows memory and disk.
+- In WSL, turn systemd on if it is off. Put this in `/etc/wsl.conf`, then run `wsl --shutdown` in Windows:
 
-Run `hwee doctor`. It checks everything and says what to do.
+  ```text
+  [boot]
+  systemd=true
+  ```
 
-## Talk instead of typing
-
-Hold Alt+V (Option+V on a Mac), speak, and release it: the message is sent. The microphone button only writes what you say in the message box. On a phone, hold the empty message box and speak. English only, 2 minutes at most. Your voice stays on your computer. **Settings, Messages** chooses another key, or writes the words without sending them. The speech models are not in the package, so load them once:
-
-```text
-hwee voice
-```
-
-That loads 0.6 GB. "Precise" uses about 1.8 GB of memory while you use it, "Fast" about 0.7 GB. For Fast only: `hwee voice small`, then choose it in **Settings, Messages**.
-
-## Profiles
-
-A profile is one Claude Code login with its own folder, for example one for work and one for yourself. Everything is in **Settings, Profiles**: add, change, remove, and see who is logged in.
-
-- The first profile uses the normal folder, `~/.claude`.
-- A new one gets its own folder, for example `~/.claude-work`. Hwee shows the command that logs you in. Run it in a terminal. Hwee never sees your password or your token.
-- **Project folders**: sessions in these folders start in that profile only, so work never runs on your private account by mistake.
-- **API key or cloud provider**: put the variables in `~/.config/hwee/env`, one `NAME=value` on each line, and turn the switch on for that profile. Then restart Hwee: on a Mac, stop `hwee start` and run it again; on Linux, `systemctl --user restart hwee-sessions hwee`. This stops the open sessions for a moment.
-- Remove only takes a profile off the page. The folder, the login and the conversations stay.
+- WSL stops by itself some time after you close its last window, and Hwee stops with it. Keep one WSL window open.
+</details>
 
 ## Update
 
-On a Mac: press Ctrl+C where Hwee runs, then
+Take the install command from the [newest release](https://github.com/huy-jack/hwee/releases/latest) or from this page. To hear about new versions: **Watch**, **Custom**, **Releases**.
 
-```text
-npm install -g ./hwee-<new version>.tgz
-hwee start
-```
-
-On Linux:
-
-```text
-npm install -g ./hwee-<new version>.tgz
-hwee update
-```
-
-When open sessions have to stop for it, `hwee update` says so and changes nothing. `hwee update --sessions` goes on; the sessions open again by themselves. When the new version does not answer, the old one comes back by itself. Run `hwee update` also after you changed your version of Node.js.
-
-## Safety
-
-- **Who has the password can run commands on your computer as you.** Choose a long one, and never put the page on the open internet.
-- After 5 wrong passwords in 15 minutes nobody can log in for a while. `hwee password` sets a new one.
-- In Settings, Security you can log out every other device.
-
-## Other commands
-
-| Command | What it does |
+| Your computer | What to do |
 |---|---|
-| `hwee status` | Says if it runs, and where |
-| `hwee doctor` | Checks everything it needs |
-| `hwee init --port 6000` | Another port. `--host` sets another address |
-| `hwee uninstall` | Linux: removes the services. Settings and conversations stay |
-| `npm uninstall -g hwee` | Removes the command |
-| `journalctl --user -u hwee -n 50` | Linux: the last lines of the log |
+| **Mac** | Press Ctrl+C where Hwee runs, install the new version, then run `hwee start` |
+| **Linux, WSL 2** | Install the new version, then run `hwee update` |
 
-Settings are in `~/.config/hwee`. Files that you add to a message and the speech models are in `~/.local/share/hwee`.
+When open sessions have to stop for it, `hwee update` says so and changes nothing. `hwee update --sessions` goes on, and the sessions open again by themselves. When the new version does not answer, the old one comes back. Run `hwee update` also after you changed your version of Node.js.
 
-## Build it from the source
+## On your phone or another computer
 
-With [Node.js](https://nodejs.org) 24 or newer, in a clone of this repo:
+You do not need this on one computer. Hwee listens only on the computer it runs on. The other device needs only a browser, and one of these two ways to reach it.
 
-```text
-npm ci
-npm run package
-```
+<details>
+<summary><b>With Tailscale: phone and laptop</b></summary>
 
-That writes `out/hwee-<version>.tgz`, the same kind of file as in Releases. `npm run check` checks the types, and `npm test` runs the tests. `npm run check:page` checks the page in a browser: load that once with `npx playwright-core install chromium`.
+Install [Tailscale](https://tailscale.com) on both devices, with the same account. Then run this on the computer with Hwee:
 
-You can read the code here, but it has no open licence. Ask before you use it in something else.
-
-## Optional: from another computer or your phone
-
-You do not need this on one computer. Install Hwee on the computer that has your code and Claude Code, for example a Linux server. The other device needs only a browser. Hwee listens only on its own computer, so choose one of these ways to reach it.
-
-### With Tailscale: laptop and phone
-
-Install [Tailscale](https://tailscale.com) on both, with the same account. Then run this on the computer with Hwee:
-
-```text
+```sh
 tailscale serve --bg 5197
 ```
 
 It prints an `https://` address that only your own devices can open. Notifications on the phone and "Install as an app" need this address.
+</details>
 
-### With SSH: laptop only
+<details>
+<summary><b>With SSH: laptop only</b></summary>
 
 Use this when `ssh <name>` already works from your laptop. Run it on the laptop, and keep the window open. It shows nothing while it works:
 
-```text
+```sh
 ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -L 5198:127.0.0.1:5197 <name>
 ```
 
@@ -151,3 +151,78 @@ Then open http://localhost:5198. The microphone works there too.
 - Ctrl+C closes only the connection, not Hwee.
 - Did you set Hwee up with `--host` or `--port`? Put that address and port in the place of `127.0.0.1:5197`. `hwee status` shows them.
 - Do you also use Hwee on the laptop itself? Open that one at `http://127.0.0.1:5197` and the remote one at `http://localhost:5198`. With the same name in both addresses, one login ends the other.
+</details>
+
+## Safety
+
+> [!IMPORTANT]
+> Who has the password can run commands on your computer as you. Choose a long one, and never put the page on the open internet.
+
+- Hwee refuses to listen on every network.
+- After 5 wrong passwords in 15 minutes, nobody can log in for a while.
+- Your password is saved only as a hash. Hwee never sees the password or the token of your Claude login.
+- **Settings, Security** logs out every other device.
+
+## Help
+
+**Something does not work?** Run `hwee doctor`. It checks everything and says what to do.
+
+| Command | What it does |
+|---|---|
+| `hwee status` | Says if it runs, and where |
+| `hwee doctor` | Checks everything it needs |
+| `hwee password` | Sets a new password |
+| `hwee voice` | Loads the speech models |
+| `hwee init --port 6000` | Another port. `--host` sets another address |
+| `hwee uninstall` | Linux: removes the services. Settings and conversations stay |
+| `npm uninstall -g hwee` | Removes the command |
+| `journalctl --user -u hwee -n 50` | Linux: the last lines of the log |
+
+<details>
+<summary><b>Profiles: more than one Claude login</b></summary>
+
+A profile is one Claude Code login with its own folder, for example one for work and one for yourself. Everything is in **Settings, Profiles**.
+
+- The first profile uses the normal folder, `~/.claude`.
+- A new one gets its own folder, for example `~/.claude-work`. Hwee shows the command that logs you in. Run it in a terminal.
+- **Project folders**: sessions in these folders start in that profile only, so work never runs on your private account by mistake.
+- **API key or cloud provider**: put the variables in `~/.config/hwee/env`, one `NAME=value` on each line, and turn the switch on for that profile. Then restart Hwee: on a Mac, stop `hwee start` and run it again; on Linux, `systemctl --user restart hwee-sessions hwee`. This stops the open sessions for a moment.
+- Remove only takes a profile off the page. The folder, the login and the conversations stay.
+</details>
+
+<details>
+<summary><b>Voice: keys, models and memory</b></summary>
+
+- Hold Alt+V (Option+V on a Mac), speak, and release it: the message is sent.
+- The microphone button only writes what you say in the message box.
+- On a phone, hold the empty message box and speak.
+- English only, 2 minutes at most.
+- **Settings, Messages** chooses another key, or writes the words without sending them.
+- "Precise" uses about 1.8 GB of memory while you use it, "Fast" about 0.7 GB. For Fast only: `hwee voice small`, then choose it in **Settings, Messages**.
+</details>
+
+<details>
+<summary><b>Where Hwee keeps its files</b></summary>
+
+Settings are in `~/.config/hwee`. Files that you add to a message and the speech models are in `~/.local/share/hwee`. Your conversations stay in the folders of Claude Code.
+</details>
+
+## Build it yourself
+
+```sh
+npm ci
+npm run package
+```
+
+That writes `out/hwee-<version>.tgz`, the same kind of file as in Releases.
+
+| Command | What it does |
+|---|---|
+| `npm run check` | Checks the types |
+| `npm test` | Runs the tests |
+| `npm run check:page` | Checks the page in a browser. Load that once: `npx playwright-core install chromium` |
+| `npm run shots` | Draws the pictures of this page again |
+
+---
+
+<sub>Hwee is a personal tool, not a product of Anthropic. You can read the code here, but it has no open licence: ask before you use it in something else. The sessions in the pictures are made up.</sub>
