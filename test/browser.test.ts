@@ -99,6 +99,9 @@ test("you see Claude's browser, log in there, and give it back", async (t) => {
   assert.equal(await field(), false); assert.equal(await field(...click(20)), true); assert.equal(await field(...click(300)), false);
   await page.evaluate((src) => new Promise((done) => { const f = document.createElement("iframe"); f.id = "f"; f.style.cssText = "position:absolute;top:400px;left:0;border:0"; f.onload = done; f.src = src; document.body.append(f); }), `http://localhost:${(site.address() as AddressInfo).port}/`);
   assert.equal(await field(...click(420)), true); assert.equal(await field(...click(530)), false, "nothing to write in, in the frame"); await page.evaluate(() => document.querySelector("#f")!.remove());
+  // A link: the page goes away while it is asked. The next page answers.
+  const home = page.url(); await page.evaluate(() => { const a = document.createElement("a"); a.href = "/two"; a.textContent = "a link"; a.style.cssText = "position:absolute;top:500px;left:0;font-size:40px"; document.body.append(a); });
+  await field(...click(20)); assert.equal(await field(...click(520)), false, "a link is no text field"); await until("the page of the link", async () => (await page.title()) === "Second"); await page.goto(home);
   await act(...click(20), { t: "type", text: "húy" }, { t: "key", key: "Tab" }, ...[..."S3cret!"].map((text): Touch => ({ t: "type", text })));
   await until("the password", async () => (await page.inputValue("#p")) === "S3cret!");
   assert.deepEqual((await post({ control: false })).body, { secret: true }); assert.equal(control(), "you"); assert.equal(held.at(-1), true);

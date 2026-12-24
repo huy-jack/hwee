@@ -102,6 +102,11 @@ async function inField(page: Page): Promise<boolean> {
     } finally { void at.dispose().catch(() => {}); }
   }
 }
+/** After a tap on a link the page goes away while it is asked. Then the next page says it. */
+async function asksField(page: Page): Promise<boolean> {
+  for (let n = 0; n < 10; n++) try { return await inField(page); } catch { await new Promise((r) => setTimeout(r, 100)); }
+  return true;
+}
 
 async function touch(e: Touch): Promise<void> {
   if (e.t === "seen") { seen?.(); seen = null; return; }
@@ -116,7 +121,7 @@ async function touch(e: Touch): Promise<void> {
     case "type": return page.keyboard.type(e.text);
     case "key": return page.keyboard.press(e.key);
     // Not waited for: the letters you type go on. No answer in time counts as yes, so the keyboard of your phone stays.
-    case "field": void inTime(inField(page), true).then((on) => tell({ type: "field", on })); return;
+    case "field": void inTime(asksField(page), true).then((on) => tell({ type: "field", on })); return;
     // These wait for the whole page. The pictures show how far it is.
     case "go": void page.goto(e.url, { waitUntil: "commit" }).catch(() => tell({ type: "problem", text: "This address did not open." })); return;
     case "nav": void (e.to === "back" ? page.goBack({ waitUntil: "commit" }) : e.to === "forward" ? page.goForward({ waitUntil: "commit" }) : page.reload({ waitUntil: "commit" })).catch(() => {}); return;
