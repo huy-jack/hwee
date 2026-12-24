@@ -1,0 +1,293 @@
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { accessSync, constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { createServer } from "node:net";
+import { arch, userInfo } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { parseArgs, promisify } from "node:util";
+import { hashPassword, writeSecret } from "./src/login.ts";
+import { psNow } from "./src/holder.ts";
+import { BUILD, withNode } from "./src/part.ts";
+import { DIR, HOME, LINUX, OS } from "./src/paths.ts";
+import { FILE, foundDirs, NORMAL_DIR, profileIds, profiles } from "./src/profile.ts";
+import { checkProfile, loginCommand, saveProfile } from "./src/profiles.ts";
+import { claudeBin } from "./src/sessions.ts";
+import { settings } from "./src/settings.ts";
+import { LINK, socketAt } from "./src/socket.ts";
+import { readState, writeState } from "./src/state.ts";
+import { NAME, PAGE, RECORDER, SESSIONS, SLICE, units } from "./src/units.ts";
+import { askedVoices, getVoices } from "./src/voice-get.ts";
+import { VOICE_KEYS, voiceFiles } from "./src/voices.ts";
+
+/* The command `hwee`. The two services do the work; this sets them up, checks them and updates them. */
+const run = promisify(execFile);
+const HELP = `hwee: your Claude Code sessions on one page
+
+  hwee init        Set up: profiles, address and password${LINUX ? ", and start with the computer" : ""}
+  hwee start       Run in this terminal (Ctrl+C stops it)
+  hwee status      Say if it runs, and where
+  hwee doctor      Check everything it needs
+  hwee password    Set a new password
+  hwee voice       Load the speech models for the microphone button (0.6 GB)
+${LINUX ? `  hwee update      Put the version of this command live
+  hwee uninstall   Remove the services. Your settings and conversations stay
+` : ""}
+  init and start:  --host <address>  --port <number>
+  init:            --yes   use the normal answers; the password comes from standard input
+  voice:           v3 or small, for one of the two models${LINUX ? `
+  update:          --sessions   also when open sessions stop for a moment` : ""}`;
+
+const ROOT = import.meta.dirname;
+/** The folder of the npm package, with its own node_modules. */
+const PACKAGE = dirname(ROOT);
+const HOMEDIR = `${HOME}/.local/share/hwee`, VERSIONS = join(HOMEDIR, "versions"), CURRENT = join(HOMEDIR, "current");
+const UNITS = `${process.env.XDG_CONFIG_HOME || `${HOME}/.config`}/systemd/user`, PASSWORD = join(DIR, "password");
+class Stop extends Error {}
+const say = (text = "") => console.log(text), ok = (text: string) => say(`  ok    ${text}`), bad = (text: string) => say(`  !!    ${text}`);
+type Where = { host: string; port: number };
+const saved = (): Where => ({ host: "127.0.0.1", port: 5197, ...readState<Partial<Where>>("server.json", {}) });
+const urlOf = (w: Where) => `http://${w.host.includes(":") ? `[${w.host}]` : w.host}:${w.port}`;
+const works = (command: string, args: string[]) => spawnSync(command, args, { stdio: "ignore", timeout: 20_000 }).status === 0;
+const ctl = (...args: string[]) => run("systemctl", ["--user", ...args], { timeout: 90_000 });
+const hasSystemd = () => LINUX && works("systemctl", ["--user", "show", "-p", "Version"]);
+const isActive = (unit: string) => works("systemctl", ["--user", "-q", "is-active", unit]);
+
+const { positionals: [does = "help", ...rest], values: flags } = (() => {
+  try { return parseArgs({ allowPositionals: true, options: { host: { type: "string" }, port: { type: "string" }, yes: { type: "boolean" }, sessions: { type: "boolean" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" } } }); }
+  catch (e) { console.error(`${(e as Error).message}\n\n${HELP}`); process.exit(2); }
+})();
+
+function where(): Where {
+  const now = saved(), host = flags.host ?? now.host, port = Number(flags.port ?? now.port);
+  if (host === "0.0.0.0" || host === "::") throw new Stop("Not on every network: who opens this page can run commands on this computer. Use 127.0.0.1, or the address of a private network such as Tailscale.");
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Stop("The port must be a number from 1024 to 65535.");
+  return { host, port };
+}
+
+/* ---------- questions ---------- */
+async function ask(question: string, normal: string): Promise<string> {
+  if (flags.yes) return normal;
+  const io = createInterface({ input: process.stdin, output: process.stdout });
+  try { return (await io.question(`${question} [${normal}] `)).trim() || normal; } finally { io.close(); }
+}
+const askYes = async (question: string, normal = true) => /^y/i.test(await ask(question, normal ? "yes" : "no"));
+/** Shows nothing while you type. */
+async function askPassword(): Promise<string> {
+  if (!process.stdin.isTTY) return readFileSync(0, "utf8").split(/\r?\n/)[0];
+  const read = (question: string) => new Promise<string>((done, fail) => {
+    let text = "";
+    process.stdout.write(question); process.stdin.setRawMode(true).setEncoding("utf8").resume();
+    const end = (then: () => void) => { process.stdin.off("data", onData).setRawMode(false).pause(); process.stdout.write("\n"); then(); };
+    const onData = (keys: string) => { for (const c of keys) {
+      if (c === "\r" || c === "\n") return end(() => done(text));
+      if (c === "\u0003" || c === "\u0004") return end(() => fail(new Stop("Stopped. No password was set.")));
+      text = c === "\u007f" || c === "\b" ? [...text].slice(0, -1).join("") : text + c;
+    } };
+    process.stdin.on("data", onData);
+  });
+  for (;;) {
+    const first = await read("New password (at least 8 characters): ");
+    if (first.length < 8) { say("That is too short."); continue; }
+    if (first === await read("The same again: ")) return first;
+    say("The two are not the same.");
+  }
+}
+async function setPassword(): Promise<void> {
+  const text = await askPassword();
+  try { writeSecret(PASSWORD, hashPassword(text)); } catch (e) { throw new Stop((e as Error).message); }
+}
+
+/* ---------- checks ---------- */
+function needs(): void {
+  if (OS !== "linux" && OS !== "darwin") throw new Stop(`Hwee works on macOS and on Linux, also in WSL. This is ${OS}.`);
+  if (Number(process.versions.node.split(".")[0]) < 24) throw new Stop(`Node.js 24 or newer is needed. This is ${process.version}.`);
+}
+const isFree = (w: Where) => new Promise<boolean>((done) => { const s = createServer().once("error", () => done(false)).listen(w.port, w.host, () => s.close(() => done(true))); });
+const answers = (w: Where) => fetch(urlOf(w), { signal: AbortSignal.timeout(3_000) }).then((r) => r.status === 200, () => false);
+/** The name of the version of the session service that runs. */
+const livePart = (w: Where) => new Promise<string>((done) => {
+  const req = request({ socketPath: socketAt(DIR, w.port), path: "/live", headers: { "x-link": LINK }, timeout: 5_000 }, (res) => { let text = ""; res.setEncoding("utf8").on("data", (d) => { text += d; }).on("end", () => { try { done(JSON.parse(text).part ?? ""); } catch { done(""); } }); });
+  req.on("error", () => done("")).on("timeout", () => req.destroy()).end();
+});
+async function doctor(): Promise<boolean> {
+  let fine = true;
+  const check = (good: boolean, yes: string, no: string, must = true) => { if (good) ok(yes); else { bad(no); if (must) fine = false; } };
+  say(`Hwee ${BUILD?.version ?? "(from the project folder)"}, Node.js ${process.version}, ${OS === "darwin" ? "macOS" : OS} ${arch()}\n`);
+  const bin = claudeBin();
+  check(Boolean(bin), `Claude Code: ${bin}`, "Claude Code was not found. Install it: https://claude.com/claude-code");
+  if (bin) for (const p of profiles()) { const r = await checkProfile(p.id); check(r.ok, `Profile ${p.name}: ${r.text}`, `Profile ${p.name}: ${r.text}${p.keys ? "" : ` Run this in a terminal: ${loginCommand(p)}`}`); }
+  check(existsSync(PASSWORD), "A password is set", "No password yet: run hwee password");
+  const systemd = hasSystemd(), w = saved();
+  if (LINUX) check(systemd, "systemd runs for this user", "No systemd for this user, so there are no services and no memory limits. hwee start works.", false);
+  else {
+    // Without this list, a session that is open in a terminal still shows as open, but it cannot be closed from the page.
+    check(await psNow().then(() => true, () => false), "The list of programs can be read", "The list of programs cannot be read, so the page cannot close a session that is open in a terminal", false);
+    check(await answers(w), `The page answers on ${urlOf(w)}`, `The page does not run now. Start it with: hwee start`, false);
+  }
+  if (systemd && existsSync(join(UNITS, PAGE))) {
+    for (const u of [PAGE, SESSIONS]) check(isActive(u), `${u} runs`, `${u} does not run. Look at: journalctl --user -u ${u} -n 50`);
+    check(await answers(w), `The page answers on ${urlOf(w)}`, `The page does not answer on ${urlOf(w)}`);
+    check(existsSync(`/var/lib/systemd/linger/${userInfo().username}`), "It also runs while you are not logged in", "It stops when you log out of this computer. To change that: sudo loginctl enable-linger $USER", false);
+  }
+  check(works("git", ["--version"]), "git is there", "git is missing, so the changes of a session do not show", false);
+  check(works("gh", ["auth", "status"]), "gh is logged in to GitHub", "gh is missing or not logged in, so pull requests do not show", false);
+  if (LINUX) check(works("python3", ["--version"]), "python3 is there", "python3 is missing, so memory and disk do not show", false);
+  // In a process of its own: a native library that does not fit can end the whole process.
+  check(spawnSync(process.execPath, ["-e", 'require("sherpa-onnx-node")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "The speech library loads", "The speech library does not load on this computer, so the microphone button does not work", false);
+  const voices = VOICE_KEYS.filter(voiceFiles);
+  check(voices.includes(settings().voice), `Speech models: ${voices.join(", ")}`, `The speech model "${settings().voice}" is not here. For the microphone button, run: hwee voice`, false);
+  return fine;
+}
+
+/* ---------- versions and services ---------- */
+/** Copies this package beside the older versions. A running service keeps the files that it started with. */
+function putVersion(): string {
+  if (!BUILD) throw new Stop("This is the project folder, not the package. Run hwee start here, or make the package: npm run package");
+  const to = join(VERSIONS, BUILD.version);
+  if (resolve(PACKAGE) === to) return to;
+  if (!existsSync(join(PACKAGE, "node_modules", "@anthropic-ai"))) throw new Stop("Install the package for the whole user: npm install -g <the hwee file>. Then run this again.");
+  if (existsSync(to) && currentVersion() === to) {
+    if (readFileSync(join(to, "app/build.json"), "utf8") === readFileSync(join(ROOT, "build.json"), "utf8")) return to;
+    throw new Stop(`Another build of version ${BUILD.version} is live already. Give the new one a new number.`);
+  }
+  const half = `${to}.new`;
+  mkdirSync(VERSIONS, { recursive: true, mode: 0o700 }); rmSync(half, { recursive: true, force: true });
+  cpSync(PACKAGE, half, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+  rmSync(to, { recursive: true, force: true }); renameSync(half, to);
+  return to;
+}
+const currentVersion = (): string | null => { try { return resolve(HOMEDIR, readlinkSync(CURRENT)); } catch { return null; } };
+/** In one step: there is no moment without a version. */
+function point(to: string): void {
+  const next = `${CURRENT}.new`;
+  rmSync(next, { force: true }); symlinkSync(to, next); renameSync(next, CURRENT);
+}
+const unitFiles = (w: Where) => units({ app: join(CURRENT, "app"), node: process.execPath, path: process.env.PATH ?? "", dir: DIR, ...w });
+const readUnits = () => Object.fromEntries([PAGE, SESSIONS, RECORDER, SLICE].map((n) => [n, existsSync(join(UNITS, n)) ? readFileSync(join(UNITS, n), "utf8") : null]));
+function writeUnits(files: Record<string, string | null>): void {
+  mkdirSync(UNITS, { recursive: true });
+  for (const [name, text] of Object.entries(files)) if (text === null) rmSync(join(UNITS, name), { force: true }); else writeFileSync(join(UNITS, name), text);
+}
+/** Is the version live that should be? A page that answers can still be the old one, so the session part counts too. */
+async function isLive(w: Where, part: string): Promise<boolean> {
+  for (let i = 0; i < 40; i++) { if (await answers(w) && await livePart(w) === part) return true; await new Promise((r) => setTimeout(r, 500)); }
+  return false;
+}
+const partOf = (version: string) => withNode(JSON.parse(readFileSync(join(version, "app/build.json"), "utf8")).part);
+/** The service of the app under its old name uses the same settings, so the two must never run together. */
+function refuseOld(): void {
+  if (existsSync(join(UNITS, "claude-dashboard.service"))) throw new Stop("This computer runs the app under its old name, claude-dashboard, with the same settings. Update that one the way you installed it, or remove its services first.");
+}
+
+async function init(): Promise<void> {
+  needs(); refuseOld();
+  if (LINUX && existsSync(join(UNITS, PAGE))) throw new Stop("Hwee is set up already. Use hwee update for a new version, hwee password, or Settings on the page.");
+  const w = where();
+  if (!claudeBin()) throw new Stop("Claude Code was not found. Install it first: https://claude.com/claude-code");
+  say("Hwee shows your Claude Code sessions on one page. Who has the password can run commands on this computer as you.\n");
+
+  say("1. Profiles. A profile is one Claude login with its own folder.");
+  if (!existsSync(join(DIR, FILE))) {
+    // The normal folder is always there. It can be empty until the first login.
+    writeState(FILE, { profiles: profiles() });
+    for (const dir of foundDirs()) if (await askYes(`   Add ${dir.replace(HOME, "~")} as a profile?`, !flags.yes)) {
+      const name = basename(dir).replace(/^\.claude-/, "");
+      saveProfile({ name: await ask("   Its name:", `${name[0].toUpperCase()}${name.slice(1)}`), dir });
+    }
+  }
+  for (const p of profiles()) say(`   ${p.name}: ${(p.dir ?? NORMAL_DIR).replace(HOME, "~")}`);
+
+  say("\n2. Address.");
+  if (!(await isFree(w))) throw new Stop(`${urlOf(w)} cannot be used: another program has it, or this computer does not have the address. Choose another one with --host or --port.`);
+  writeState("server.json", w); say(`   ${urlOf(w)}`);
+
+  say("\n3. Password.");
+  if (!existsSync(PASSWORD)) await setPassword();
+  say("   Saved. Only its hash is on the disk.");
+
+  if (!LINUX) { say("\nReady. Start it with: hwee start\nThe first time, macOS can ask if it may open folders such as Documents, or keep the login of Claude. That question is for the sessions that you open."); return; }
+  if (!hasSystemd()) {
+    say("\nsystemd does not run for this user, so Hwee cannot start by itself. Start it with: hwee start");
+    say("In WSL you can turn it on: put these two lines in /etc/wsl.conf, then run \"wsl --shutdown\" in Windows.\n  [boot]\n  systemd=true");
+    return;
+  }
+  say("\n4. Services.");
+  const version = putVersion(); point(version); writeUnits(unitFiles(w));
+  await ctl("daemon-reload"); await ctl("enable", "--now", PAGE);
+  if (works("python3", ["--version"])) await ctl("enable", "--now", RECORDER).catch(() => bad("The recorder of memory and disk did not start. The page works without it."));
+  // Without this, Linux ends your services when you log out.
+  if (!works("loginctl", ["enable-linger"])) bad("It stops when you log out of this computer. To change that: sudo loginctl enable-linger $USER");
+  if (!(await isLive(w, partOf(version)))) throw new Stop(`The services started, but the page does not answer. Look at: journalctl --user -u ${PAGE} -u ${SESSIONS} -n 50`);
+  say(`\nHwee runs. Open ${urlOf(w)}`);
+  if (w.host === "127.0.0.1") say("Only this computer can open it.");
+}
+
+const ON_LINUX = "On a Mac, Hwee runs only while hwee start runs, so there is nothing to set up or remove.";
+async function update(): Promise<void> {
+  needs(); refuseOld();
+  if (!LINUX) throw new Stop(`${ON_LINUX} For a new version: stop it with Ctrl+C, install the new file with npm install -g, and run hwee start again.`);
+  if (!existsSync(join(UNITS, PAGE))) throw new Stop("Hwee is not set up yet. Run: hwee init");
+  const w = saved(), was = currentVersion(), old = readUnits(), to = putVersion(), next = unitFiles(w), part = partOf(to);
+  if (!was || !existsSync(join(was, "app/build.json"))) throw new Stop("The version that runs was not found. Run hwee uninstall, then hwee init. Your settings stay.");
+  const stops = await livePart(w) !== part || old[SESSIONS] !== next[SESSIONS];
+  if (stops && !flags.sessions) throw new Stop("This update restarts your open sessions. They open again by themselves; one that works waits for your Continue. Nothing changed yet. To go on: hwee update --sessions");
+  const restart = async () => { await ctl("daemon-reload"); if (stops) { await ctl("stop", PAGE); await ctl("restart", SESSIONS); await ctl("start", PAGE); } else await ctl("restart", PAGE); if (isActive(RECORDER)) await ctl("restart", RECORDER); };
+  point(to); writeUnits(next);
+  let good = false;
+  try { await restart(); good = await isLive(w, part); } catch (e) { bad((e as Error).message.split("\n")[0]); }
+  if (!good) {
+    say("The new version does not answer. Going back.");
+    point(was); writeUnits(old); await restart().catch((e: Error) => bad(e.message.split("\n")[0]));
+    throw new Stop(await isLive(w, partOf(was)) ? `Went back to ${basename(was)}. It answers.` : `Went back to ${basename(was)}, but it does not answer. Look at: journalctl --user -u ${PAGE} -n 50`);
+  }
+  // This one and the one before stay.
+  for (const v of readdirSync(VERSIONS)) if (![basename(to), basename(was)].includes(v)) rmSync(join(VERSIONS, v), { recursive: true, force: true });
+  say(`${basename(to)} is live.${stops ? "" : " Your sessions went on."}`);
+}
+
+async function uninstall(): Promise<void> {
+  if (!LINUX) throw new Stop(`${ON_LINUX} To remove the command: npm uninstall -g ${NAME}. Your settings are in ${DIR.replace(HOME, "~")}.`);
+  if (!existsSync(join(UNITS, PAGE))) throw new Stop("There are no services of Hwee.");
+  if (!(await askYes("This stops every session that is open in Hwee. Go on?", Boolean(flags.yes)))) throw new Stop("Nothing changed.");
+  await ctl("disable", "--now", PAGE).catch(() => {}); await ctl("stop", SESSIONS).catch(() => {}); await ctl("disable", "--now", RECORDER).catch(() => {});
+  // The slice stays: the app under its old name uses the same one.
+  writeUnits({ [PAGE]: null, [SESSIONS]: null, [RECORDER]: null }); await ctl("daemon-reload");
+  if (existsSync(CURRENT) && lstatSync(CURRENT).isSymbolicLink()) rmSync(CURRENT);
+  rmSync(VERSIONS, { recursive: true, force: true });
+  say(`The services and the program files are gone. Your settings are still in ${DIR.replace(HOME, "~")}, and your Claude folders were not touched.\nThe command itself: npm uninstall -g ${NAME}`);
+}
+
+async function start(): Promise<void> {
+  needs();
+  const w = where();
+  if (!existsSync(PASSWORD)) { say("Choose a password for the page."); await setPassword(); }
+  if (!(await isFree(w))) throw new Stop(`${urlOf(w)} cannot be used: another program has it, or this computer does not have the address.`);
+  say(`Open ${urlOf(w)}. Ctrl+C stops it, and with it every session that is open in Hwee.`);
+  const file = join(ROOT, `server${BUILD ? ".js" : ".ts"}`), child = spawn(process.execPath, [...(existsSync(join(DIR, "env")) ? [`--env-file=${join(DIR, "env")}`] : []), file], { stdio: "inherit", env: { ...process.env, DASHBOARD_HOST: w.host, DASHBOARD_PORT: String(w.port), DASHBOARD_SPLIT: "" } });
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => child.kill(signal)); // SIGHUP: the window of the terminal was closed
+  process.exitCode = await new Promise<number>((done) => child.on("exit", (code) => done(code ?? 1)));
+}
+
+async function status(): Promise<void> {
+  const w = saved(), v = currentVersion();
+  say(existsSync(join(UNITS, PAGE)) ? `Version ${v ? basename(v) : "unknown"}. The page ${isActive(PAGE) ? "runs" : "does not run"}, the sessions ${isActive(SESSIONS) ? "run" : "do not run"}.` : LINUX ? "Hwee has no services on this computer. Run hwee init, or hwee start." : `Version ${BUILD?.version ?? "(from the project folder)"}. On a Mac it runs while hwee start runs.`);
+  say(`${urlOf(w)} ${await answers(w) ? "answers" : "does not answer"}.`);
+  say(`Profiles: ${profileIds().map((id) => profiles().find((p) => p.id === id)!.name).join(", ")}`);
+}
+
+async function voice(): Promise<void> {
+  const voices = askedVoices(rest);
+  if (!voices) throw new Stop(`Choose from: ${VOICE_KEYS.join(", ")}. Without a name you get both.`);
+  if (!(await getVoices(voices))) process.exitCode = 1;
+}
+
+const DOES: Record<string, () => unknown> = { init, start, status, update, uninstall, voice, password: async () => { await setPassword(); say("The password is changed. It works at once."); }, doctor: async () => { if (!(await doctor())) process.exitCode = 1; }, help: () => say(HELP) };
+try {
+  if (flags.version) say(BUILD?.version ?? "project folder");
+  else if (flags.help || !Object.hasOwn(DOES, does)) { say(HELP); if (!flags.help) process.exitCode = 2; }
+  else { if (does !== "help") { mkdirSync(DIR, { recursive: true, mode: 0o700 }); accessSync(DIR, constants.W_OK); } await DOES[does](); }
+} catch (e) {
+  if (!(e instanceof Stop)) throw e;
+  console.error(e.message); process.exitCode = 1;
+}

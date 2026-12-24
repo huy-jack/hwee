@@ -1,0 +1,8 @@
+// The first import of the tests: pins and open sessions of a test never go in the real state folder.
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+process.env.DASHBOARD_STATE_DIR = mkdtempSync(join(tmpdir(), "dashboard-test-"));
+// Two profiles, one with a rule for its folders. Many tests need more than one.
+writeFileSync(join(process.env.DASHBOARD_STATE_DIR, "profiles.json"), JSON.stringify({ profiles: [
+  { id: "acme", name: "Acme", dir: "~/.claude-acme", folders: ["~/dev/acme"], colour: "pink" }, { id: "private", name: "Private", dir: null, colour: "teal" }] }));

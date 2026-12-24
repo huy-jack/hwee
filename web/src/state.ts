@@ -1,0 +1,106 @@
+import type { ReactNode } from "react";
+import { useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
+import { fileName, store } from "./lib.ts";
+import type { Log } from "./log.ts";
+import type { Remark } from "./remarks.tsx";
+import type { Halted, Health, Item, Meter, Pending, Pr, Profile, Session, Settings, ShownProfile, StartWith, Todo, Work } from "./types.ts";
+
+/** A file you added to a message. `data` is a photo inside the message, `path` is a file that was sent before it. */
+export type Attached = { id: number; name: string; busy: boolean; photo: boolean; data?: string; thumb?: string; path?: string };
+/** The session on the screen. */
+export type View = {
+  /** New for each opening, so a late answer for an older one is not used. */ key: number;
+  /** New for each snapshot: the conversation is then drawn from the start. */ visit: number;
+  id: string; session: Session | null; lost: boolean;
+  mode: string; model: string; effort: string;
+  halted: Halted; pending: Pending[]; work: Work[]; todos: Todo[]; meter: Meter | null;
+  /** What you may want to write next. Empty: no idea. */ suggestion: string;
+  log: Log; partial: string;
+  /** What is before the conversation on the screen. Null: nothing, or not asked yet. */ past: Past | null;
+  /** Changed files. Undefined: not asked yet. Null: none. */ sum: { files: number; plus: number; minus: number } | null | undefined;
+  prs: Pr[] | null;
+  /** Comments on changed lines that are not sent yet. */ remarks: Remark[];
+  /** The message box fills this list itself. */ files: Attached[];
+};
+/** `before` is the place in the saved file. `head`: items on the screen from before that place, so they are not shown twice. */
+export type Past = { before: string; head: Item[] };
+type Shown = { key: number; body: ReactNode };
+export type State = {
+  /** "" until the first answer of the server. */ profile: Profile; profiles: ShownProfile[]; sessions: Session[]; pins: string[]; tells: string[]; listErrors: string[]; listLoaded: boolean; settings: Settings;
+  /** When this device last read each session. */ seen: Record<string, number>;
+  /** The row chosen with the arrow keys. */ picked: string;
+  search: string; searchOpen: boolean;
+  /** The session you answer from the list. */ reply: Session | null;
+  login: boolean; view: View | null;
+  /** The box for a new session. It stays while you look at a session, with its text and files. */ home: { id: number; key: string; profile: Profile; start: StartWith; known: string[] } | null; homeVisit: number; homeOpen: boolean; /** On a phone: a button to hold in the place of an empty message box. */ talks: boolean;
+  /** The settings page. `key` is "" on the list of its sections, which only a phone shows alone. */ setPage: { key: string; profile: Profile } | null;
+  dialog: Shown | null; review: (Shown & { kind: string }) | null;
+  toast: { text: string; shown: boolean };
+  /** By profile. Undefined: not asked yet. */ saved: Partial<Record<Profile, string[]>>;
+  installed: boolean;
+  /** Memory and disk of the server. Null: nothing measures them. */ health: Health | null; /** False on a Mac: there are no memory limits and no numbers, so the page shows nothing about them. */ measures: boolean;
+};
+
+const NO_START: StartWith = { folder: "", model: "", effort: "", mode: "", worktree: false };
+let seen = {};
+try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
+let state: State = {
+  profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], tells: [], listErrors: [], listLoaded: false,
+  settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3" },
+  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, toast: { text: "", shown: false }, saved: {}, installed: true, health: null, measures: true,
+};
+const listeners = new Set<() => void>();
+export const get = () => state;
+export function set(patch: Partial<State>) { state = { ...state, ...patch }; for (const l of [...listeners]) l(); }
+/** Draws before it returns, for code that then moves the focus or the scroll position. */
+export const setNow = (patch: Partial<State>) => flushSync(() => set(patch));
+export const withView = (patch: Partial<View>): Partial<State> => (state.view ? { view: { ...state.view, ...patch } } : {});
+export const setView = (patch: Partial<View>) => set(withView(patch));
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
+/** `pick` must give the same object as long as nothing changed. */
+export const useApp = <T,>(pick: (s: State) => T): T => useSyncExternalStore(subscribe, () => pick(state));
+/** For what is on the screen only while a session is open. */
+export const useView = <T,>(pick: (v: View) => T): T => useApp((s) => (s.view ? pick(s.view) : undefined)) as T;
+let last = 0;
+export const newKey = () => ++last;
+export const isCurrent = (v: View) => state.view?.key === v.key;
+export const startWith = (p: Profile): StartWith => state.settings.start[p] ?? NO_START;
+export const isProfile = (p: string): boolean => state.profiles.some((x) => x.id === p);
+/** The name that you gave it. */
+export const nameOf = (p: Profile): string => state.profiles.find((x) => x.id === p)?.name ?? p;
+
+let timer: ReturnType<typeof setTimeout>;
+export function toast(text: string) {
+  set({ toast: { text, shown: true } });
+  clearTimeout(timer); timer = setTimeout(hideToast, 5000);
+}
+export const hideToast = () => set({ toast: { ...state.toast, shown: false } });
+
+/* What this device has read. Everything from before its first visit counts as read. */
+const since = Number(store.get("seen:since", "")) || Date.now();
+store.set("seen:since", String(since));
+const lastSeen = (s: Session) => Math.max(since, state.seen[s.id] ?? 0);
+export const isOpen = (s: { id: string }) => state.view?.id === s.id;
+// The live time and the saved time of one answer can differ a little.
+export const isNew = (s: Session) => (s.status === "idle" || s.status === "stopped") && s.answeredAt > lastSeen(s) + 5000;
+export function markSeen() {
+  const s = document.hidden ? null : state.sessions.find(isOpen);
+  if (!s || !(s.answeredAt > lastSeen(s))) return;
+  const seen = Object.fromEntries(Object.entries({ ...state.seen, [s.id]: s.answeredAt }).filter(([, t]) => t > Date.now() - 30 * 86_400_000));
+  store.set("seen", JSON.stringify(seen)); set({ seen });
+}
+export const isPinned = (id: string) => state.pins.includes(id);
+/** The pull requests of the open session: the list is asked more often than the session itself. */
+export const prNumbers = (v: View) => state.sessions.find((s) => s.id === v.id)?.prs ?? v.session!.prs;
+
+/** The folder most sessions use says nothing, so only another folder or a worktree is shown. */
+export function place(cwd: string): string {
+  const worktree = cwd.match(/\/\.claude\/worktrees\/([^/]+)/)?.[1];
+  if (worktree) return worktree;
+  const count = new Map<string, number>();
+  for (const s of state.sessions) if (!s.cwd.includes("/worktrees/")) count.set(s.cwd, (count.get(s.cwd) ?? 0) + 1);
+  const usual = [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
+  return cwd === usual ? "" : fileName(cwd);
+}
+

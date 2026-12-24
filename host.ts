@@ -1,0 +1,342 @@
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { connect } from "node:net";
+import { basename } from "node:path";
+import { endHolder } from "./src/holder.ts";
+import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
+import { catalog, dropMoves, isUnused, live, LiveSession, moves, type LiveEvent, type Photo } from "./src/live.ts";
+import { prepareGroups } from "./src/contain.ts";
+import type { Open } from "./src/link.ts";
+import { EFFORTS, MODES, type Mode } from "./src/modes.ts";
+import { sessionPart } from "./src/part.ts";
+import { FILES_DIR, gitTop, type Profile, wrongFolder } from "./src/profile.ts";
+import { reopenAll, saveOpen, waits } from "./src/reopen.ts";
+import { claude, describe, listRunning, runningToSession, savedName, type Session } from "./src/sessions.ts";
+import { LINK, SOCKET } from "./src/socket.ts";
+import { DIR, readState } from "./src/state.ts";
+import { findTranscript, parseLines, readFrom, readTail, readTodos, toItems } from "./src/transcript.ts";
+
+/**
+ * The session service: it holds every open session, and nothing else. The page service (server.ts) can restart
+ * without it. It writes only the list of open sessions. Your settings and marks belong to the page service.
+ */
+const PART = sessionPart(), STARTED = Date.now();
+
+const MAX_PHOTOS = 5;
+const MAX_PHOTO = 2_100_000;
+function parseMode(value: unknown): Mode {
+  if (!MODES.includes(value as Mode)) throw new HttpError(400, "Unknown permission mode.");
+  return value as Mode;
+}
+function parseModel(value: unknown): string {
+  if (typeof value !== "string" || !/^[\w.:[\]-]{1,80}$/.test(value)) throw new HttpError(400, "Unknown model.");
+  return value;
+}
+function parseEffort(value: unknown) {
+  const effort = EFFORTS.find((e) => e === value);
+  if (!effort) throw new HttpError(400, "Unknown effort level.");
+  return effort;
+}
+/** The browser makes photos smaller first. The limit keeps one history line within what the page reads back. */
+function parseMessage(body: Record<string, any>): { text: string; photos: Photo[] } {
+  const photos = body.photos ?? [];
+  if (!Array.isArray(photos) || photos.length > MAX_PHOTOS) throw new HttpError(400, `Send at most ${MAX_PHOTOS} photos.`);
+  for (const p of photos) {
+    if (typeof p?.data !== "string" || p.data.length > MAX_PHOTO || !/^\/9j\/[A-Za-z0-9+/]+=*$/.test(p.data)) throw new HttpError(400, "A photo is too large, or not a JPEG.");
+    if (typeof p.thumb !== "string" || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]{1,60000}$/.test(p.thumb)) throw new HttpError(400, "Bad photo preview.");
+  }
+  return { text: photos.length ? String(body.text ?? "").trim() : parseText(body.text), photos: photos.map((p: Photo) => ({ type: "image/jpeg", data: p.data, thumb: p.thumb })) };
+}
+/** The first line you wrote. A message that is only an attached file is named after it. */
+function titleOf(text: string): string {
+  const mention = /@"([^"]*)"/g;
+  const own = text.replace(mention, (all, path: string) => (path.startsWith(`${FILES_DIR}/`) ? "" : all)).trim();
+  return own.split("\n")[0].slice(0, 80) || basename([...text.matchAll(mention)][0]?.[1] ?? "Photo");
+}
+
+/** The folder of a session. A worktree can be removed later; then Claude Code goes on in the main checkout, and so does this. */
+const folderOf = (cwd: string) => parseFolder(existsSync(cwd) ? cwd : cwd.replace(/\/\.claude\/worktrees\/.*$/, ""));
+/** A free name made from the first words. Claude Code would open a worktree that has the same name, or write over its branch. */
+function worktreeName(title: string): string {
+  const words = title.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replaceAll("đ", "d").replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 32).replace(/-+$/, "");
+  return `${words || "session"}-${randomBytes(3).toString("hex")}`;
+}
+
+/** Fresh look at who holds a session. Every write goes through this, never through a cached list. */
+async function locate(profile: Profile, id: string, maxAge = 0): Promise<{ session: Session; jobId?: string; path: string | null }> {
+  const owned = live.get(id);
+  if (owned) return { session: owned.summary(), path: null };
+  const running = (await listRunning(profile, maxAge)).find((s) => s.sessionId === id);
+  const path = await findTranscript(profile, id);
+  if (running) return { session: runningToSession(profile, running), jobId: running.id, path };
+  if (!path) throw new HttpError(404, "Session not found.");
+  const { name, ...saved } = await describe(path);
+  return { session: { ...saved, id, profile, title: saved.title || id.slice(0, 8), control: "resume", status: "stopped", updatedAt: statSync(path).mtimeMs }, path };
+}
+
+const resuming = new Set<string>();
+type Again = Pick<ConstructorParameters<typeof LiveSession>[0], "model" | "effort" | "halted">;
+async function resumeHere(profile: Profile, id: string, mode: Mode, again: Again = {}): Promise<LiveSession> {
+  if (resuming.has(id)) throw new HttpError(409, "This session is already opening.");
+  resuming.add(id);
+  try {
+    const { session, path } = await locate(profile, id);
+    const owned = live.get(id);
+    if (owned) return owned;
+    if (session.control !== "resume" || !path) throw new HttpError(409, "This session is open in another program. Take it over, or close it there.");
+    const { items } = await readTail(path);
+    return new LiveSession({ profile, cwd: folderOf(session.cwd), title: session.title, mode, resume: id, history: items, answeredAt: session.answeredAt, ...again });
+  } finally {
+    resuming.delete(id);
+  }
+}
+
+/** A second conversation with everything up to one answer. The first one, and all files, stay as they are. */
+async function copyOf(profile: Profile, id: string, upTo: string, mode: Mode): Promise<LiveSession> {
+  const { session } = await locate(profile, id, 3_000), path = await findTranscript(profile, id);
+  const items = path ? (await readTail(path)).items : [], end = items.findIndex((i) => i.kind === "text" && i.uuid === upTo);
+  if (end < 0) throw new HttpError(404, "This answer is not saved yet, or it is too far back.");
+  return new LiveSession({ profile, cwd: folderOf(session.cwd), title: `Copy: ${session.title.slice(0, 90)}`, mode, copy: { of: id, upTo }, history: [...items.slice(0, end + 1), { kind: "note", text: "This is a copy. The first conversation stays as it is. Files on the computer are the same for both." }] });
+}
+
+async function stopBackground(profile: Profile, id: string): Promise<void> {
+  const { session, jobId, path } = await locate(profile, id);
+  if (session.control !== "background" || !jobId) throw new HttpError(409, "Only a background session can be stopped from here.");
+  // A new session saves its first line after a few seconds. Stopped before that, its work is lost.
+  if (!path) throw new HttpError(409, "This session has saved nothing yet. Try again in a few seconds.");
+  await claude(profile, ["stop", jobId]);
+  for (let i = 0; i < 20; i++) {
+    if (!(await listRunning(profile, 0)).some((s) => s.sessionId === id && s.status)) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new HttpError(504, "The session did not stop within 10 seconds. Nothing was resumed.");
+}
+
+/**
+ * Closes the program that has this session open: a terminal, or Claude Desktop. `pid` is the one that your dialog
+ * named, so a program that opened the session after that stays open.
+ */
+async function closeElsewhere(profile: Profile, id: string, pid: unknown): Promise<void> {
+  if ([...live.values()].some((s) => s.memory()?.pid === pid)) throw new HttpError(409, "This session is open here already.");
+  const there = (await listRunning(profile, 0)).find((s) => s.sessionId === id && s.held?.pid === pid);
+  if (!there) throw new HttpError(409, "The program that had this session open has changed. Nothing was closed. Look at the session again.");
+  if (!(await findTranscript(profile, id))) throw new HttpError(409, "This session has saved nothing yet, so its text would be lost. Close it there.");
+  await endHolder(there.on!, there.held!.pid, id);
+  await new Promise((r) => setTimeout(r, 1_000)); // a program that starts it again does so at once
+  const again = (await listRunning(profile, 0)).find((s) => s.sessionId === id && s.held?.pid !== live.get(id)?.memory()?.pid);
+  if (again) throw new HttpError(409, "It closed, but it is still open in another program. Look at the session again.");
+}
+
+/** Snapshot first, then changes. A reconnecting phone gets a new snapshot, so there is nothing to replay. */
+async function stream(req: IncomingMessage, res: ServerResponse, profile: Profile, id: string): Promise<void> {
+  const send = (event: object) => { res.write(`data: ${JSON.stringify(event)}\n\n`); };
+  const open = () => res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
+  const timers: NodeJS.Timeout[] = [];
+  let stopped = false;
+  let unsubscribe = () => {};
+  req.on("close", () => { stopped = true; timers.forEach(clearInterval); unsubscribe(); });
+
+  const owned = live.get(id);
+  if (owned) {
+    open();
+    send({ type: "snapshot", session: owned.summary(), mode: owned.mode, model: owned.model, effort: owned.effort, halted: owned.halted, items: owned.items.slice(-400), partial: owned.partial, pending: owned.pending, init: owned.init, work: owned.workNow, todos: owned.todos, meter: owned.meter, suggestion: owned.suggestion });
+    unsubscribe = owned.subscribe((e: LiveEvent) => { send(e); if (e.type === "closed") res.end(); });
+  } else {
+    const { session, path } = await locate(profile, id, 3_000);
+    const tail = path ? await readTail(path) : { items: [], next: 0, lines: [] };
+    let todos = await readTodos(profile, id);
+    if (stopped) return;
+    open();
+    send({ type: "snapshot", session, items: tail.items, partial: "", pending: [], work: [], todos });
+    let next = tail.next;
+    let known = `${session.control}/${session.status}`;
+    let working = false;
+    timers.push(setInterval(async () => {
+      if (working) return;
+      working = true;
+      try {
+        if (path) {
+          const more = await readFrom(path, next);
+          next = more.next;
+          parseLines(more.text).flatMap(toItems).forEach((item) => send({ type: "item", item }));
+        }
+        const latest = await readTodos(profile, id);
+        if (JSON.stringify(latest) !== JSON.stringify(todos)) send({ type: "todos", todos: (todos = latest) });
+        const now = await locate(profile, id, 4_000);
+        // Opened before the first save: the page reconnects and gets the conversation.
+        if (!path && now.path) { send({ type: "closed" }); res.end(); return; }
+        const state = `${now.session.control}/${now.session.status}`;
+        if (state !== known) {
+          known = state;
+          if (now.session.control !== session.control) { send({ type: "closed" }); res.end(); }
+          else send({ type: "status", status: now.session.status });
+        }
+      } catch { /* A list call can fail once; the next tick tries again. */ } finally { working = false; }
+    }, 1_500));
+  }
+  timers.push(setInterval(() => res.write(": keep-alive\n\n"), 20_000));
+}
+
+async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  if (req.headers["x-link"] !== LINK) throw new HttpError(409, `The page is newer than the service that runs your sessions. Restart that service: systemctl --user restart ${process.env.DASHBOARD_UNIT ?? "claude-dashboard"}-sessions`);
+  if (req.method === "GET" && url.pathname === "/live") {
+    const all = [...live.values()];
+    await Promise.all(all.map(async (s) => s.takeName(await savedName(s.profile, s.id).catch(() => ""))));
+    return json(res, 200, { sessions: all.map((s) => ({ ...s.summary(), browser: s.browser, used: s.browserUsed })), limits: all.map((s) => ({ profile: s.profile, fiveHour: s.meter.fiveHour })), moves, part: PART, started: STARTED, waits: waits() } satisfies Open);
+  }
+  if (req.method === "GET" && url.pathname === "/memory") return json(res, 200, { sessions: [...live.values()].map((s) => s.memory()).filter((m) => m !== null) });
+  if (req.method === "GET" && url.pathname === "/api/catalog") return json(res, 200, await catalog(parseProfile(url.searchParams.get("profile")), parseFolder(url.searchParams.get("cwd"))));
+  const match = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(\w+)$/);
+  if (req.method === "GET" && match) {
+    const [, id, what] = match;
+    if (what === "stream") return stream(req, res, parseProfile(url.searchParams.get("profile")), id);
+    const session = live.get(id);
+    if (!session) throw new HttpError(409, "This session is not open in the dashboard.");
+    if (what === "pending") return json(res, 200, { pending: session.pending });
+    if (what === "context") return json(res, 200, await session.context());
+    if (what === "mcp") return json(res, 200, { servers: await session.mcp() });
+  }
+  if (req.method !== "POST") throw new HttpError(404, "Not found.");
+  if (!req.headers["content-type"]?.startsWith("application/json")) throw new HttpError(415, "Send JSON.");
+  const body = await readBody(req, url.pathname === "/api/sessions" || match?.[2] === "message" ? MAX_PHOTOS * (MAX_PHOTO + 61_000) + 500_000 : undefined);
+
+  if (url.pathname === "/moved") { dropMoves(body.n); return json(res, 200, {}); }
+  if (url.pathname === "/hold") {
+    const session = [...live.values()].find((s) => s.browser === body.name);
+    if (!session) throw new HttpError(409, "This session is not open in the dashboard.");
+    return json(res, 200, { ready: session.hold(body.on === true) });
+  }
+  if (url.pathname === "/shut") {
+    const session = [...live.values()].find((s) => s.browser === body.name);
+    if (!session) throw new HttpError(409, "This session is not open in the dashboard.");
+    if (body.on === true) return json(res, 200, { ready: session.shutBrowser(typeof body.quiet === "number" ? body.quiet : undefined) });
+    session.unshutBrowser(body.gone === true);
+    return json(res, 200, {});
+  }
+  if (url.pathname === "/close-unused") { for (const s of live.values()) if (isUnused(s, body.hours)) s.close(); return json(res, 200, {}); }
+  if (url.pathname === "/api/sessions") {
+    const { text, photos } = parseMessage(body);
+    const cwd = parseFolder(body.cwd);
+    const profile = parseProfile(body.profile);
+    const wrong = wrongFolder(profile, cwd);
+    if (wrong) throw new HttpError(400, wrong);
+    const title = titleOf(text);
+    if (body.worktree === true && gitTop(cwd) !== cwd) throw new HttpError(400, "This folder is not the top of a Git project, so it cannot have a worktree.");
+    if (body.worktree === true && text.startsWith("!")) throw new HttpError(400, "A session in its own worktree starts with a message to Claude, not with a command.");
+    const session = new LiveSession({ profile, cwd, title, ...(body.worktree === true ? { worktree: worktreeName(title) } : {}), mode: parseMode(body.mode), model: body.model ? parseModel(body.model) : undefined, effort: body.effort ? parseEffort(body.effort) : undefined });
+    session.say(text, photos);
+    return json(res, 201, session.summary());
+  }
+  if (!match) throw new HttpError(404, "Not found.");
+  const [, id, action] = match;
+  const owned = live.get(id);
+  const needOwned = (): LiveSession => {
+    if (!owned) throw new HttpError(409, "This session is not open in the dashboard.");
+    return owned;
+  };
+
+  switch (action) {
+    case "message": {
+      const { text, photos } = parseMessage(body);
+      const session = owned ?? (await resumeHere(parseProfile(body.profile), id, parseMode(body.mode)));
+      session.say(text, photos);
+      return json(res, 200, session.summary());
+    }
+    case "run": {
+      const command = parseText(body.command);
+      const session = owned ?? (await resumeHere(parseProfile(body.profile), id, parseMode(body.mode)));
+      return json(res, 200, { id: session.run(command) });
+    }
+    case "stopshell": {
+      if (!needOwned().stopShell(parseText(body.id))) throw new HttpError(409, "It already ended.");
+      return json(res, 200, {});
+    }
+    case "stopwork": {
+      if (!(await needOwned().stopWork(parseText(body.id)))) throw new HttpError(409, "It already ended.");
+      return json(res, 200, {});
+    }
+    case "takeover": {
+      if (body.pid === undefined) await stopBackground(parseProfile(body.profile), id);
+      else if (!owned) await closeElsewhere(parseProfile(body.profile), id, body.pid);
+      return json(res, 200, (await resumeHere(parseProfile(body.profile), id, parseMode(body.mode))).summary());
+    }
+    case "stop": await stopBackground(parseProfile(body.profile), id); return json(res, 200, {});
+    case "end": await closeElsewhere(parseProfile(body.profile), id, body.pid); return json(res, 200, {});
+    case "continue": {
+      if (!needOwned().halted) throw new HttpError(409, "This session already goes on.");
+      needOwned().goOn();
+      return json(res, 200, {});
+    }
+    case "leave": needOwned().leaveIt(); return json(res, 200, {});
+    case "copy": return json(res, 201, (await copyOf(parseProfile(body.profile), id, String(body.upTo), parseMode(body.mode))).summary());
+    case "interrupt": await needOwned().interrupt(); return json(res, 200, {});
+    case "close": needOwned().close(); return json(res, 200, {});
+    case "mode": await needOwned().setMode(parseMode(body.mode)); return json(res, 200, {});
+    case "model": await needOwned().setModel(parseModel(body.model)); return json(res, 200, {});
+    case "effort": await needOwned().setEffort(parseEffort(body.effort)); return json(res, 200, {});
+    case "rename": needOwned().rename(parseText(body.title).replace(/\s+/g, " ").slice(0, 100)); return json(res, 200, {});
+    case "answer": {
+      const session = needOwned();
+      const pending = session.pending.find((p) => p.requestId === body.requestId);
+      if (!pending) throw new HttpError(409, "This request was already answered.");
+      if (body.decision === "always") {
+        if (!session.allowAlways(pending.requestId)) throw new HttpError(409, "Claude Code does not offer Always allow for this action.");
+        return json(res, 200, {});
+      }
+      if (body.decision !== "allow" && body.decision !== "deny") throw new HttpError(400, "Choose allow or deny.");
+      if (body.decision === "deny") {
+        session.answer(pending.requestId, { behavior: "deny", message: typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : "The user denied this action." });
+      } else if (pending.tool === "AskUserQuestion") {
+        const answers = Object.entries(body.answers ?? {}).filter((e): e is [string, string] => typeof e[1] === "string" && e[1] !== "");
+        if (!answers.length) throw new HttpError(400, "Answer the question first.");
+        session.answer(pending.requestId, { behavior: "allow", updatedInput: { ...pending.input, answers: Object.fromEntries(answers) } });
+      } else {
+        session.answer(pending.requestId, { behavior: "allow", updatedInput: pending.input });
+      }
+      return json(res, 200, {});
+    }
+    default: throw new HttpError(404, "Not found.");
+  }
+}
+
+const server = createServer(async (req, res) => {
+  try { await handle(req, res, new URL(req.url ?? "/", "http://host")); } catch (e) {
+    const status = e instanceof HttpError ? e.status : 500;
+    if (status === 500) console.error(e);
+    if (res.headersSent) res.end();
+    else json(res, status, { error: (e as Error).message });
+  }
+});
+
+/** Refuses when another one runs: two of them would write to the same conversations. */
+export async function listen(): Promise<void> {
+  mkdirSync(DIR, { recursive: true, mode: 0o700 });
+  const answers = await new Promise<boolean>((done, fail) => {
+    const probe = connect(SOCKET, () => { probe.destroy(); done(true); });
+    probe.on("error", (e: NodeJS.ErrnoException) => (e.code === "ENOENT" || e.code === "ECONNREFUSED" ? done(false) : fail(e)));
+  });
+  if (answers) throw new Error(`Another session service already runs on ${SOCKET}.`);
+  rmSync(SOCKET, { force: true }); // left by one that crashed
+  await prepareGroups();
+  const mask = process.umask(0o177);
+  try { await new Promise<void>((done, fail) => server.once("error", fail).listen(SOCKET, done)); } finally { process.umask(mask); }
+  chmodSync(SOCKET, 0o600);
+}
+/** Opens the sessions of the last run again. */
+export function begin(): void {
+  setInterval(() => { for (const s of live.values()) s.tellEnded(); }, 3_000);
+  void reopenAll((o) => resumeHere(o.profile, o.id, o.mode, { model: o.model === "default" ? undefined : o.model, effort: o.effort || undefined, halted: o.busy || o.unsent.length ? { unsent: o.unsent } : null }), readState("settings.json", { reopen: true }).reopen !== false).catch(console.error);
+}
+export function stop(): void {
+  saveOpen(true);
+  for (const s of live.values()) s.close(true);
+  rmSync(SOCKET, { force: true });
+}
+
+if (import.meta.main) {
+  await listen();
+  begin();
+  console.log(`Session service ${PART} on ${SOCKET}`);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stop(); process.exit(0); });
+}

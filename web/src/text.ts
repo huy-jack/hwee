@@ -1,0 +1,73 @@
+/* What a text means: the parts of a prompt, and what a shell command does. No page here, so the tests load this file too. */
+
+/** A file name that you can trust to be one: it has an ending, or it ends in "/". `@name` alone can be anything. */
+export const looksLikeFile = (name: string) => !name.includes("://") && /\/$|\.[A-Za-z]\w{0,9}$/.test(name);
+/** Where you spoke: the words with a space around them, but none before a dot or at the start of a line. */
+export function spoken(text: string, start: number, end: number, words: string): string {
+  return `${/\S$/.test(text.slice(0, start)) ? " " : ""}${words}${/^[^\s.,;:!?)\]]/.test(text.slice(end)) ? " " : ""}`;
+}
+/** A space before "!" changes nothing: it is cut off before the message goes out. */
+export const isShell = (text: string) => /^\s*!\s*\S/.test(text);
+export type PromptPart = [text: string, kind: "" | "cmd" | "skill" | "file", name: string];
+/**
+ * Cuts a prompt in parts. The texts together are the prompt again.
+ * With files attached, "!" does not run a command: the text is a message.
+ */
+export function promptParts(text: string, attached = false): PromptPart[] {
+  if (!attached && isShell(text)) return [[text, "cmd", ""]];
+  const parts: PromptPart[] = [], skill = text.match(/^\s*\/([\w:.-]+)(?=\s|$)/);
+  let at = 0;
+  if (skill) { parts.push([skill[0], "skill", skill[1]]); at = skill[0].length; }
+  for (const m of text.matchAll(/(?<=^|\s)@(?:"([^"\n]+)"|([^\s"]+))/g)) {
+    if (m.index < at) continue;
+    const whole = m[1] ? m[0] : m[0].replace(/[.,;:!?)\]'’]+$/, ""); // the end of your sentence is not the file
+    if (whole.length < 2) continue;
+    if (m.index > at) parts.push([text.slice(at, m.index), "", ""]);
+    parts.push([whole, "file", (m[1] ?? whole.slice(1)).replace(/#L\d+(-\d+)?$/, "")]);
+    at = m.index + whole.length;
+  }
+  if (at < text.length) parts.push([text.slice(at), "", ""]);
+  return parts;
+}
+
+/* ---------- shell commands ---------- */
+/** Where a command name can stand: at the start, after ; & | ( or a quote, or after a word like xargs. Then VAR=x and a folder. */
+const START = String.raw`(?:^|[;&|(\n"'\x60]|\b(?:xargs|sudo|then|do|else|exec|time|nohup|env|timeout\s+\S+)(?:\s+-\S+)*\s)\s*(?:\w+=\S*\s+)*(?:[~\w./-]*\/)?`;
+const runs = (names: string, rest = "") => new RegExp(`${START}(?:${names})(?=\\s|$|;|\\))${rest}`, "im");
+const LINE = String.raw`[^\n;&|]*`;
+/** [what it looks for, what it does, the word on the button] */
+const RISKS: [RegExp, string, string][] = [
+  [/\bsystemctl\b[^\n;&|]*\b(?:stop|restart|kill|disable)\b[^\n;&|]*\b(?:claude-dashboard|hwee)\b/i, "It stops or restarts this dashboard. All its open sessions close for a moment.", "stop it"],
+  [runs("rm|rmdir|unlink|shred|dd|mkfs\\S*"), "It deletes or overwrites files. They do not come back.", "delete"],
+  [new RegExp(`${runs("find").source}${LINE}\\s-delete\\b`, "im"), "It deletes files. They do not come back.", "delete"],
+  [runs("git", `${LINE}\\sclean\\b`), "It deletes files that Git does not keep.", "delete"],
+  [runs("git", `${LINE}\\spush\\b${LINE}\\s(?:-f|--force\\S*|\\+\\S+)(?=\\s|$)`), "It overwrites the branch on GitHub.", "overwrite"],
+  [runs("git", `${LINE}\\spush\\b${LINE}\\s(?:-d|--delete|:\\S+)(?=\\s|$)`), "It deletes a branch on GitHub.", "delete"],
+  [runs("git", `${LINE}\\spush\\b${LINE}\\s(?:\\S+:)?(?:main|master)(?=\\s|$)`), "It pushes to the main branch.", "push"],
+  [runs("git", `${LINE}\\s(?:reset\\b${LINE}--hard|checkout\\s+(?:${LINE}\\s)?(?:--|\\.)(?=\\s|$)|restore\\b|stash\\s+(?:drop|clear)|worktree\\s+remove)`), "It throws away work that is not saved in Git.", "throw away"],
+  [/\bgit\b[^\n;&|]*\sbranch\b[^\n;&|]*\s-D\b/, "It deletes a branch, also when its work is nowhere else.", "delete"], // -d is safe: Git refuses
+  [runs("systemctl|service", `${LINE}\\s(?:stop|restart|kill|disable)\\b`), "It stops or restarts a service.", "stop it"],
+  [runs("kill|pkill|killall|shutdown|reboot|poweroff"), "It stops programs that run now.", "stop them"],
+  [runs("docker|docker-compose|podman", `${LINE}\\s(?:stop|rm|rmi|kill|down|restart|prune)\\b`), "It stops or deletes containers.", "stop them"],
+  [/\b(?:drop\s+(?:table|database|schema|column|index)|truncate\s+(?:table\s+)?\w|delete\s+from|flushall|flushdb|dropdb)\b/i, "It deletes data in a database.", "delete"],
+  [/\balembic\b[^\n;&|]*\bdowngrade\b/i, "It takes a database step back, and that can delete data.", "go back"],
+  [/\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da)?sh\b|\b(?:ba|z)?sh\s+<\(\s*(?:curl|wget)/i, "It runs a script from another place, and you do not see that script here.", "trust it"],
+  [runs("chmod|chown", `${LINE}\\s(?:-\\w*R\\w*|--recursive)\\b`), "It changes who can use many files.", "change them"],
+  [runs("npm|pnpm|yarn|bun|nub", `${LINE}\\spublish\\b`), "It publishes a package for everybody.", "publish"],
+  [runs("gh", `\\s+(?:pr\\s+merge|repo\\s+delete|release\\s+(?:create|delete))\\b`), "It changes something on GitHub that other people use.", "do it"],
+  [runs("vercel", `${LINE}--prod\\b`), "It puts a new version on the live site.", "publish"],
+  [new RegExp(`${runs("printenv").source}|${START}env\\s*(?:$|[|;&>\\n])|\\.env(?:\\.\\w+)?(?=\\s|$|["'])|\\bid_(?:rsa|ed25519)\\b|\\.pem\\b|\\bcredentials?\\b|\\bpgpass\\b`, "im"), "It can show a password or a key, and Claude reads the output.", "show it"],
+];
+/** What can go wrong, in words. An empty list only means that no word of the list is in it. */
+export const risksOf = (command: string) => RISKS.filter(([re]) => re.test(command)).map(([, says, verb]) => ({ says, verb })).filter((r, i, all) => all.findIndex((x) => x.says === r.says) === i);
+/** A part that you fill in, like <name>. Not "< file", "<<EOF" or "<(…)". */
+export const blankOf = (command: string) => command.match(/(?<![<\w])<([A-Za-z][\w./-]*(?: [\w./-]+)*)>/)?.[0] ?? "";
+/** Why the dashboard cannot run it: it has no keyboard for the command, and it is not your Mac. */
+export function handOnly(command: string): string {
+  if (runs("brew|open|pbcopy|pbpaste|scp|osascript|defaults").test(command)) return "For your Mac";
+  if (new RegExp(`${START.replace("sudo|", "")}sudo\\b(?!\\s+-n\\b)`, "im").test(command)) return "Asks for a password";
+  if (runs("vi|vim|nvim|nano|emacs|less|more|top|htop|man|watch|tmux|screen|ssh|passwd|su").test(command) || runs("git", `${LINE}\\s(?:rebase${LINE}\\s-i|add${LINE}\\s-[ip])\\b`).test(command) || runs("docker|kubectl", `${LINE}\\s-(?:it|ti)\\b`).test(command) || /^\s*(?:claude|python3?|node|psql|redis-cli|bash|zsh|sh)\s*$/.test(command)) return "Needs a terminal";
+  return "";
+}
+/** Something is left when the comments are gone. */
+export const isCommand = (command: string) => command.split("\n").some((l) => l.trim() && !/^\s*#/.test(l));

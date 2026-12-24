@@ -1,0 +1,66 @@
+/**
+ * Makes the one file that a friend installs: `npm run package` writes out/hwee-<version>.tgz.
+ * Node does not run TypeScript below node_modules, so the package has JavaScript. The list below is all that goes in:
+ * nothing of the tests, and nothing personal.
+ */
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { loads, type Build } from "../src/part.ts";
+import { privateWords } from "./private.ts";
+
+const ROOT = join(import.meta.dirname, ".."), OUT = join(ROOT, "out"), STAGE = join(OUT, "package"), APP = join(STAGE, "app");
+const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")), lock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8")).packages;
+const tool = (name: string, ...args: string[]) => execFileSync(process.execPath, [join(ROOT, "node_modules", name), ...args], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+/** The server needs only these. The rest of `dependencies` is inside the built page. */
+const SERVER = ["@anthropic-ai/claude-agent-sdk", "web-push", "sherpa-onnx-node"];
+
+rmSync(OUT, { recursive: true, force: true }); mkdirSync(APP, { recursive: true });
+tool("vite/bin/vite.js", "build", "--logLevel", "error");
+const config = join(OUT, "tsconfig.json");
+writeFileSync(config, JSON.stringify({ extends: "../tsconfig.json", compilerOptions: { noEmit: false, rewriteRelativeImportExtensions: true, rootDir: "..", outDir: APP, typeRoots: ["../node_modules/@types"] }, include: [], files: ["server.ts", "host.ts", "cli.ts", "src/browser-view.ts", "src/voice-worker.ts"].map((f) => `../${f}`) }));
+tool("typescript/bin/tsc", "-p", config);
+// The first file has no imports, so an old Node still says what is wrong. npm only warns about that.
+const first = join(APP, "hwee.js");
+writeFileSync(first, `#!/usr/bin/env node
+if (parseInt(process.versions.node) < ${parseInt(pkg.engines.node.replace(/\D+/, ""))}) {
+  console.error("Hwee needs Node.js ${parseInt(pkg.engines.node.replace(/\D+/, ""))} or newer. This is " + process.version + ". Get a new one from https://nodejs.org, then install Hwee again.");
+  process.exitCode = 1;
+} else import("./cli.js");
+`); chmodSync(first, 0o755);
+for (const dir of ["public", "dist"]) cpSync(join(ROOT, dir), join(APP, dir), { recursive: true });
+mkdirSync(join(APP, "scripts")); cpSync(join(ROOT, "scripts/devmem"), join(APP, "scripts/devmem")); chmodSync(join(APP, "scripts/devmem"), 0o755);
+
+// The same as long as nothing that runs the sessions changed: then an update does not stop them.
+const hash = createHash("sha256").update(pkg.dependencies[SERVER[0]]);
+for (const [file, text] of [...loads(join(ROOT, "host.ts"))].sort(([a], [b]) => (a < b ? -1 : 1))) hash.update(`\0${file.slice(ROOT.length)}\0${text}`);
+const build: Build = { version: pkg.version, date: new Date().toISOString().slice(0, 10), part: hash.digest("hex").slice(0, 12) };
+writeFileSync(join(APP, "build.json"), JSON.stringify(build));
+
+/** What is built into the page keeps its licence. A package without a licence file is named with its licence. */
+function notices(): string {
+  const all = new Map<string, string>(), todo = Object.keys(pkg.dependencies).filter((d) => !SERVER.includes(d)).map((name) => ({ name, from: "" }));
+  for (let one; (one = todo.pop()); ) {
+    let at = one.from, path = "";
+    for (;;) { path = `${at ? `${at}/` : ""}node_modules/${one.name}`; if (lock[path] || !at) break; at = at.includes("/node_modules/") ? at.slice(0, at.lastIndexOf("/node_modules/")) : ""; }
+    const is = lock[path];
+    if (!is || all.has(path)) continue;
+    const dir = join(ROOT, path), file = existsSync(dir) ? readdirSync(dir).find((f) => /^(licen[cs]e|copying)/i.test(f)) : undefined;
+    all.set(path, `${one.name} ${is.version} (${is.license ?? "see the text"})\n\n${file ? readFileSync(join(dir, file), "utf8").trim() : `Licence: ${is.license}. The package has no licence file.`}`);
+    for (const name of Object.keys({ ...is.dependencies })) todo.push({ name, from: path });
+  }
+  return `The page of Hwee contains these packages.\n\n${[...all.values()].sort().join(`\n\n${"-".repeat(72)}\n\n`)}\n`;
+}
+writeFileSync(join(STAGE, "THIRD-PARTY.txt"), notices());
+cpSync(join(ROOT, "README.md"), join(STAGE, "README.md"));
+writeFileSync(join(STAGE, "package.json"), JSON.stringify({
+  name: pkg.name, version: pkg.version, description: pkg.description, private: true, license: "UNLICENSED", type: "module", bin: { hwee: "app/hwee.js" }, os: ["darwin", "linux"], engines: pkg.engines,
+  dependencies: Object.fromEntries(SERVER.map((d) => [d, pkg.dependencies[d]])), files: ["app", "THIRD-PARTY.txt"],
+}, null, 2));
+const [made] = JSON.parse(execFileSync("npm", ["pack", "--json", "--pack-destination", OUT], { cwd: STAGE, encoding: "utf8" }));
+
+// The last look: a name from this computer must not go to somebody else.
+const found = made.files.flatMap(({ path }: { path: string }) => { return privateWords(readFileSync(join(STAGE, path), "latin1")).map((w) => `${path}: ${w}`); });
+if (found.length) { rmSync(join(OUT, made.filename)); console.error(`Not made. Private words are in it:\n  ${found.join("\n  ")}`); process.exit(1); }
+console.log(`${join(OUT, made.filename)}\n${made.entryCount} files, ${(made.size / 1e6).toFixed(1)} MB, version ${build.version}, session part ${build.part}`);

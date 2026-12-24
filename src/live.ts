@@ -1,0 +1,612 @@
+import type { ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerStatus, type ModelInfo, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
+import { BROWSER_TOOL, Hold } from "./hold.ts";
+import { freshName, knownBrowser, ownServers, PROFILES, rememberBrowser, STARTED } from "./own.ts";
+import { endedText, groupState, start } from "./contain.ts";
+import { EFFORTS, type Mode } from "./modes.ts";
+import { claudeEnv, FILES_DIR, sessionEnv, type Profile } from "./profile.ts";
+import type { Open } from "./reopen.ts";
+import type { Ask, Session } from "./sessions.ts";
+import { readTodos, statusLine, toItems, toolDiff, type Item, type Todo } from "./transcript.ts";
+
+export type Pending = {
+  requestId: string; tool: string; input: Record<string, unknown>; reason?: string; diff?: string;
+  /** What "Always allow in this session" would allow. Empty when Claude Code does not offer it. */
+  always: string[];
+};
+export type Photo = { type: "image/jpeg"; data: string; thumb: string };
+/** A subagent or command that runs now. */
+export type Work = { id: string; kind: string; title: string; detail: string; background: boolean };
+type Limit = { used: number; resets: string | null } | null;
+/** The numbers of the terminal's status line. Null means not known yet, or not part of the plan. */
+/** Claude Code can stay silent, and then a panel would load for ever. */
+const inTime = <T>(answer: Promise<T>): Promise<T> => Promise.race([answer, new Promise<never>((_, no) => setTimeout(() => no(new Error("Claude Code did not answer in 15 seconds. Try again.")), 15_000))]);
+
+export type McpServer = { name: string; status: McpServerStatus["status"]; error: string; from: string; tools: number };
+/** Never the config: it can hold keys. An error text can quote an address with a key in it, so addresses lose what follows "?" and any login. */
+export function toMcpServer(s: McpServerStatus): McpServer {
+  const error = (s.error ?? "").replace(/(\w+:\/\/)[^\s/@]*@/g, "$1").replace(/(\w+:\/\/[^\s?#"']*)[?#][^\s"']*/g, "$1").replace(/\s+/g, " ").trim().slice(0, 300);
+  return { name: s.name, status: s.status, error, from: s.source ?? s.scope ?? "", tools: s.tools?.length ?? 0 };
+}
+
+/** What a restart cut off: the messages Claude had not read yet. Null when nothing was. */
+export type Halted = { unsent: string[] } | null;
+export type Meter = { model: string; context: number | null; cost: number | null; fiveHour: Limit; sevenDay: Limit };
+export type LiveEvent =
+  | { type: "item"; item: Item }
+  | { type: "delta"; text: string }
+  | { type: "pending"; pending: Pending[] }
+  | { type: "status"; status: Session["status"]; mode: Mode; model: string; effort: string; title: string; cwd: string; halted: Halted }
+  | { type: "delivered"; uuid: string }
+  | { type: "work"; work: Work[] }
+  | { type: "todos"; todos: Todo[] }
+  | { type: "meter"; meter: Meter }
+  | { type: "shell"; id: string; output: string; failed: boolean }
+  | { type: "suggestion"; text: string }
+  | { type: "moved"; id: string }
+  | { type: "closed" };
+
+/** For 24 GB: 1 heavy session at 6 GB and 19 light ones at 0.3 GB (measured) need 12 of the 16 GB of units/dashboard.slice. With 2 heavy ones it is 17.4 GB, and part of it goes to swap. */
+const MAX_LIVE = 20;
+const SHELL_LIMIT_MS = 120_000;
+const SHELL_LIMIT_CHARS = 30_000;
+export const live = new Map<string, LiveSession>();
+
+/** Each /clear, until the page service has moved your marks to the new id. It alone writes them. */
+export let moves: { n: number; from: string; to: string }[] = [];
+let moved = 0;
+export function dropMoves(upTo: number): void { moves = moves.filter((m) => m.n > upTo); }
+
+/** Nothing runs or waits, and nothing happened for so long. */
+export const isUnused = (s: { status: string; work: unknown[]; updatedAt: number }, hours: number, at = Date.now()) => hours > 0 && s.status === "idle" && !s.work.length && at - s.updatedAt >= hours * 3_600_000;
+
+/** The suggested rules, limited to this session. Settings files are never changed from the dashboard. */
+export function sessionRules(suggestions: PermissionUpdate[] = []): { updates: PermissionUpdate[]; labels: string[] } {
+  const updates: PermissionUpdate[] = [];
+  const labels: string[] = [];
+  for (const s of suggestions) {
+    if (s.type === "addRules" && s.behavior === "allow") labels.push(...s.rules.map((r) => (r.ruleContent ? `${r.toolName}(${r.ruleContent})` : `every ${r.toolName} call`)));
+    else if (s.type === "addDirectories") labels.push(...s.directories.map((d) => `files in ${d}`));
+    else if (s.type === "setMode" && s.mode === "acceptEdits") labels.push("all file edits");
+    else continue;
+    updates.push({ ...s, destination: "session" });
+  }
+  return { updates, labels };
+}
+
+/** The first open request, short enough for the session list. */
+export function listAsk(pending: Pending[]): Ask | undefined {
+  const p = pending[0];
+  if (!p) return undefined;
+  const { command, file_path, questions } = p.input as { command?: unknown; file_path?: unknown; questions?: { question?: unknown }[] };
+  const text = [command, file_path, questions?.[0]?.question].find((t) => typeof t === "string") as string | undefined ?? "";
+  // Only a short, plain command can be judged from the list. An option or a hidden character needs the full view.
+  const plain = Object.keys(p.input).every((k) => ["command", "description", "timeout"].includes(k)) && !/[^\P{C}\n\t]/u.test(text);
+  const whole = p.tool === "Bash" && command === text && plain && text.trim() !== "" && text.length <= 300 && text.split("\n").length <= 8;
+  return { requestId: p.requestId, tool: p.tool, text: text.slice(0, 300), whole, more: pending.length - 1 };
+}
+
+/** The page puts a Run button on every such block, so a block must be ready to run as it is. */
+const RUN_RULE = `The user reads your answers in a web page. Each fenced block marked bash has a Run button there: it runs the whole block with bash on this computer, in this session's folder, for at most 2 minutes. So when you give the user a command to run, put it in its own bash block, complete and ready to run: one task for each block, without a prompt sign, output or explanation in it. Write a part that the user must fill in as <name>. Mark a block as text when it is an example, output, or a command for another computer.`;
+/** Claude cannot log in for you, and must not ask for a password in the conversation: that is saved. */
+const BROWSER_RULE = `The user can see and use the browser of your Playwright tools from this web page, with the Browser button. When a page needs something that only the user can do (log in, a password, a code, a captcha, a payment), never ask for the secret itself. Leave the browser open on that page, then call AskUserQuestion: say in one or two short sentences which site it is and what to do in the Browser panel, with the options "Done" and "Skip this". After the answer, look at the page again before you go on. While the user has control of the browser, your browser tools are refused: do not work around it, but wait with AskUserQuestion. Nobody tells you when the browser is free: after each new answer or message of the user, try your step again.`;
+/** The page draws these (web/src/drawing.tsx). A terminal does not, so this is only for sessions of the dashboard. */
+const DRAW_RULE = `The page draws a fenced block marked mermaid as a picture. When you show the user a diagram in an answer or a plan (boxes with arrows, a flow, a sequence, states, or tables with their relations), write it as a mermaid block, not as text characters. This replaces every other instruction to draw ASCII diagrams, because this page shows pictures. It is not for files, commit messages, tickets or posts: those keep their own rules. Prefer a flow that goes down (flowchart TB) and short labels, because the page is narrow. Do not set colours or a theme: the page has its own. Put a label with special characters in double quotes. Keep a plain text block for a folder tree or a field-by-field list.`;
+export type Catalog = { commands: SlashCommand[]; models: ModelInfo[] };
+const catalogs = new Map<string, { at: number; value: Promise<Catalog> }>();
+
+/** Commands, skills and models for a folder. Starts Claude Code without a prompt, so it uses no tokens. */
+export function catalog(profile: Profile, cwd: string): Promise<Catalog> {
+  const key = `${profile}:${cwd}`;
+  const hit = catalogs.get(key);
+  if (hit && Date.now() - hit.at < 600_000) return hit.value;
+  const value = (async () => {
+    let finish = () => {};
+    const idle = new Promise<void>((resolve) => { finish = resolve; });
+    const q = query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> { await idle; })(), options: { cwd, env: sessionEnv(profile), persistSession: false } });
+    try {
+      const { commands, models } = await q.initializationResult();
+      return { commands, models };
+    } finally { finish(); q.close(); }
+  })();
+  catalogs.set(key, { at: Date.now(), value });
+  value.catch(() => catalogs.delete(key));
+  return value;
+}
+
+const WORK_KIND: Record<string, string> = { local_bash: "Command", local_agent: "Subagent", local_workflow: "Workflow", monitor: "Monitor" };
+/** What runs after one event of the SDK. */
+export function workStep(work: Work[], m: any): Work[] {
+  const patch = (p: (w: Work) => Partial<Work>) => work.map((w) => (w.id === m.task_id ? { ...w, ...p(w) } : w));
+  switch (m.subtype) {
+    case "task_started":
+      if (m.ambient || m.skip_transcript) return work;
+      return [...work.filter((w) => w.id !== m.task_id), { id: m.task_id, kind: WORK_KIND[m.task_type] ?? "Task", title: m.description, detail: m.subagent_type ?? "", background: m.is_backgrounded === true }];
+    case "task_progress":
+      return patch(() => ({ detail: [m.summary ?? m.last_tool_name, `${m.usage.tool_uses} tool calls`, `${Math.round(m.usage.duration_ms / 1000)} s`].filter(Boolean).join(" · ") }));
+    case "task_updated":
+      if (["completed", "failed", "killed"].includes(m.patch.status)) return work.filter((w) => w.id !== m.task_id);
+      return patch((w) => ({ title: m.patch.description ?? w.title, background: m.patch.is_backgrounded ?? w.background }));
+    case "task_notification": return work.filter((w) => w.id !== m.task_id);
+    case "background_tasks_changed": {
+      const now = new Set(m.tasks.map((t: any) => t.task_id));
+      return work.filter((w) => !w.background || now.has(w.id));
+    }
+    default: return work;
+  }
+}
+function killGroup(child: ChildProcess): void {
+  try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { /* it ended by itself */ }
+}
+
+type Start = { profile: Profile; cwd: string; title: string; mode: Mode; model?: string; effort?: EffortLevel; resume?: string; history?: Item[]; answeredAt?: number; halted?: Halted;
+  /** A new conversation that starts as a copy of another one, up to one answer. */ copy?: { of: string; upTo: string };
+  /** Claude Code makes a worktree with this name and works in it. */ worktree?: string };
+
+/**
+ * One Claude Code process owned by this server. Browsers only watch it, so a phone that drops its
+ * connection loses nothing: an unanswered approval stays pending until somebody answers it.
+ */
+export class LiveSession {
+  id: string;
+  profile: Profile;
+  cwd: string;
+  title: string;
+  /** The name in the saved conversation, as last seen. */
+  #savedName: string;
+  mode: Mode;
+  items: Item[];
+  partial = "";
+  busy = false;
+  updatedAt = Date.now();
+  answeredAt: number;
+  #line = "";
+  init: { skills: string[]; apiKeySource: string; model: string } | null = null;
+  model: string;
+  effort: string;
+  work: Work[] = [];
+  meter: Meter = { model: "", context: null, cost: null, fiveHour: null, sevenDay: null };
+  #meterAt = 0;
+  todos: Todo[] = [];
+  /** What Claude Code thinks you write next. Empty when it has no idea, and as soon as something new starts. */
+  suggestion = "";
+  #shells = new Map<string, ChildProcess>();
+  /** Written while a shell command runs: they wait, so Claude reads its output first. */
+  #held: (() => void)[] = [];
+  #queued = new Set<string>();
+  #waiting = new Map<string, { pending: Pending; toolUseId: string; rules: PermissionUpdate[]; settle: (r: PermissionResult) => void }>();
+  #listeners = new Set<(e: LiveEvent) => void>();
+  #queue: SDKUserMessage[] = [];
+  #wake: (() => void) | null = null;
+  #ended = false;
+  halted: Halted;
+  #inWorktree: boolean;
+  /** The name under which Playwright shares the browsers of this session, and of the folder with its logins. */
+  readonly browser: string;
+  #hold = new Hold();
+  /** Tools of the servers that have a profile of this session. */
+  #ownTools: string[] = [];
+  #own: Promise<void>;
+  /** When Claude last did a step in a browser. */
+  browserUsed = 0;
+  /** A restart of the dashboard closed its browser. */
+  #lost = false;
+  /** Claude Code itself, in its own memory group. `ended` and `full` are the last counts from Linux, `said` is the end of its error output. */
+  #process: { child: ChildProcess; limitGb: number; ended: number; full: number; said: string } | null = null;
+  #query: Query;
+
+  constructor(o: Start) {
+    if (live.size >= MAX_LIVE) throw new Error(`${MAX_LIVE} sessions are already open here, in all profiles together. Close one first.`);
+    this.id = o.resume ?? randomUUID();
+    this.profile = o.profile;
+    this.cwd = o.cwd;
+    this.title = this.#savedName = o.title;
+    this.mode = o.mode;
+    this.model = o.model ?? "default";
+    this.effort = o.effort ?? "";
+    this.items = o.history ?? [];
+    this.halted = o.halted ?? null;
+    this.#inWorktree = o.worktree !== undefined;
+    this.answeredAt = o.answeredAt ?? 0;
+    // After /clear the old conversation has the same browser. Open at the same time, the second one gets another.
+    const was = o.resume ? knownBrowser(o.resume) : undefined, mine = was && ![...live.values()].some((s) => s.browser === was.name);
+    this.browser = mine ? was.name : freshName();
+    this.#lost = Boolean(mine && was.open && was.used < STARTED);
+    const last = this.items.findLast((i) => i.kind === "text");
+    if (last?.kind === "text") this.#line = statusLine(last.text);
+    this.#query = query({
+      prompt: this.#input(),
+      options: {
+        cwd: o.cwd,
+        env: { ...sessionEnv(o.profile), PLAYWRIGHT_MCP_BIND: this.browser, PLAYWRIGHT_MCP_IDLE_TIMEOUT: "0" }, // Playwright would close it after an hour, also while you log in. src/tidy.ts closes it.
+        ...(o.copy ? { resume: o.copy.of, forkSession: true, sessionId: this.id, resumeSessionAt: o.copy.upTo, title: o.title } : o.resume ? { resume: o.resume } : { sessionId: this.id }),
+        ...(o.model ? { model: o.model } : {}),
+        ...(o.effort ? { effort: o.effort } : {}),
+        // Echoes each message when Claude Code reads it, which is what ends its "Queued" state.
+        extraArgs: { "replay-user-messages": null, ...(o.worktree ? { worktree: o.worktree } : {}) },
+        permissionMode: o.mode,
+        systemPrompt: { type: "preset", preset: "claude_code", append: `${RUN_RULE}\n\n${BROWSER_RULE}\n\n${DRAW_RULE}` },
+        tools: { type: "preset", preset: "claude_code" },
+        // Without their names here, an SDK session has no task list.
+        allowedTools: ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet"],
+        // The files you attach are here. Without this, Claude asks before it reads one.
+        additionalDirectories: [FILES_DIR],
+        includePartialMessages: true,
+        promptSuggestions: true,
+        hooks: this.#browserHooks(),
+        canUseTool: (tool, input, ctx) => this.#ask(tool, input, ctx),
+        spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
+          const { child, limitGb } = start(command, args, { cwd, env, signal, stdio: ["pipe", "pipe", "pipe"] }), own = (this.#process = { child, limitGb, ended: 0, full: 0, said: "" });
+          child.stderr!.setEncoding("utf8").on("data", (d: string) => { own.said = (own.said + d).slice(-500); });
+          return child as ChildProcess & { stdin: Writable; stdout: Readable };
+        },
+      },
+    });
+    live.set(this.id, this);
+    this.#own = this.#ownProfile();
+    void this.#read();
+    void this.#readTodos();
+    void this.#readMeter();
+  }
+
+  get pending(): Pending[] { return [...this.#waiting.values()].map((w) => w.pending); }
+  get status(): Session["status"] { return this.#waiting.size || this.halted ? "needs-you" : this.busy || this.#shells.size ? "busy" : "idle"; }
+  summary(): Session {
+    return { id: this.id, profile: this.profile, title: this.title, cwd: this.cwd, control: "full", status: this.status, updatedAt: this.updatedAt, answeredAt: this.answeredAt, ask: listAsk(this.pending), line: this.#line, prs: [], ...(this.halted ? { halted: true } : {}), ...(this.#lost ? { lost: STARTED } : {}) };
+  }
+  /** For the next start of the dashboard. */
+  saved(): Open {
+    const unsent = this.items.flatMap((i) => (i.kind === "user" && i.uuid && this.#queued.has(i.uuid) ? [i.photos ? `${i.text}\n(${i.photos.length} photos were not kept)`.trim() : i.text] : []));
+    return { id: this.id, profile: this.profile, mode: this.mode, model: this.model, effort: EFFORTS.find((e) => e === this.effort) ?? "", busy: this.status !== "idle", unsent: this.halted?.unsent ?? unsent };
+  }
+  /** In MB, with the commands you started. Null when it has no group of its own. */
+  memory(): { id: string; pid: number; mb: number | null; limitGb: number } | null {
+    const p = this.#process;
+    if (!p?.child.pid) return null;
+    const own = groupState(p.child.pid), more = [...this.#shells.values()].reduce((n, c) => n + (groupState(c.pid)?.mb ?? 0), 0);
+    return { id: this.id, pid: p.child.pid, mb: own && own.mb + more, limitGb: p.limitGb };
+  }
+  /** Says it in the conversation when Linux ended a command here, else a test would just stop without a reason. */
+  tellEnded(): void {
+    const p = this.#process, now = groupState(p?.child.pid);
+    if (!p || !now || now.ended <= p.ended) return;
+    const own = now.full > p.full;
+    p.ended = now.ended; p.full = now.full;
+    this.#push({ kind: "note", text: endedText(own, p.limitGb) });
+  }
+  /** Claude Code runs and can take a message. */
+  async ready(): Promise<void> { await inTime(this.#query.initializationResult()); }
+
+  /** Starts Playwright's server again with a profile of this session. Its tools keep their names, and so your permissions. */
+  async #ownProfile(): Promise<void> {
+    try {
+      const own = ownServers(await inTime(this.#query.mcpServerStatus()), join(PROFILES, this.browser));
+      if (!Object.keys(own).length) return;
+      const { errors } = await inTime(this.#query.setMcpServers(own));
+      this.#ownTools = Object.keys(own).map((name) => `mcp__${name.replace(/[^a-zA-Z0-9_-]/g, "_")}__`);
+      for (const [name, why] of Object.entries(errors)) console.error(`Session ${this.id.slice(0, 8)}: ${name} did not start with its own profile: ${why.slice(0, 200)}`);
+    } catch (e) { if (!this.#ended) console.error(`Session ${this.id.slice(0, 8)} shares the browser profile of its folder: ${(e as Error).message}`); }
+  }
+  #stepIsFree(): boolean { return this.#hold.isFree([...this.#waiting.values()].map((w) => w.toolUseId)); }
+  /** You take or give back the browser. True when no step of Claude runs in it. */
+  hold(on: boolean): boolean {
+    if (on) this.#hold.take(); else this.#hold.giveBack();
+    this.browserUsed = Date.now(); // you used it
+    return this.#stepIsFree();
+  }
+  /** Before the dashboard closes the browser: Claude's steps in it are refused. True when it may close now. With `quiet`, only when nobody used it for that long, and nobody waits for you. */
+  shutBrowser(quiet?: number): boolean {
+    if (quiet !== undefined && (Date.now() - this.browserUsed < quiet || this.#waiting.size || this.#hold.isTaken() || !this.#stepIsFree())) return false;
+    this.#hold.shut();
+    return this.#stepIsFree();
+  }
+  /** `gone`: every browser of this session is closed, and with them what you typed there. */
+  unshutBrowser(gone: boolean): void {
+    this.#hold.unshut();
+    if (gone) { this.#hold.giveBack(); this.#hold.closed(); this.#note(false); }
+  }
+  /** Kept only after a first step in a browser: most sessions never use one. */
+  #note(open: boolean): void { if (open || knownBrowser(this.id)) rememberBrowser(this.id, this.browser, open); }
+  #browserHooks(): Options["hooks"] {
+    const ends: HookCallbackMatcher = { matcher: BROWSER_TOOL, hooks: [async (_, id) => { if (id) this.#hold.end(id); this.browserUsed = Date.now(); return {}; }] };
+    return {
+      // "block": when this check itself fails, the tool does not run.
+      PreToolUse: [{ matcher: BROWSER_TOOL, onFailure: "block", hooks: [async (e, id) => {
+        const why = e.hook_event_name === "PreToolUse" ? this.#hold.refuses(e.tool_name, e.tool_input) : null;
+        if (why) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } };
+        if (id) this.#hold.begin(id);
+        this.browserUsed = Date.now();
+        if (e.hook_event_name === "PreToolUse" && this.#ownTools.some((t) => e.tool_name.startsWith(t)) && !e.tool_name.endsWith("__browser_close")) { this.#lost = false; this.#note(true); }
+        return {};
+      }] }],
+      PostToolUse: [ends, { matcher: "mcp__.*__browser_close", hooks: [async (e) => { this.#hold.closed(); if (e.hook_event_name === "PostToolUse" && this.#ownTools.some((t) => e.tool_name.startsWith(t))) this.#note(false); return {}; }] }],
+      PostToolUseFailure: [ends],
+      // A step that a rule refuses reaches neither of the two above.
+      PostToolBatch: [{ hooks: [async (e) => { if (e.hook_event_name === "PostToolBatch") for (const c of e.tool_calls) this.#hold.end(c.tool_use_id); return {}; }] }],
+    };
+  }
+
+  subscribe(fn: (e: LiveEvent) => void): () => void {
+    this.#listeners.add(fn);
+    return () => this.#listeners.delete(fn);
+  }
+
+  /** After a restart cut its work off. Only you decide this: a command can have run already. */
+  goOn(): void {
+    const unsent = this.halted?.unsent ?? [];
+    this.halted = null;
+    this.#send(["The dashboard restarted while you were working, so that work stopped. Check what is done already, then go on from there.", ...unsent].join("\n\n"), []);
+  }
+  /** What Claude never read stays on the screen, so you can copy it. */
+  leaveIt(): void {
+    const unsent = this.halted?.unsent ?? [];
+    this.halted = null;
+    for (const text of unsent) this.#push({ kind: "note", text: `Not sent before the restart: ${text}` });
+    this.#emitStatus();
+  }
+
+  /** What you typed. "!" at the start runs a shell command, as in the terminal. */
+  say(text: string, photos: Photo[]): void {
+    if (text.startsWith("!") && text.slice(1).trim() && !photos.length) this.#shell(text.slice(1).trim());
+    else this.#send(text, photos);
+  }
+  #send(text: string, photos: Photo[]): void {
+    const uuid = randomUUID();
+    if (this.halted) this.leaveIt();
+    this.#queued.add(uuid);
+    this.#push({ kind: "user", text, uuid, queued: this.busy || this.#shells.size > 0, ...(photos.length ? { photos: photos.map((p) => p.thumb) } : {}) });
+    const images = photos.map((p) => ({ type: "image" as const, source: { type: "base64" as const, media_type: p.type, data: p.data } }));
+    const go = () => this.#enqueue(images.length ? [...(text ? [{ type: "text" as const, text }] : []), ...images] : text, uuid);
+    if (this.#shells.size) this.#held.push(go); else go();
+  }
+
+  /** Runs in the session's folder. Claude sees the output with your next message. */
+  #shell(command: string): string {
+    const id = randomUUID();
+    const item: Item = { kind: "shell", id, command, output: "", running: true };
+    this.#push(item);
+    // Its own process group, so stopping it also stops what it started.
+    const { child, limitGb } = start("bash", ["-c", command], { cwd: this.cwd, env: claudeEnv(this.profile), detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    this.#shells.set(id, child);
+    this.#suggest("");
+    this.#emitStatus();
+    let out = "", err = "", reason = "";
+    child.stdout!.setEncoding("utf8").on("data", (d: string) => { if (out.length < SHELL_LIMIT_CHARS) out += d; });
+    child.stderr!.setEncoding("utf8").on("data", (d: string) => { if (err.length < SHELL_LIMIT_CHARS) err += d; });
+    const timer = setTimeout(() => { reason = "Stopped after 2 minutes."; killGroup(child); }, SHELL_LIMIT_MS);
+    child.on("error", (e) => { reason = e.message; });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      this.#shells.delete(id);
+      if (code === 137 && limitGb) reason ||= `Exit code 137: it was stopped by force. Most likely memory ran out: this command can use ${limitGb} GB, and all sessions together have a limit too.`;
+      else if (code) reason ||= `Exit code ${code}`;
+      else if (signal) reason ||= "Stopped.";
+      const short = (s: string) => (s.length >= SHELL_LIMIT_CHARS ? `${s.slice(0, SHELL_LIMIT_CHARS)}\n… (cut here)` : s).trimEnd();
+      const errors = [short(err), reason].filter(Boolean).join("\n");
+      Object.assign(item, { running: false, failed: reason !== "", output: [short(out), errors].filter(Boolean).join("\n") });
+      this.#emit({ type: "shell", id, output: item.output, failed: reason !== "" });
+      if (!this.#ended) this.#enqueue(`<bash-input>${command}</bash-input>\n<bash-stdout>${short(out)}</bash-stdout><bash-stderr>${errors}</bash-stderr>`, randomUUID(), false);
+      if (!this.#shells.size) for (const go of this.#held.splice(0)) go();
+      this.#emitStatus();
+    });
+    return id;
+  }
+  /** From the Run button. The page follows the run by this id. */
+  run(command: string): string { return this.#shell(command); }
+  stopShell(id: string): boolean {
+    const child = this.#shells.get(id);
+    if (child) killGroup(child);
+    return child !== undefined;
+  }
+
+  /** The CLI's own command, so the new name is saved in the right profile and shows in the terminal too. */
+  rename(title: string): void {
+    this.title = title;
+    this.#emitStatus();
+    this.#enqueue(`/rename ${title}`, randomUUID());
+  }
+
+  /** /rename also works as a message and in a terminal. Only a new name in the file counts: after `rename` the file has the old one for a moment. */
+  takeName(name: string): void {
+    if (!name || name === this.#savedName) return;
+    this.#savedName = name;
+    if (name === this.title) return;
+    this.title = name;
+    this.#emitStatus();
+  }
+
+  #enqueue(content: SDKUserMessage["message"]["content"], uuid: ReturnType<typeof randomUUID>, shouldQuery = true): void {
+    this.#queue.push({ type: "user", uuid, message: { role: "user", content }, parent_tool_use_id: null, ...(shouldQuery ? {} : { shouldQuery }) });
+    this.#setBusy(true);
+    this.#wake?.();
+  }
+
+  answer(requestId: string, result: PermissionResult): boolean {
+    const waiting = this.#waiting.get(requestId);
+    if (!waiting) return false;
+    waiting.settle(result);
+    return true;
+  }
+  allowAlways(requestId: string): boolean {
+    const waiting = this.#waiting.get(requestId);
+    if (!waiting || !waiting.rules.length) return false;
+    if (waiting.rules.some((r) => r.type === "setMode")) this.mode = "acceptEdits";
+    waiting.settle({ behavior: "allow", updatedInput: waiting.pending.input, updatedPermissions: waiting.rules });
+    return true;
+  }
+
+  async interrupt(): Promise<void> {
+    const shells = [...this.#shells.values()];
+    for (const child of shells) killGroup(child);
+    if (this.busy || !shells.length) await this.#query.interrupt();
+  }
+  async stopWork(id: string): Promise<boolean> {
+    if (!this.work.some((w) => w.id === id)) return false;
+    await this.#query.stopTask(id);
+    return true;
+  }
+  async context() {
+    const { totalTokens, maxTokens, percentage, categories } = await inTime(this.#query.getContextUsage());
+    return { totalTokens, maxTokens, percentage, parts: categories.filter((c) => c.kind === "used" && c.tokens > 0).map(({ name, tokens }) => ({ name, tokens })) };
+  }
+  async mcp(): Promise<McpServer[]> { return (await inTime(this.#query.mcpServerStatus())).map(toMcpServer); }
+  async setMode(mode: Mode): Promise<void> {
+    await this.#query.setPermissionMode(mode);
+    this.mode = mode;
+    this.#emitStatus();
+  }
+  async setModel(model: string): Promise<void> {
+    await this.#query.setModel(model);
+    this.model = model;
+    this.#emitStatus();
+    void this.#readMeter();
+  }
+  async setEffort(effort: EffortLevel): Promise<void> {
+    await this.#query.applyFlagSettings({ effortLevel: effort });
+    this.effort = effort;
+    this.#emitStatus();
+  }
+  /** `restart`: the dashboard stops, and opens this session again. */
+  close(restart = false): void { if (!restart && !this.#ended) this.#note(false); this.#ended = true; this.#wake?.(); this.#query.close(); }
+
+  async *#input(): AsyncGenerator<SDKUserMessage> {
+    await this.#own; // else the first step could open the browser of another session
+    while (!this.#ended) {
+      const next = this.#queue.shift();
+      if (next) yield next;
+      else await new Promise<void>((resolve) => { this.#wake = resolve; });
+    }
+  }
+
+  #ask(tool: string, input: Record<string, unknown>, ctx: Parameters<CanUseTool>[2]): Promise<PermissionResult> {
+    return new Promise((resolve) => {
+      const settle = (r: PermissionResult) => {
+        if (!this.#waiting.delete(ctx.requestId)) return;
+        const why = r.behavior === "allow" ? this.#hold.refuses(tool, input) : null; // you can take control while it waits
+        if (why) r = { behavior: "deny", message: why };
+        if (r.behavior === "deny") this.#hold.end(ctx.toolUseID);
+        resolve(r);
+        this.#emitPending();
+      };
+      const rules = ctx.suppressAlwaysAllowRule || ctx.autoModeUnchecked ? { updates: [], labels: [] } : sessionRules(ctx.suggestions);
+      this.#waiting.set(ctx.requestId, { pending: { requestId: ctx.requestId, tool, input, reason: ctx.decisionReason, diff: toolDiff(tool, input), always: rules.labels }, toolUseId: ctx.toolUseID, rules: rules.updates, settle });
+      ctx.signal.addEventListener("abort", () => settle({ behavior: "deny", message: "The request was cancelled." }), { once: true });
+      this.#emitPending();
+    });
+  }
+
+  async #read(): Promise<void> {
+    try {
+      for await (const m of this.#query) {
+        this.updatedAt = Date.now();
+        if (m.type === "system" && m.subtype === "init") {
+          // After /clear. The id in "conversation_reset" is not the one the conversation is saved under.
+          if (m.session_id !== this.id) this.#move(m.session_id);
+          if (this.#inWorktree) this.cwd = m.cwd;
+          this.init = { skills: m.skills, apiKeySource: m.apiKeySource, model: m.model };
+          if (typeof m.effort === "string") this.effort = m.effort;
+          this.#emitStatus();
+        } else if (m.type === "system" && m.subtype === "local_command_output") {
+          this.#push({ kind: "text", text: m.content });
+        } else if (m.type === "system" && m.subtype === "compact_boundary") {
+          toItems(m).forEach((i) => this.#push(i));
+        } else if (m.type === "system" && /^(task_|background_tasks_)/.test(m.subtype)) {
+          this.#setWork(workStep(this.work, m));
+        } else if (m.type === "stream_event") {
+          // A turn that Claude starts by itself, when background work ends.
+          if (m.event.type === "message_start" && !m.parent_tool_use_id) this.#setBusy(true);
+          if (m.event.type === "content_block_delta" && m.event.delta.type === "text_delta") {
+            this.partial += m.event.delta.text;
+            this.#emit({ type: "delta", text: m.event.delta.text });
+          }
+        } else if (m.type === "assistant") {
+          if (!m.parent_tool_use_id) { this.partial = ""; this.#setBusy(true); }
+          if (Date.now() - this.#meterAt > 10_000) void this.#readMeter(); // a turn can take an hour
+          toItems(m).forEach((i) => this.#push(i));
+        } else if (m.type === "user") {
+          if ("isReplay" in m && m.uuid && this.#queued.delete(m.uuid)) {
+            const item = this.items.find((i) => i.kind === "user" && i.uuid === m.uuid);
+            if (item?.kind === "user") item.queued = false;
+            this.#emit({ type: "delivered", uuid: m.uuid });
+          }
+          const results = toItems(m).filter((i) => i.kind === "result");
+          results.forEach((i) => this.#push(i));
+          if (results.some((r) => this.items.some((i) => i.kind === "tool" && i.id === r.id && /^Task(Create|Update)$/.test(i.name)))) void this.#readTodos();
+        } else if (m.type === "prompt_suggestion") {
+          // It comes about a second after the answer. You can have sent something already.
+          if (this.status === "idle" && !this.#queued.size) this.#suggest(m.suggestion.trim());
+        } else if (m.type === "result") {
+          this.partial = "";
+          this.#hold.endAll();
+          if (m.subtype !== "success") this.#push({ kind: "note", text: m.subtype === "error_during_execution" ? "Stopped." : `Stopped: ${m.subtype}` });
+          else if (m.is_error) this.#push({ kind: "note", text: m.result });
+          this.#setWork(this.work.filter((w) => w.background));
+          this.#setBusy(this.#queued.size > 0);
+          void this.#readMeter();
+        }
+      }
+    } catch (e) {
+      const p = this.#process, forced = p?.child.signalCode === "SIGKILL" && p.limitGb > 0;
+      if (!this.#ended) this.#push({ kind: "note", text: forced ? `Claude Code was stopped by force. Most likely memory ran out, for this session (${p.limitGb} GB) or for all sessions together. The conversation is saved: your next message opens it again.` : `Claude Code ended with an error: ${(e as Error).message}` });
+      if (!this.#ended && p?.said) console.error(`Session ${this.id.slice(0, 8)} ended with an error: ${p.said.trim()}`);
+    } finally {
+      this.#ended = true;
+      this.#wake?.();
+      for (const child of this.#shells.values()) killGroup(child);
+      for (const w of [...this.#waiting.values()]) w.settle({ behavior: "deny", message: "The session was closed." });
+      live.delete(this.id);
+      this.#emit({ type: "closed" });
+    }
+  }
+
+  /** /clear starts a new conversation file. The old one stays in the list as a stopped session. */
+  #move(id: string): void {
+    live.delete(this.id);
+    moves.push({ n: ++moved, from: this.id, to: id });
+    const browser = knownBrowser(this.id);
+    this.id = id;
+    if (browser?.name === this.browser) rememberBrowser(id, this.browser, browser.open);
+    live.set(id, this);
+    this.items = [{ kind: "note", text: "New conversation. The earlier one is saved in the list." }];
+    this.todos = [];
+    this.answeredAt = 0;
+    this.#line = "";
+    this.#suggest("");
+    this.#emit({ type: "moved", id });
+  }
+  async #readTodos(): Promise<void> {
+    this.todos = await readTodos(this.profile, this.id);
+    this.#emit({ type: "todos", todos: this.todos });
+  }
+  /** A short foreground command is not listed: Stop already ends it. */
+  get workNow(): Work[] { return this.work.filter((w) => w.background || w.kind !== "Command"); }
+  #setWork(next: Work[]): void {
+    const before = JSON.stringify(this.workNow);
+    this.work = next;
+    if (JSON.stringify(this.workNow) !== before) this.#emit({ type: "work", work: this.workNow });
+  }
+  /** Each part on its own: one that fails keeps its last value. */
+  async #readMeter(): Promise<void> {
+    this.#meterAt = Date.now();
+    const put = (part: Partial<Meter>) => { this.meter = { ...this.meter, ...part }; this.#emit({ type: "meter", meter: this.meter }); };
+    const limit = (w?: { utilization: number | null; utilization_precise?: number | null; resets_at: string | null } | null): Limit => {
+      const used = w?.utilization_precise ?? w?.utilization;
+      return typeof used === "number" ? { used, resets: w!.resets_at } : null;
+    };
+    await Promise.allSettled([
+      this.#query.getContextUsage({ detail: "summary" }).then((c) => put({ context: c.percentage, model: c.model })),
+      // The same data as /usage. The SDK can change this call; then cost and limits only go missing.
+      (async () => this.#query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }))()
+        .then((u) => put({ cost: u.session.total_cost_usd, ...(u.rate_limits ? { fiveHour: limit(u.rate_limits.five_hour), sevenDay: limit(u.rate_limits.seven_day) } : {}) })),
+    ]);
+  }
+  #push(item: Item): void { if (item.kind === "text") { this.answeredAt = Date.now(); this.#line = statusLine(item.text) || this.#line; } this.items.push(item); this.#emit({ type: "item", item }); }
+  #suggest(text: string): void { if (this.suggestion !== text) { this.suggestion = text; this.#emit({ type: "suggestion", text }); } }
+  #setBusy(busy: boolean): void { if (busy) this.#suggest(""); if (this.busy !== busy) { this.busy = busy; this.#emitStatus(); } }
+  #emitPending(): void { this.#emit({ type: "pending", pending: this.pending }); this.#emitStatus(); }
+  #emitStatus(): void { this.#emit({ type: "status", status: this.status, mode: this.mode, model: this.model, effort: this.effort, title: this.title, cwd: this.cwd, halted: this.halted }); }
+  #emit(e: LiveEvent): void { for (const fn of this.#listeners) fn(e); }
+}

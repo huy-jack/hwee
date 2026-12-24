@@ -1,0 +1,934 @@
+/** What a person does on the page. Each `snap` is one moment that must be the same on the old and the new page. */
+import { readFileSync } from "node:fs";
+import { PNG } from "pngjs";
+import * as data from "./data.ts";
+import type { Item } from "../src/transcript.ts";
+import type { Test } from "./run.ts";
+
+const { ID } = data;
+const row = (id: string) => `#s-${id}`;
+const session = (id: string, profile = "acme") => `#/s/${profile}/${id}`;
+const box = "#foot textarea[name=text]", home = "#compose textarea";
+/** A notice can lie over the buttons at the top, for 5 seconds. */
+const quiet = async (t: Test) => { if (await t.page.locator("#toast").isVisible()) await t.settle(5100); };
+/** Opens the menu of a session, and one line of it. */
+async function menu(t: Test, line?: string) { await quiet(t); await t.click("#topaction button"); if (line) await t.click(`.choices button:has(b:text-is("${line}"))`); }
+const shut = (t: Test) => t.click('.panelhead button:visible');
+/** Changes, pull requests or Markdown files: a button on a wide screen, a tile on a phone. */
+async function open(t: Test, kind: "diff" | "pull" | "page") { await quiet(t); if (t.phone) { await menu(t); await t.click(`.tiles [data-kind=${kind}]`); } else await t.click(`#views [data-kind=${kind}]`); }
+const shutAny = async (t: Test) => { await t.key("Escape"); await t.settle(100); };
+const type = async (t: Test, where: string, text: string) => { await t.page.locator(where).first().focus(); await t.page.keyboard.type(text); await t.settle(200); };
+
+/** A microphone without a device: a tone. `blocked` and `track` are read by the test. */
+async function tone(t: Test) {
+  await t.page.addInitScript(() => {
+    const w = window as any;
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (w.blocked) throw new DOMException("no", "NotAllowedError");
+      const c = new AudioContext(), to = c.createMediaStreamDestination(), tone = c.createOscillator(); tone.connect(to); tone.start();
+      await c.resume(); w.track = to.stream.getTracks()[0];
+      return to.stream;
+    };
+  });
+}
+
+export const scenarios: Record<string, (t: Test) => Promise<void>> = {
+  async voice(t) {
+    const mic = "#foot .talk", text = () => t.page.locator(box).inputValue();
+    await tone(t);
+    const step = async (name: string) => { await t.page.locator(`#foot .voice[data-step="${name}"]`).waitFor({ state: "attached" }); await t.settle(); };
+    const speak = async () => { await t.click(mic); await step("hears"); await new Promise((r) => setTimeout(r, 400)); };
+    const posts = (what: string) => t.fx.log.filter((l) => l.startsWith(`POST ${what}`)).length, off = () => t.page.evaluate(() => (window as any).track.readyState === "ended");
+    t.fx.on.set("POST /api/voice", { text: "Fix the sign-up page." });
+    await t.go(session(ID.idle)); await t.snap("closed");
+    // On a phone the microphone in an empty box brings the button to hold back. With text in it, it records.
+    const first = t.phone ? "Hi. " : ""; if (t.phone) await t.page.locator(box).fill("Hi.");
+    await speak(); await t.settle(65_000); if (t.phone) t.check(await t.page.locator("#foot.open").count(), "the box opens with the microphone"); await t.snap("hears");
+    t.fx.hold = /POST \/api\/voice$/; await t.click(mic); await step("writes"); await t.snap("writes"); t.fx.release(); await step("off");
+    t.check(await text() === `${first}Fix the sign-up page.`, "the words are in the box"); t.check(await off(), "the microphone is off"); t.check(posts("/api/voice/wake") === 1 && posts("/api/voice ") === 1, "one wake and one recording"); await t.snap("written");
+    await speak(); await t.click('#foot button[aria-label="Discard the recording"]'); await step("off"); t.check(await off() && posts("/api/voice ") === 1, "discarded: nothing goes out");
+    t.fx.fail("POST /api/voice", "The speech model stopped. Send the recording again.", 502); await speak(); await t.click(mic); await step("again"); await t.snap("failed");
+    t.fx.on.set("POST /api/voice", { text: "And test it." }); await t.click(mic); await step("off"); t.check(await text() === `${first}Fix the sign-up page. And test it.`, `the same recording goes again, and the words come after the others: "${await text()}"`);
+    t.fx.on.set("POST /api/voice", { text: "" }); await speak(); await t.click(mic); await step("off"); await t.snap("no-words"); await quiet(t);
+    t.fx.fail("POST /api/voice/wake", "This speech model is not on the server yet."); await t.click(mic); await step("off"); await t.snap("no-model"); t.fx.on.delete("POST /api/voice/wake"); await quiet(t);
+    await t.page.evaluate(() => { (window as any).blocked = true; }); await t.click(mic); await step("off"); await t.snap("blocked"); await t.page.evaluate(() => { (window as any).blocked = false; }); await quiet(t);
+    const wakes = posts("/api/voice/wake"), devices = (on: boolean) => t.page.evaluate((on) => { const w = window as any; if (on) delete w.navigator.mediaDevices; else Object.defineProperty(w.navigator, "mediaDevices", { value: undefined, configurable: true }); }, on);
+    await devices(false); await t.click(mic); await t.snap("http-address"); t.check(posts("/api/voice/wake") === wakes && await t.page.locator("#toast").innerText().then((x) => x.includes("https://")), "an http address: it says why, and loads no model"); await devices(true); await quiet(t);
+    if (t.phone) t.check(await t.page.locator("#foot .picks .quiet:has([name=mode]) span").evaluate((x) => x.scrollWidth <= x.clientWidth), "the mode is not cut off");
+    if (!t.phone) {
+      // The key you hold. The time of the page stands still, so `settle` is how long you hold it.
+      const kb = t.page.keyboard, sent = () => t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${ID.idle}/message`)), state = () => t.page.locator("#foot .voice").getAttribute("data-step"), words = (text: string) => t.fx.on.set("POST /api/voice", { text });
+      const down = async (...keys: string[]) => { for (const k of keys) await kb.down(k); await t.settle(300); }, up = async (...keys: string[]) => { for (const k of keys) await kb.up(k); await t.settle(); };
+      const talk = async (...keys: string[]) => { await down(...keys); await step("hears"); await new Promise((r) => setTimeout(r, 400)); await t.settle(1_200); }, empty = async () => { await t.page.locator(box).fill(""); };
+      await empty(); words("Sent by key."); await talk("Alt", "v"); await t.snap("held"); await up("v", "Alt"); await step("off"); await t.settle();
+      t.check(sent().length === 1 && sent()[0].includes("Sent by key.") && await text() === "" && await off(), `release sends it once: ${sent().length}, box "${await text()}"`); await t.snap("sent-by-key");
+      await t.page.locator(box).fill("About the footer:"); words("Make it blue."); await talk("Alt", "v"); await up("Alt", "v"); await step("off"); await t.settle(); t.check(sent().length === 2 && sent()[1].includes("About the footer: Make it blue."), "it goes with what you wrote before");
+      const kept = async (what: string, expected: string, n = 2) => { await t.settle(); t.check(await text() === expected && sent().length === n, `${what}: box "${await text()}", ${sent().length} sent`); await empty(); };
+      await t.key("Alt+v"); await step("off"); await t.snap("too-short"); await kept("a short press", ""); await quiet(t);
+      words("Stays here."); await talk("Alt", "v"); await t.page.evaluate(() => dispatchEvent(new Event("blur"))); await step("off"); await up("v", "Alt"); await kept("another window", "Stays here.");
+      await talk("Alt", "v"); await t.key("Escape"); await step("off"); await up("v", "Alt"); t.check(t.page.url().includes(ID.idle), "Esc stays in the session"); await kept("Esc", "");
+      await talk("Alt", "v"); await kb.press("b"); t.check(await state() === "hears", "a key by accident does not end it"); await up("v", "Alt"); await step("off"); await t.settle(); t.check(sent().length === 3 && !sent()[2].includes("b\""), "and it writes nothing");
+      await t.page.locator(box).fill("! ls"); words("minus a"); await talk("Alt", "v"); await up("v", "Alt"); await step("off"); await kept("a command", "! ls minus a", 3);
+      words("Slow."); t.fx.hold = /POST \/api\/voice$/; await talk("Alt", "v"); await up("v", "Alt"); await step("writes"); await t.page.locator(box).fill("I write on"); t.fx.release(); await step("off"); await kept("you wrote on", "I write on Slow.", 3);
+      t.fx.fail("POST /api/voice", "The speech model stopped. Send the recording again.", 502); await talk("Alt", "v"); await up("v", "Alt"); await step("again"); words("Second try."); await down("Alt", "v"); await up("v", "Alt"); t.check(await state() === "again", "the key does not throw away a recording that is still here");
+      await t.click(mic); await step("off"); await kept("sent again by the button", "Second try.", 3); await quiet(t);
+      // Another key, chosen in the settings.
+      const at = '[data-set="Key to speak"]', keyNow = () => t.page.locator(`${at} kbd`).textContent();
+      await t.go("#/settings/messages"); await t.click(at); await t.snap("asks-for-a-key"); await t.key("g"); await t.snap("not-this-key"); await t.key("Escape"); t.check(await keyNow() === "Alt V" && t.page.url().includes("settings"), "Esc keeps the old key and the page");
+      await t.click(at); await t.key("AltRight"); t.check(await keyNow() === "Right Alt", `the new key, not ${await keyNow()}`); await t.snap("new-key");
+      await t.page.locator('label:has([data-set="When you release the key:no"])').click(); await t.go(session(ID.idle)); words("Only written.");
+      await talk("AltRight"); await up("AltRight"); await step("off"); await kept("only write it down", "Only written.", 3);
+      await kb.down("AltRight"); await t.settle(50); t.check(await state() === "off", "alone it waits a moment"); await kb.press("Digit1"); await up("AltRight"); await t.settle(600); t.check(await t.page.locator('.voice:not([data-step="off"])').count() === 0, "a shortcut is no recording");
+      await t.go(session(ID.idle)); await down("Alt", "v"); await up("v", "Alt"); t.check(await state() === "off", "the old key does nothing now");
+      await t.page.evaluate(() => { localStorage.removeItem("talkkey"); localStorage.removeItem("talksends"); });
+      await t.go("#/"); words("A new session."); await down("Alt", "v"); await t.page.locator('#compose .voice[data-step="hears"]').waitFor({ state: "attached" }); await new Promise((r) => setTimeout(r, 400)); await t.settle(1_200); await up("v", "Alt"); await t.page.locator('#compose .voice[data-step="off"]').waitFor({ state: "attached" }); await t.settle();
+      t.check(t.fx.log.some((l) => /^POST \/api\/sessions /.test(l) && l.includes("A new session.")), "on the page with all sessions it starts one"); await t.go(session(ID.idle)); await t.click(mic); await step("hears"); await t.key("Enter"); await step("off"); t.check(sent().length === 3, "Enter still ends the recording of the button and does not send");
+    }
+    await speak(); await t.go("#/"); t.check(await t.page.evaluate(() => !(window as any).track || (window as any).track.readyState === "ended"), "no microphone after you leave");
+  },
+  /** On a phone: a button to hold in the place of an empty message box. With real touches. */
+  async hold(t) {
+    await tone(t); t.fx.on.set("POST /api/voice", { text: "Fix the sign-up page." }); await t.go(session(ID.idle));
+    if (!t.phone) return t.check(await t.page.locator(".holdit").count() === 0 && await t.page.locator(box).isVisible(), "only a phone has the button");
+    const cdp = await t.page.context().newCDPSession(t.page), b = ".holdit", text = () => t.page.locator(box).inputValue(), words = (text: string) => t.fx.on.set("POST /api/voice", { text });
+    const sent = (id: string = ID.idle) => t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${id}/message`)), sounds = () => t.fx.log.filter((l) => l.startsWith("POST /api/voice ")).length;
+    const touch = async (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", up = 0) => { const r = type === "touchEnd" || type === "touchCancel" ? null : (await t.page.locator(`${b}:visible`).boundingBox())!; await cdp.send("Input.dispatchTouchEvent", { type, touchPoints: r ? [{ x: r.x + r.width / 2, y: r.y + r.height / 2 - up }] : [] }); await t.settle(); };
+    const step = async (name: string) => { await t.page.locator(`${b}[data-step="${name}"]:visible`).waitFor(); await t.settle(); }, down = async () => { await touch("touchStart"); await step("hears"); await new Promise((r) => setTimeout(r, 400)); await t.settle(1_200); };
+    const ended = async () => { await t.page.waitForFunction(() => (window as any).track.readyState === "ended", null, { polling: 50 }); await t.settle(300); }, off = async () => { await ended(); await step("off"); };
+    t.check(!await t.page.locator(box).isVisible() && !await t.page.locator("#foot .saved").count(), "no text box and no saved prompts"); await t.snap("closed");
+    await down(); await t.snap("held"); t.fx.hold = /POST \/api\/voice$/; await touch("touchEnd"); await step("writes"); await t.snap("writes"); t.fx.release(); await off();
+    t.check(sent().length === 1 && sent()[0].includes("Fix the sign-up page."), `release sends it once, not ${sent().length} times`); t.check(!await t.page.locator(box).isVisible() && await text() === "", "and the button is back"); await t.snap("sent");
+    await down(); await touch("touchMove", 160); await step("away"); await t.snap("away"); await touch("touchEnd"); await off(); t.check(sent().length === 1 && sounds() === 1, "slide away: nothing goes out");
+    await down(); await touch("touchMove", 160); await step("away"); await touch("touchMove", 10); await step("hears"); words("Back again."); await touch("touchEnd"); await off(); t.check(sent().length === 2, "back on the button it is sent");
+    await touch("touchStart"); await touch("touchEnd"); await step("off"); t.check(sent().length === 2 && sounds() === 2, "a short tap sends nothing"); await t.snap("too-short"); await quiet(t);
+    // Not sent: then you see the text, and the button is back when the box is empty.
+    words("A call came."); await down(); await touch("touchCancel"); await ended(); t.check(await text() === "A call came." && await t.page.locator(box).isVisible() && await t.page.locator(b).count() === 0 && sent().length === 2, `cut off: it stays in the box, "${await text()}"`); await t.snap("cut-off");
+    await t.click("#foot .send[type=submit]"); await step("off"); t.check(sent().length === 3, "Send sends it, and the button is back");
+    t.fx.fail(`POST /api/sessions/${ID.idle}/message`, "Claude did not start.", 500); words("Not sent."); await down(); await touch("touchEnd"); await ended(); t.check(await text() === "Not sent." && await t.page.locator(box).isVisible(), "not sent: the text is in the box"); await t.snap("not-sent"); t.fx.on.delete(`POST /api/sessions/${ID.idle}/message`); await t.page.locator(box).fill(""); await quiet(t);
+    const n = sent().length; t.fx.fail("POST /api/voice", "The speech model stopped. Send the recording again.", 502); await down(); await touch("touchEnd"); await step("again"); await t.snap("failed"); await quiet(t); words("Second try."); await t.click(b); await ended(); t.check(await text() === "Second try." && sent().length === n, "a second try is not sent by itself"); await t.page.locator(box).fill("");
+    // The message box, and back.
+    await t.click('#foot [aria-label="Write a message"]'); t.check(await t.page.locator(box).evaluate((x) => x === document.activeElement), "the text box has the focus, so the keyboard comes"); await t.snap("message-box");
+    await t.go(session(ID.busy)); t.check(await t.page.locator(b).count() === 0, "it stays the message box in other sessions"); await t.click('#foot [aria-label="Hold to talk"]'); await step("off"); t.check(await t.page.locator("#act .stop").isVisible(), "Stop is there while Claude works"); await t.snap("busy");
+    // Without a finger, as a screen reader does it.
+    words("Queued."); await t.page.locator(b).evaluate((x: HTMLElement) => x.click()); await step("hears"); await new Promise((r) => setTimeout(r, 400)); await t.page.locator(b).evaluate((x: HTMLElement) => x.click()); await off(); t.check(sent(ID.busy).length === 1, "a click without a finger starts it, and one more sends it");
+    t.fx.send(ID.busy, { type: "pending", pending: [data.bash] }); await t.settle(); await t.snap("with-a-request");
+    await t.go("#/settings/messages"); await t.snap("settings"); await t.page.locator('label:has([data-set="When you release the button:no"])').tap(); await t.go(session(ID.idle)); words("Only written."); await down(); t.check(await t.page.locator(b).evaluate((x) => x.getBoundingClientRect().right <= innerWidth - 12 && x.lastElementChild!.scrollWidth <= x.lastElementChild!.clientWidth), "the button fits the screen, with its words"); await t.snap("held-to-write"); await touch("touchEnd"); await ended(); t.check(await text() === "Only written." && sent().length === n, "only write it down"); await t.page.locator(box).fill(""); await t.page.evaluate(() => localStorage.removeItem("talksends"));
+    await t.go("#/"); await t.snap("all-sessions"); words("A new session."); await down(); await touch("touchEnd"); await off(); t.check(t.fx.log.some((l) => /^POST \/api\/sessions /.test(l) && l.includes("A new session.")), "on the page with all sessions it starts one");
+    await t.page.evaluate((s) => (document.querySelector(`${s} button[aria-label^=Reply]`) as HTMLElement).click(), row(ID.idle)); await t.settle(); await t.page.locator(".reply .holdit").waitFor(); t.check(await t.page.locator('.reply button:text-is("Cancel")').isVisible(), "a reply can be cancelled"); t.check(await t.page.locator(`${b}:visible`).count() === 1, "one button, not two"); await t.snap("reply"); await t.click('.reply button:text-is("Cancel")');
+    await t.page.evaluate(() => { (window as any).blocked = true; }); await touch("touchStart"); await t.settle(500); await touch("touchEnd"); await step("off"); await t.snap("blocked"); t.check(await t.page.locator("#toast").innerText().then((x) => x.includes("blocked")), "a blocked microphone says why");
+  },
+  async browser(t) {
+    const id = ID.idle, at = `screen ${id}`, posts = (part: string) => t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${id}/touch`) && l.includes(part)).length;
+    const picture = await t.page.evaluate(() => {
+      const c = document.createElement("canvas"), d = c.getContext("2d")!; c.width = 780; c.height = 493;
+      const box = (x: number, y: number, w: number, h: number, fill: string) => { d.fillStyle = fill; d.fillRect(x, y, w, h); d.strokeRect(x, y, w, h); }, text = (what: string, x: number, y: number, size: number, fill = "#111") => { d.fillStyle = fill; d.font = `${size}px sans-serif`; d.fillText(what, x, y); };
+      d.strokeStyle = "#999"; box(0, 0, 780, 493, "#f4f5f7"); box(200, 70, 380, 245, "#fff"); text("Log in to Shop", 230, 120, 24);
+      box(230, 140, 320, 38, "#fff"); text("me@shop.test", 240, 165, 15); box(230, 190, 320, 38, "#fff"); text("••••••••", 240, 215, 15); box(230, 240, 320, 40, "#1a56db"); text("Log in", 368, 265, 15, "#fff");
+      return c.toDataURL("image/jpeg", 0.65).split(",")[1];
+    });
+    const tabs = [{ id: 1, url: "https://shop.test/account/login?next=%2Forders%2F2026%2Fdecember%2Fall", title: "Log in to Shop" }], frame = { type: "frame", data: picture, width: 780, height: 493 };
+    const ready = async () => { t.fx.send(at, { type: "open", view: "v1" }, { type: "tabs", tabs, shown: 1 }, frame); await t.settle(300); };
+    const control = async (c: string, text?: string) => { t.fx.send(at, { type: "control", control: c, text }); await t.settle(300); };
+    const lead = (name: string) => t.click(`.lead button:text-is("${name}")`);
+
+    const state = () => t.page.locator(`${t.phone ? "#strip" : "#views"} [data-kind=web]`).getAttribute("data-state");
+    await t.go(session(id)); t.check((await state()) === "off", "the button is there without a browser");
+    t.fx.get(id).browsing = true; await t.settle(5100); await t.snap("button"); t.check((await state()) === "on", "a page is open");
+    if (t.phone) { await menu(t); await t.snap("menu"); await t.click(".tiles [data-kind=web]"); } else await t.click("#views [data-kind=web]");
+    await t.snap("connecting");
+    t.fx.send(at, { type: "open", view: "v1" }, { type: "about", logins: true, remote: false, others: [] }, { type: "tabs", tabs: [], shown: 0 }); await t.snap("no-browser");
+    await ready(); await t.snap("watching"); t.check(posts('"t":"seen"') === 1, "the page says that the picture arrived");
+    await t.page.locator("#screen img").click({ position: { x: 20, y: 20 } }); t.check(!posts('"t":"down"'), "without control a click does nothing");
+    await lead("Take control"); t.check(posts('"control":true') === 1, "control is asked for");
+    await control("wait"); await t.snap("waiting");
+    await control("claude", "Claude still works in the browser. Try again, or press Stop first."); await t.snap("not-now");
+    await control("you"); await t.snap("control");
+
+    // The middle of the picture is the middle of the page, at each size.
+    const box = (await t.page.locator("#screen img").boundingBox())!, middle: [number, number] = [box.x + box.width / 2, box.y + box.height / 2];
+    if (t.phone) await t.page.touchscreen.tap(...middle); else await t.page.mouse.click(...middle);
+    await t.settle();
+    const down = JSON.parse(t.fx.log.find((l) => l.includes('"t":"down"'))!.replace(/^POST \S+ /, "")).events.find((e: any) => e.t === "down");
+    t.check(Math.abs(down.x - 390) <= 2 && Math.abs(down.y - 246) <= 2, `a click in the middle lands at ${down.x},${down.y}`);
+    if (!t.phone) {
+      await t.page.keyboard.type("n /1"); await t.key("Tab", "Control+a", "Escape", "Enter");
+      const sent = t.fx.log.filter((l) => l.includes("/touch")).join("\n");
+      t.check(["Tab", "Control+a", "Escape", "Enter"].every((k) => sent.includes(`"key":"${k}"`)), "keys go to the browser");
+      t.check([...sent.matchAll(/"t":"type","text":"([^"]*)"/g)].map((m) => m[1]).join("") === "n /1", "letters go to the browser, and are no shortcuts here");
+      t.check(await t.page.locator("#screen").isVisible(), "Escape does not close the panel");
+      await t.key("Shift+Escape"); t.check(await t.page.evaluate(() => document.activeElement?.textContent === "Give back"), "Shift+Escape leaves the page");
+    }
+    await t.page.locator("input[name=typed]").fill("S3cret word"); await t.click('.screen button:text-is("Type it")');
+    t.check(posts('"text":"S3cret word"') === 1 && (await t.page.locator("input[name=typed]").inputValue()) === "", "the text is sent, and the field is empty again");
+    await t.click('.screen button:text-is("Down")'); t.check(posts('"key":"ArrowDown"') === 1, "a phone has the keys for a list too");
+    await t.click('.screen button:has-text("Hide text")'); await t.page.locator("input[name=typed]").fill("hidden"); await t.snap("hidden-text"); await t.page.locator("input[name=typed]").fill("");
+    await t.click('.screen button:has-text("Larger")'); await t.snap("larger"); t.check(await t.page.locator("#screen").evaluate((n) => Math.abs(n.scrollLeft - (n.scrollWidth - n.clientWidth) / 2) <= 1 && n.scrollLeft > 50), "larger starts in the middle"); await t.click('.screen button:has-text("Fit")');
+    t.fx.send(at, { type: "tabs", tabs: [...tabs, { id: 2, url: "https://accounts.test/choose", title: "Choose an account" }], shown: 2 }); await t.snap("two-tabs");
+
+    t.fx.on.set(`POST /api/sessions/${id}/touch`, (b: any) => (b.control === false && !b.anyway ? { secret: true } : {}));
+    await lead("Give back"); await t.snap("password-left"); t.check(await t.page.locator(".lead b").isVisible(), "you still have control");
+    await t.click('.screen button:text-is("Keep control")');
+    // The connection breaks, and you have control again after it.
+    const had = posts('"control":true');
+    t.fx.drop(); await t.settle(300); await t.snap("lost"); await t.settle(2_100); await ready(); t.check(posts('"control":true') === had + 1, "control is asked for again"); await control("you");
+    await lead("Give back"); await t.click('.screen button:text-is("Give back anyway")'); t.check(posts('"anyway":true') === 1, "given back anyway"); await control("claude"); await t.snap("given-back");
+    await shut(t); await t.settle(300); t.check(!(await t.page.locator("#screen").count()), "the panel is closed");
+
+    // Claude asks for a login: the way to its browser is in the question.
+    t.fx.send(id, { type: "pending", pending: [{ ...data.question, input: { questions: [{ question: "Please log in to Shop in the Browser panel.", header: "Login", multiSelect: false, options: [{ label: "Done", description: "I am logged in" }, { label: "Skip this", description: "Go on without it" }] }] } }] });
+    await t.snap("question"); if (!t.phone) t.check((await state()) === "need", "the button says that Claude waits"); await t.click("#foot .ask .tobrowser button, #foot .ask button.tobrowser"); await ready(); await t.snap("from-question");
+  },
+  /** No page is open yet: each kind of session says what to do. Then the two ways to end a browser. */
+  async browserStart(t) {
+    const id = ID.idle, at = `screen ${id}`, none = { type: "tabs", tabs: [], shown: 0 }, about = (more = {}) => ({ type: "about", logins: false, remote: false, others: [], ...more });
+    const web = async () => { await quiet(t); if (t.phone) { await menu(t); await t.click(".tiles [data-kind=web]"); } else await t.click("#views [data-kind=web]"); };
+    const fill = async (site: string, what: string) => { await t.page.locator(".guide [name=site]").fill(site); await t.page.locator(".guide [name=what]").fill(what); await t.click('.guide button:text-is("Put in message box")'); };
+    await t.go(session(id)); await web(); t.fx.send(at, { type: "open", view: "v1" }, about(), none); await t.snap("guide");
+    t.check(!(await t.page.locator(".ends").count()), "nothing to close or to clear");
+    const sent = t.fx.log.filter((l) => l.startsWith("POST")).length;
+    await fill("shop.test/orders", "Check that my last order was sent"); await t.snap("in-the-box");
+    t.check((await t.page.locator(box).inputValue()) === "Open shop.test/orders in your browser. Check that my last order was sent. If it needs a login, ask me and I do it in the Browser panel.", "the message is in the box"); t.check(t.fx.log.filter((l) => l.startsWith("POST")).length === sent, "nothing is sent");
+    if (!t.wide) await web(); t.fx.send(at, { type: "open", view: "v1" }, about(), none); await t.settle(300);
+    await fill("a.test", ""); t.check(/Browser panel\.\n\nOpen a\.test in your browser\. If/.test(await t.page.locator(box).inputValue()), "what you wrote before stays");
+
+    // After a restart, with logins. Then Chrome on the Mac, which another session uses too.
+    t.fx.get(id).lost = data.NOW - 3 * 60 * 60_000; await t.settle(5100); if (!t.wide) await web(); t.fx.send(at, { type: "open", view: "v1" }, about({ logins: true }), none); await t.snap("after-restart");
+    const shop = { type: "tabs", tabs: [{ id: 1, url: "https://shop.test/", title: "Shop" }], shown: 1 };
+    t.fx.send(at, about({ remote: true, others: ["Fix the checkout of the shop", "Open in the terminal"] }), shop); await t.snap("shared-mac"); t.check(!(await t.page.locator(".ends").count()), "Chrome on the Mac is not closed from here");
+
+    const ends = (what: string) => t.fx.log.filter((l) => l === `POST /api/sessions/${id}/browser {"do":"${what}"}`).length;
+    t.fx.on.set(`POST /api/sessions/${id}/browser`, {}); t.fx.send(at, about({ logins: true }), shop); await t.snap("can-close");
+    await t.click('.ends button:has-text("Close browser")'); t.check(ends("close") === 1, "closed at once"); await t.snap("closed");
+    await quiet(t); await t.click('.ends button:has-text("Clear logins")'); await t.snap("clear-asks"); t.check(!ends("clear"), "clearing asks first");
+    await t.click('#dialog button:text-is("Clear logins"), dialog button:text-is("Clear logins")'); t.check(ends("clear") === 1, "cleared after your yes"); await t.snap("cleared");
+
+    for (const [name, other] of [["terminal", ID.terminal], ["background", ID.background], ["stopped", ID.stopped]] as const) { await t.go(session(other)); await web(); await t.snap(name); if (t.wide) await shut(t); else await shutAny(t); }
+  },
+  async list(t) {
+    t.fx.hold = /GET \/api\/sessions\?/;
+    await t.go(); await t.snap("loading");
+    t.fx.release(); await t.snap("list");
+    await t.page.evaluate(() => { document.querySelector("#list")!.scrollTop = 9999; }); await t.snap("list-end");
+    await t.click("#find"); await t.snap("search-open");
+    await type(t, "#search", "the"); await t.snap("search-found");
+    await type(t, "#search", " zzz"); await t.snap("search-nothing");
+    await t.click(".all"); await t.snap("search-all");
+    await t.page.locator("#dialog .found details summary").nth(1).click(); await t.snap("search-all-hit");
+    await t.page.locator("#dialog input").fill("to"); await t.settle(500); await t.snap("search-all-short");
+    t.fx.fail("GET /api/search", "Search broke", 500); await t.page.locator("#dialog input").fill("total"); await t.settle(500); await t.snap("search-all-error");
+    await t.key("Escape"); await t.page.locator("#search").focus(); await t.key("Escape"); await t.snap("search-closed");
+    t.fx.errors = ["Could not read one list"]; await t.settle(5100); await t.snap("list-error");
+    t.fx.errors = []; t.fx.sessions = []; await t.settle(5100); await t.snap("list-empty");
+    t.fx.fail("GET /api/sessions", "Down", 500); await t.settle(5100); await t.snap("no-connection");
+  },
+  async listMoves(t) {
+    await t.go();
+    const s = t.fx.get(ID.busy); s.status = "idle"; s.answeredAt = data.NOW + 60_000; s.line = "The report is ready.";
+    await t.settle(5100); await t.snap("new-answer");
+    if (!t.phone) { await t.page.locator(`${row(ID.idle)} a`).focus(); await t.snap("row-focused"); }
+    t.fx.get(ID.idle).status = "needs-you"; await t.settle(5100); await t.snap("row-became-card");
+    t.fx.sessions = t.fx.sessions.filter((x) => x.id !== ID.idle); await t.settle(5100); await t.snap("card-gone");
+    await t.page.evaluate(() => { Object.defineProperty(document, "hidden", { value: true, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
+    await t.settle(10_000); await t.snap("hidden-asks-nothing");
+    await t.page.evaluate(() => { Object.defineProperty(document, "hidden", { value: false, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
+    await t.snap("visible-again");
+  },
+  async cards(t) {
+    await t.go(); await t.settle(800);
+    t.fx.hold = /answer/; await t.page.locator(`${row(ID.bash)} button:text-is("Allow")`).click(); await t.snap("allow-waits");
+    t.fx.get(ID.bash).status = "busy"; delete t.fx.get(ID.bash).ask; t.fx.release(); await t.snap("allowed");
+    await t.page.locator(`${row(ID.plan)} button:text-is("Review")`).click(); await t.snap("moved-under-finger");
+    await t.settle(800);
+    await t.page.locator(`${row(ID.plan)} button:text-is("Review")`).click(); await t.snap("review");
+    await t.page.locator("#dialog .ask > input").fill("Not now"); await t.page.locator('#dialog button:text-is("Deny")').click(); await t.snap("denied-next");
+    t.fx.on.set(`GET /api/sessions/${ID.plan}/pending`, { pending: [] });
+    await t.page.locator('#dialog button:has-text("Always allow")').click(); await t.snap("always");
+    t.fx.on.set(`GET /api/sessions/${ID.question}/pending`, { pending: [data.question] });
+    await t.page.locator(`${row(ID.question)} button:text-is("Answer")`).click(); await t.snap("question");
+    await t.page.locator('#dialog button:text-is("Send answers")').click(); await t.snap("question-empty");
+    await t.page.locator('#dialog label:has-text("Green")').click(); await t.page.locator('#dialog label:has-text("Home")').click(); await t.page.locator('#dialog label:has-text("Cart")').click(); await t.snap("question-filled");
+    t.fx.on.set(`GET /api/sessions/${ID.question}/pending`, { pending: [] });
+    await t.page.locator('#dialog button:text-is("Send answers")').click(); await t.snap("question-sent");
+    t.fx.fail(`POST /api/sessions/${ID.halted}/continue`, "This session already goes on.");
+    await t.page.locator(`${row(ID.halted)} button:text-is("Continue")`).click(); await t.snap("continue-fails");
+    await t.page.locator(`${row(ID.halted)} button:text-is("Not now")`).click(); await t.snap("not-now");
+    await t.settle(6000); await t.snap("toast-gone");
+    t.fx.fail(`GET /api/sessions/${ID.plan}/pending`, "This session is not open in the dashboard.");
+    await t.page.locator(`${row(ID.plan)} button:text-is("Review")`).click(); await t.snap("review-fails");
+    if (t.phone) { await t.page.locator(row(ID.waits)).tap({ position: { x: 20, y: 12 } }); await t.snap("card-opens"); }
+  },
+  async rows(t) {
+    await t.go();
+    const act = async (id: string, what: string) => {
+      if (t.phone) { await t.click(`${row(id)} .more`); await t.snap(`panel-${what}`); await t.click(`.choices button:has(b:has-text("${what}"))`); }
+      else { await t.page.locator(row(id)).hover(); await t.click(`${row(id)} button[title="${what}"]`); }
+    };
+    await act(ID.busy, "Close"); await t.snap("close-ask");
+    await t.click('#dialog button:text-is("Cancel")'); await t.snap("close-cancelled");
+    await act(ID.background, "Stop"); await t.click('#dialog button:text-is("Stop session")'); await t.snap("stopped");
+    t.fx.fail(`POST /api/sessions/${ID.busy}/close`, "It did not close."); await act(ID.busy, "Close"); await t.click('#dialog button:text-is("Close session")'); await t.snap("close-fails");
+    // The panel of a row is for the phone, and it works on every screen.
+    const panel = (id: string) => t.page.evaluate((s) => (document.querySelector(`${s} .more`) as HTMLElement).click(), row(id)).then(() => t.settle());
+    await panel(ID.idle); await t.snap("row-panel");
+    await t.click('.choices button:has(b:text-is("Pin to the top"))'); await t.snap("pinned");
+    await t.settle(6000);
+    t.fx.fail(`POST /api/sessions/${ID.pinned}/pin`, "Could not save."); await panel(ID.pinned); await t.click('.choices button:has(b:text-is("Unpin"))'); await t.snap("unpin-fails");
+    await panel(ID.idle); await t.click('.choices button[role=switch]'); await t.snap("tell-on");
+    await t.key("Escape"); await t.snap("tell-closed");
+    await panel(ID.seen); await t.snap("row-panel-terminal"); await t.key("Escape");
+    await panel(ID.stopped); await t.snap("row-panel-stopped");
+    await t.click('.choices button:has(b:text-is("Open"))'); await t.snap("opened");
+  },
+  async reply(t) {
+    await t.go();
+    const start = (id: string) => t.page.evaluate((s) => (document.querySelector(`${s} button[aria-label^=Reply]`) as HTMLElement).click(), row(id)).then(() => t.settle());
+    await start(ID.idle); await t.snap("open");
+    await t.page.keyboard.type("Thank you, "); await t.snap("typed");
+    const node = await t.page.evaluateHandle(() => document.querySelector(".reply textarea"));
+    t.fx.sessions.reverse(); t.fx.get(ID.busy).status = "idle"; t.fx.get(ID.idle).updatedAt = data.NOW - 9 * 3_600_000; await t.settle(5100);
+    t.check(await t.page.evaluate((n) => n === document.querySelector(".reply textarea") && n === document.activeElement, node), "the reply box stays the same and keeps the focus while the list moves");
+    await t.page.keyboard.type("go on"); await t.snap("typed-while-list-moved");
+    t.fx.get(ID.idle).status = "needs-you"; await t.settle(5100);
+    t.check(await t.page.evaluate((n) => n === document.activeElement, node), "the reply box keeps the focus when its row becomes a card"); await t.snap("under-cards");
+    t.fx.fail(`POST /api/sessions/${ID.idle}/message`, "Claude Code did not start.");
+    await t.click(".reply .send"); await t.snap("send-fails");
+    t.fx.on.clear(); t.fx.hold = /message/; await t.click(".reply .send"); await t.snap("sending"); t.fx.release(); await t.snap("sent");
+    await start(ID.background); await t.snap("background");
+    await t.page.keyboard.type("Stop that"); await t.click(".reply .send"); await t.snap("background-ask");
+    await t.click('#dialog button:text-is("Stop and reply")'); await t.snap("background-sent");
+    await start(ID.stopped); await t.page.keyboard.type("A draft"); await t.click(".reply .mini:text-is('Cancel')"); await t.snap("cancelled");
+    await start(ID.stopped); await t.snap("draft-kept"); await t.key("Escape"); await t.snap("escape");
+    await start(ID.waits); await t.page.locator(".reply .saved button").first().click(); await t.snap("saved-prompt");
+  },
+  async keys(t) {
+    if (t.phone) return;
+    await t.go();
+    await t.key("ArrowDown", "ArrowDown", "ArrowDown"); await t.snap("down");
+    await t.key("ArrowUp"); await t.snap("up");
+    for (let i = 0; i < 9; i++) await t.page.keyboard.press("ArrowDown"); await t.snap("far-down");
+    await t.key("Control+x"); await t.snap("ctrl-x"); await t.key("Escape"); await t.snap("ctrl-x-closed");
+    await t.key(" "); await t.snap("space"); await t.key("Escape");
+    await t.key("ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", " "); await t.snap("space-on-card"); await t.key("Escape");
+    await t.key("ArrowDown", "Enter"); await t.snap("enter-opens"); t.check(t.page.url().includes(ID.plan) || t.page.url().includes("/s/"), "Enter opens the chosen session");
+    await t.page.locator(`${row(ID.idle)} a`).focus(); await t.key("ArrowDown"); await t.snap("arrows-beside-a-session");
+    await t.key("Escape"); await t.snap("escape-home"); await t.key("Escape");
+    await t.page.keyboard.type("text"); await t.key("ArrowUp", "ArrowDown"); await t.snap("typed-text-owns-the-keys");
+  },
+  async leftKey(t) {
+    if (t.phone) return;
+    const inside = () => t.page.url().includes("/s/"), left = async (goes: boolean, what: string) => { await t.key("ArrowLeft"); t.check(inside() !== goes, `Left ${goes ? "goes home" : "stays"}: ${what}`); };
+    const at = (selector: string) => t.page.locator(selector).first().focus();
+    await t.go(); await t.key("ArrowDown", "ArrowDown", "ArrowDown", "Enter"); t.check(inside(), "Enter opens a session"); const id = t.page.url().split("/").pop()!;
+    await left(true, "just opened with Enter"); t.check(await t.page.locator(`${row(id)}.picked`).count(), "the session you left is the chosen one"); await t.snap("home");
+    await t.key("ArrowLeft"); t.check(!inside(), "Left does nothing at home"); await t.key("Enter"); t.check(t.page.url().endsWith(id), "Enter opens it again");
+    await t.go(session(ID.idle)); await at(box); await left(true, "empty message box");
+    await t.go(session(ID.idle)); await at(box); await t.page.keyboard.type("Hi"); await left(false, "text in the box"); await t.key("ArrowLeft", "ArrowLeft"); await left(false, "text, cursor at its start");
+    await t.page.locator(box).fill(""); await t.key("Control+ArrowLeft"); t.check(inside(), "Ctrl+Left stays"); await t.key("Shift+ArrowLeft"); t.check(inside(), "Shift+Left stays");
+    await t.page.locator("#foot input[type=file]").setInputFiles([{ name: "a.pdf", mimeType: "application/pdf", buffer: Buffer.from("x") }]); await t.settle(); await at(box); await left(false, "a file in the box");
+    await t.go(session(ID.idle)); await at('#foot select[aria-label="Permission mode"]'); await left(false, "a choice under the box"); await at("#side > .sep"); await left(false, "the line between two panels");
+    await at("#topaction button"); await t.key("Enter"); await left(false, "a window is open"); await shut(t); await left(true, "after the window closed");
+    await t.go(session(ID.bash)); t.fx.send(ID.bash, { type: "pending", pending: [data.question] }); await t.settle(); await at("#foot .ask input[type=radio]"); await left(false, "the options of a question"); await at("#foot .ask input:not([type=radio], [type=checkbox])"); await left(false, "your own answer");
+    if (t.wide) { await t.go(session(ID.idle)); await t.click("#views [data-kind=diff]"); await at("#review > .sep"); await left(false, "the line of the side panel"); await at(box); await left(true, "a panel beside the conversation"); t.check(await t.page.locator("#review").isHidden(), "the panel is closed"); }
+  },
+  /** The nine keys for working without a mouse. */
+  async shortcuts(t) {
+    const at = (selector: string) => t.page.evaluate((s) => Boolean(document.activeElement?.matches(s)), selector), value = (s: string) => t.page.locator(s).inputValue(), sent = (what: string) => t.fx.log.filter((l) => l.includes(what)).length;
+    if (t.phone) { await t.go(session(ID.idle)); return t.check(!(await at(box)), "a phone does not open its keyboard"); }
+    const status = (s: string) => ({ type: "status", status: s, mode: "default", model: "default", effort: "", title: "Copy the settings page", cwd: "/home/me/dev/shop", halted: null });
+    // 1 and 2: Right opens, and you can type at once
+    await t.go(); await t.key("End"); while (!(await t.page.locator(`${row(ID.idle)}.picked`).count())) await t.page.keyboard.press("ArrowDown");
+    await t.key("ArrowRight"); t.check(t.page.url().endsWith(ID.idle), "Right opens the chosen session"); t.check(await at(box), "the cursor is in the message box"); await t.snap("opened");
+    await t.page.keyboard.type("Hi"); t.check((await value(box)) === "Hi", "you type at once"); await t.page.locator(box).fill("");
+    // 3: by place in the list
+    const ids = await t.page.locator("#list [data-id]").evaluateAll((n) => n.map((x) => (x as HTMLElement).dataset.id!));
+    for (const n of [1, 7]) { await t.key(`Alt+Digit${n}`); t.check(t.page.url().endsWith(ids[n - 1]), `Alt+${n} opens session ${n}`); }
+    await t.go(); await t.key("Alt+Digit2"); t.check(t.page.url().endsWith(ids[1]), "Alt+2 from home");
+    // 4: a request in a session
+    t.fx.snapshot[ID.bash] = { pending: [data.bash, data.edit] };
+    const answers = () => sent("/answer"); await t.go(session(ID.bash)); await t.page.locator(box).waitFor(); t.check(await at(box), "the cursor is in the box while a request waits");
+    let was = answers(); await t.go(session(ID.idle)); await t.page.goto(t.page.url().replace(ID.idle, ID.bash)); await t.page.locator("#foot .ask").first().waitFor(); await t.page.keyboard.press("Control+Enter"); await t.settle(); t.check(answers() === was, "nothing in the first 0.7 seconds");
+    await t.settle(800); await t.page.locator(box).fill("Wait"); await t.key("Control+Backspace"); t.check(answers() === was, "with text the keys stay with the box"); await t.page.locator(box).fill("");
+    await t.key("Control+Enter"); t.check(answers() === was + 1 && sent('"requestId":"p1","decision":"allow"') === 1, "Ctrl+Enter allows the first request once");
+    t.fx.send(ID.bash, { type: "pending", pending: [data.edit] }); await t.page.keyboard.press("Control+Enter"); await t.settle(); t.check(sent(`"requestId":"p2"`) === 0, "a second press does not allow the next request"); t.check(answers() === was + 1, "a second press sends no second answer");
+    await t.settle(800); await t.key("Control+Backspace"); t.check(sent('"requestId":"p2","decision":"deny"') === 1, "Ctrl+Backspace denies");
+    const long = { ...data.bash, requestId: "p9", input: { command: Array.from({ length: 60 }, (_, i) => `echo ${i}`).join("\n") } };
+    t.fx.send(ID.bash, { type: "pending", pending: [long] }); await t.settle(800); was = answers(); await t.key("Control+Enter"); t.check(answers() === was, "a long request first shows its next part"); await t.snap("long-request");
+    let presses = 1; while (answers() === was && presses < 30) { await t.key("Control+Enter"); presses++; } t.check(answers() === was + 1 && presses > 3, "and is allowed at its end");
+    t.fx.send(ID.bash, { type: "pending", pending: [data.question] }); await t.settle(800); await t.key("Control+Enter"); t.check(await at("#foot .ask input[type=radio]"), "a question without an answer: the cursor goes to it");
+    await t.key("ArrowDown", "Control+Enter"); t.check(await at("#foot .ask input[type=checkbox]"), "then to the next question"); await t.key("Space", "Control+Enter"); t.check(sent('"answers":{"Which colour?":"Green","Which pages?":"Home"}') === 1, "the answers are sent");
+    t.fx.send(ID.bash, { type: "pending", pending: [data.bash] }); await t.settle(); await t.page.locator(box).focus(); await t.key("Shift+Tab"); t.check(!(await at(box)) && !sent("/mode"), "Shift+Tab goes to a request that waits");
+    // The mouse still works while the cursor is in the box: nothing moves between press and release.
+    t.fx.send(ID.bash, { type: "pending", pending: [data.edit] }); await t.settle(); await t.page.locator(box).focus(); await t.settle(); was = answers(); await t.click('#foot .ask button:text-is("Allow once")'); t.check(answers() === was + 1, "a click on Allow with the cursor in the box");
+    t.fx.send(ID.bash, { type: "pending", pending: [data.question] }); await t.settle(); await t.page.locator(box).focus(); await t.settle(); await t.click('#foot .ask label:has-text("Green")'); t.check(await t.page.locator("#foot .ask input[value=Green]").isChecked(), "a click on an option with the cursor in the box");
+    // 4: on the start screen
+    const pick = async (id: string) => { await t.go(); await t.settle(800); for (let n = 0; n < 30 && !(await t.page.locator(`${row(id)}.picked`).count()); n++) await t.page.keyboard.press(n < 15 ? "ArrowUp" : "ArrowDown"); };
+    await pick(ID.bash); was = answers(); await t.key("Control+Enter"); if (answers() === was) await t.key("Control+Enter"); t.check(answers() === was + 1, "Ctrl+Enter allows from the list");
+    // The keys that send a message, pressed twice, must not answer the chosen request.
+    await pick(ID.bash); await t.key("ArrowDown", "ArrowUp"); was = answers(); await t.page.keyboard.type("A new task"); let tasks = sent("POST /api/sessions "); await t.key("Control+Enter"); t.check(sent("POST /api/sessions ") === tasks + 1 && (await value(home)) === "", "the task is sent"); await t.key("Control+Enter"); t.check(answers() === was, "a second press after a new task allows nothing");
+    await t.page.locator(`${row(ID.idle)} button[aria-label^="Reply"]`).click(); await t.settle(); await t.page.keyboard.type("Go on"); await t.page.evaluate(() => 0); await t.key("Control+Enter"); t.check(!(await t.page.locator(".reply").count()), "the reply is sent"); await t.key("Control+Enter"); t.check(answers() === was, "nor after a reply");
+    t.fx.on.set(`GET /api/sessions/${ID.question}/pending`, { pending: [data.question] }); await pick(ID.question); was = answers(); await t.key("Control+Enter"); if (!(await t.page.locator("#dialog[open]").count())) await t.key("Control+Enter");
+    t.check(answers() === was && (await t.page.locator("#dialog[open] .ask").count()), "a request that is not shown whole opens first"); await t.settle(800); await t.key("Control+Backspace"); t.check(answers() === was + 1, "and the key answers it there"); await t.key("Escape");
+    // 5: stop
+    await t.go(session(ID.idle)); t.fx.send(ID.idle, status("busy")); await t.settle(); await t.page.locator(box).fill("copy me"); await t.page.locator(box).selectText(); await t.key("Control+c"); t.check(!sent("/interrupt"), "with text chosen, Ctrl+C copies");
+    await t.page.locator(box).fill(""); await t.key("Control+c"); t.check(sent("/interrupt") === 1, "Ctrl+C stops Claude"); t.fx.send(ID.idle, status("idle")); await t.settle(); await t.key("Control+c"); t.check(sent("/interrupt") === 1, "nothing to stop, nothing sent");
+    // 6: permission mode
+    await t.key("Shift+Tab"); t.check(sent('/mode {"mode":"acceptEdits"}') === 1 && (await at(box)), "Shift+Tab takes the next mode and the cursor stays"); await t.snap("next-mode");
+    // 7: earlier prompts
+    await t.key("ArrowUp"); t.check((await value(box)) === "Make the total right.", "Up gives the newest prompt"); await t.key("ArrowUp"); t.check((await value(box)) === "Look at these files", "Up again gives an older one"); await t.key("ArrowDown", "ArrowDown"); t.check((await value(box)) === "", "Down goes back to empty");
+    await t.key("ArrowUp"); await t.page.keyboard.type("!"); await t.key("ArrowUp"); t.check((await value(box)) === "Make the total right.!", "changed text stays"); await t.page.locator(box).fill("");
+    // 8: scroll
+    const top = () => t.page.locator("#log").evaluate((n) => n.scrollTop); await t.page.setViewportSize({ width: t.size.width, height: 420 }); await t.settle(); await t.page.locator("#log").evaluate((n) => { n.scrollTop = n.scrollHeight; });
+    const end = await top(); await t.key("PageUp"); const up = await top(); t.check(end > 0 && up < end && (await at(box)), "Page Up scrolls and the cursor stays"); await t.key("PageDown"); t.check((await top()) > up, "Page Down scrolls back"); await t.page.setViewportSize({ width: t.size.width, height: t.size.height });
+    // 9: all keys
+    await t.page.keyboard.type("a?"); t.check((await value(box)) === "a?" && !(await t.page.locator("#dialog[open]").count()), "? after text is a letter"); await t.page.locator(box).fill("");
+    await t.key("?"); t.check(await t.page.locator("#dialog[open] h3:text-is('Keys')").count(), "? shows all keys"); t.check((await value(box)) === "", "and writes nothing"); await t.snap("all-keys"); await t.key("Escape"); t.check(await at(box), "back in the box");
+    // Cmd+K has what was missing
+    await t.key("Control+k"); await t.page.keyboard.type("change perm"); await t.key("Enter"); t.check(await at('#foot select[aria-label="Permission mode"]'), "Cmd+K goes to the mode"); await t.page.locator('#foot select[aria-label="Permission mode"]').selectOption("plan"); await t.settle(); t.check(await at(box), "then back in the box");
+    t.fx.send(ID.idle, status("busy")); await t.settle(); await t.key("Control+k"); await t.page.keyboard.type("stop what"); await t.key("Enter"); t.check(sent("/interrupt") === 2, "Cmd+K stops Claude");
+  },
+  async shortcutsMac(t) {
+    if (t.phone) return;
+    await t.page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }));
+    const sent = (what: string) => t.fx.log.filter((l) => l.includes(what)).length; t.fx.snapshot[ID.bash] = { pending: [data.bash] };
+    await t.go(session(ID.bash)); await t.settle(800); await t.key("Control+Enter"); t.check(!sent("/answer"), "Ctrl+Enter is not the key on a Mac");
+    await t.key("Meta+Enter"); t.check(sent('"decision":"allow"') === 1, "Cmd+Enter allows"); await t.settle(800); await t.key("Meta+Backspace"); t.check(sent('"decision":"deny"') === 1, "Cmd+Backspace denies");
+    await t.page.evaluate(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "\u00a1", code: "Digit1", altKey: true, bubbles: true, cancelable: true }))); await t.settle();
+    t.check(t.page.url().endsWith((await t.page.locator("#list [data-id]").first().getAttribute("data-id"))!), "Option+1 opens the first session, also when the Mac types another sign");
+    await t.key("?"); t.check((await t.page.locator("#dialog kbd").allTextContents()).includes("⌘Enter"), "the list shows the names of a Mac"); await t.snap("keys");
+  },
+  async compose(t) {
+    await t.go(); await t.page.locator(home).focus(); await t.snap("focus");
+    t.fx.hold = /catalog/; await t.page.keyboard.type("/"); await t.snap("commands-loading"); t.fx.release(); await t.snap("commands");
+    await t.page.keyboard.type("co"); await t.snap("commands-filtered"); await t.key("ArrowDown"); await t.snap("commands-second"); await t.key("Enter"); await t.snap("command-chosen");
+    await t.page.locator(home).fill("/zzz"); await t.snap("commands-none"); await t.key("Escape");
+    await t.page.locator(home).fill(""); await t.page.keyboard.type("Look at @"); await t.settle(200); await t.snap("files");
+    await t.key("Tab"); await t.settle(200); await t.snap("folder-chosen"); await t.key("ArrowDown", "Enter"); await t.settle(200); await t.snap("file-chosen");
+    await t.page.keyboard.type("@a f"); await t.settle(200); await t.page.locator(home).fill(""); await t.page.keyboard.type("@a"); await t.settle(200); await t.key("ArrowDown", "Enter"); await t.settle(200); await t.snap("file-with-space");
+    t.fx.fail("GET /api/files", "No such folder", 400); await t.page.keyboard.type(" @q"); await t.settle(200); await t.snap("files-error"); await t.key("Escape"); await t.snap("menu-closed");
+    await t.page.locator(home).fill("! ls -la"); await t.snap("shell");
+    await t.page.locator(home).fill("One\nTwo\nThree\nFour"); await t.snap("four-lines");
+    const input = t.page.locator("#compose input[type=file]");
+    t.fx.hold = /POST \/api\/files/; await input.setInputFiles([{ name: "photo.png", mimeType: "image/png", buffer: data.PNG }, { name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.from("pdf") }]); await t.settle(200); await t.snap("attaching");
+    await t.click('#compose [type=submit]'); await t.snap("still-loading"); t.fx.release(); await t.snap("attached");
+    await input.setInputFiles([{ name: "empty.txt", mimeType: "text/plain", buffer: Buffer.alloc(0) }]); await t.snap("empty-file");
+    await t.click('#compose .photos button >> nth=0'); await t.snap("photo-removed");
+    await input.setInputFiles(Array.from({ length: 6 }, (_, i) => ({ name: `p${i}.png`, mimeType: "image/png", buffer: data.PNG }))); await t.settle(300);
+    t.check(await t.page.locator("#compose .photos img").count() === 5, "five photos at most");
+    await t.page.locator('#compose select[aria-label="Model"]').selectOption("opus"); await t.page.locator('#compose select[aria-label="Permission mode"]').selectOption("plan"); await t.page.locator('#compose select[aria-label="Effort level"]').selectOption("high"); await t.settle(6000); await t.snap("choices");
+    if (!t.phone) { await t.click(".alone"); await t.snap("own-worktree"); } else { await t.page.locator('#compose select[aria-label="Folder"]').selectOption("wt"); await t.snap("own-worktree"); }
+    t.fx.fail("POST /api/sessions", "At most 20 sessions.", 409); await t.click('#compose [type=submit]'); await t.snap("start-fails");
+    t.fx.on.clear(); t.fx.hold = /POST \/api\/sessions/; await t.click('#compose [type=submit]'); await t.snap("starting"); t.fx.release(); await t.snap("started");
+    const start = t.fx.log.findLast((l) => l.startsWith("POST /api/sessions "))!;
+    t.check(start.includes('"worktree":true') && start.includes('"model":"opus"') && start.includes('"effort":"high"') && start.includes('"mode":"plan"'), "the choices are sent");
+  },
+  async folder(t) {
+    await t.go(); await t.page.locator(home).focus();
+    const pick = (v: string) => t.page.locator('#compose select[aria-label="Folder"]').selectOption(v).then(() => t.settle());
+    await pick("~/dev/tools"); await t.snap("other-folder"); await pick("+"); await t.snap("another-folder");
+    await t.page.locator("#dialog input").fill("~/dev/new/"); await t.click('#dialog button:text-is("Use this folder")'); await t.snap("new-folder");
+    await pick("+"); await t.click('#dialog button:text-is("Cancel")'); await t.snap("folder-cancelled");
+    await t.go(session(ID.idle)); await t.page.locator(box).focus(); await t.settle(300); await t.click("#foot .saved .edit"); await t.snap("prompts-panel");
+    await t.page.locator("#dialog textarea").fill("Check the page on a phone"); await t.click('#dialog button:text-is("Save")'); await t.snap("prompt-saved");
+    await t.click('#dialog li button >> nth=1'); await t.snap("prompt-removed");
+    t.fx.fail("POST /api/prompts/add", "You have 30 saved prompts. Remove one first."); await t.page.locator("#dialog textarea").fill("One more"); await t.click('#dialog button:text-is("Save")'); await t.snap("prompt-fails");
+    await shut(t); await t.page.locator(box).focus(); await t.settle(300); await t.click("#foot .saved button >> nth=1"); await t.snap("prompt-used");
+    await t.go();
+    if (t.phone) { await t.page.locator(home).fill(""); await t.page.locator("#list").tap({ position: { x: 4, y: 4 } }); await t.page.evaluate(() => (document.activeElement as HTMLElement).blur()); await t.settle(300); await t.snap("box-closed"); await t.page.locator(home).tap(); await t.settle(300); await t.snap("box-open"); }
+  },
+  async profile(t) {
+    await t.go(); await type(t, home, "A draft for the first profile");
+    await t.page.locator("#profile").selectOption("private"); await t.snap("other-profile");
+    await t.page.locator(home).focus(); await t.snap("no-saved-prompts");
+    await t.page.locator("#profile").selectOption("acme"); await t.snap("back");
+    await t.go(session(ID.other, "private")); t.fx.send(ID.other, { type: "status", status: "idle", mode: "default", model: "default", effort: "", title: "Work on the other profile", cwd: "/home/me/dev/other", halted: null }); await t.snap("a-link-changes-the-profile");
+    await t.page.locator("#profile").selectOption("acme", { force: true }).catch(() => {}); await t.snap("switch-in-a-session");
+    await t.page.evaluate(() => { location.hash = "#/"; }); await t.snap("home");
+  },
+  async session(t) {
+    t.fx.hold = /never/; await t.go(session(ID.idle)); await t.snap("open");
+    await t.page.evaluate(() => { document.querySelector("#log")!.scrollTop = 0; }); await t.snap("top");
+    for (const s of await t.page.locator("#log details.steps > summary").all()) await s.click(); await t.settle(); await t.snap("steps-open");
+    for (const s of await t.page.locator("#log details.tool > summary").all()) if (await s.isVisible()) await s.click(); await t.settle(); await t.snap("tools-open");
+    const send = async (...e: object[]) => { t.fx.send(ID.idle, ...e); await t.settle(); };
+    const status = (s: string, more = {}) => ({ type: "status", status: s, mode: "default", model: "default", effort: "", title: "Copy the settings page", cwd: "/home/me/dev/shop", halted: null, ...more });
+    await send({ type: "item", item: { kind: "text", text: "Not at the end, so the page stays." } }); await t.snap("no-jump");
+    await t.page.evaluate(() => { const l = document.querySelector("#log")!; l.scrollTop = l.scrollHeight; });
+    await send(status("busy"), { type: "item", item: { kind: "user", text: "Next one", uuid: "u9", queued: true } }); await t.snap("queued");
+    await send({ type: "delivered", uuid: "u9" }, { type: "delta", text: "Here is **the" }); await t.snap("partial");
+    await send({ type: "delta", text: "** answer\n\n```js\nlet a" }, { type: "delta", text: " = 1;\n```\n\n- one\n- two" }); await t.snap("partial-more");
+    await send({ type: "item", item: { kind: "text", text: "Here is **the** answer.", uuid: "a9" } }); await t.snap("answer");
+    await send({ type: "item", item: { kind: "tool", id: "n1", name: "Bash", summary: "sleep 5", detail: "sleep 5" } }); await t.snap("tool-runs");
+    await send({ type: "item", item: { kind: "tool", id: "n2", name: "Write", summary: "/home/me/dev/shop/docs/new.md", detail: "text" } }, { type: "item", item: { kind: "result", id: "n1", text: "ok", error: true } }); await t.snap("tool-joins");
+    await send({ type: "item", item: { kind: "shell", id: "sh9", command: "make", output: "", running: true } }); await t.snap("shell-runs");
+    await send({ type: "shell", id: "sh9", output: "done", failed: false }, { type: "work", work: data.work }, { type: "todos", todos: data.todos }, { type: "meter", meter: data.meter }); await t.snap("strip-and-meter");
+    await send({ type: "item", item: { kind: "tool", id: "n3", name: "TaskCreate", summary: "#1", detail: "" } }, status("idle", { title: "A new name", model: "opus", mode: "plan", effort: "high" })); await t.snap("idle-again");
+    t.check((await t.page.locator(".top b").textContent()) === "A new name", "the title follows");
+    await send({ type: "meter", meter: { ...data.meter, fiveHour: { used: 88.2, resets: "2026-12-23T12:00:00Z" } } }); await t.snap("usage-warning");
+    await send({ type: "meter", meter: { ...data.meter, context: null, cost: null, fiveHour: null, sevenDay: null } }); await t.snap("no-numbers");
+    t.fx.drop(); await t.settle(); await t.snap("connection-lost"); await t.settle(2100); await t.snap("connected-again");
+    await send({ type: "moved", id: ID.prs }); await t.snap("moved");
+  },
+  async message(t) {
+    await t.go(session(ID.idle)); await t.page.locator(box).focus(); await t.settle(300); await t.snap("focus");
+    await t.page.keyboard.type("Hello"); await t.snap("typed");
+    t.fx.hold = /message/; await t.click("#act [type=submit]"); await t.snap("sending"); t.fx.release(); await t.snap("sent");
+    await t.page.locator(box).fill("! ls"); await t.snap("shell"); await t.page.locator(box).fill("Again\nwith\nlines"); await t.snap("lines");
+    t.fx.fail(`POST /api/sessions/${ID.idle}/message`, "Message too long.", 413); await t.click("#act [type=submit]"); await t.snap("send-fails");
+    const status = (s: string) => ({ type: "status", status: s, mode: "default", model: "default", effort: "", title: "Copy the settings page", cwd: "/home/me/dev/shop", halted: null });
+    t.fx.send(ID.idle, status("busy")); await t.snap("busy-queue-and-stop");
+    await t.click("#act .stop"); t.check(t.fx.log.some((l) => l.includes("/interrupt")), "Stop is sent"); await t.snap("stop-sent");
+    t.fx.on.clear();
+    await t.page.locator("#foot input[type=file]").setInputFiles([{ name: "a.pdf", mimeType: "application/pdf", buffer: Buffer.from("x") }]); await t.snap("file");
+    await t.page.locator(box).fill(""); await t.click("#act [type=submit]"); await t.snap("file-sent");
+    if (t.phone) await t.page.locator(box).focus(); await t.settle(300);
+    const select = (label: string, v: string) => t.page.locator(`#foot select[aria-label="${label}"]`).selectOption(v).then(() => t.settle());
+    t.fx.hold = /(model|mode|effort)$|\/(model|mode|effort) /; await select("Model", "opus"); await t.snap("model-waits"); t.fx.release(); await t.snap("model-set");
+    await select("Permission mode", "auto"); await select("Effort level", "max"); await t.snap("mode-and-effort");
+    t.fx.fail(`POST /api/sessions/${ID.idle}/model`, "Claude Code refused this model."); await select("Model", "sonnet"); await t.snap("model-fails");
+    await t.page.locator(box).focus(); await t.click("#foot .saved button >> nth=0"); await t.snap("saved-prompt");
+    await t.page.locator(box).fill("/re"); await t.settle(); await t.snap("command-menu"); if (!t.phone) { await t.key("Enter"); await t.snap("command-chosen"); }
+    await t.go(session(ID.idle)); await t.snap("draft-kept");
+  },
+  async asks(t) {
+    t.fx.snapshot[ID.bash] = { pending: [data.bash], partial: "I need", work: data.work.slice(0, 1) };
+    await t.go(session(ID.bash)); await t.snap("bash");
+    t.fx.send(ID.bash, { type: "pending", pending: [data.bash, data.edit, data.tool] }); await t.snap("three");
+    t.fx.hold = /answer/; await t.page.locator('.ask button:text-is("Allow once")').first().click(); await t.snap("allowing"); t.fx.release(); await t.settle();
+    t.fx.send(ID.bash, { type: "pending", pending: [data.question] }); await t.snap("question");
+    await t.page.locator('.ask label:has-text("Blue")').click(); await t.page.locator('.ask input[name=other1]').fill("All of them"); await t.page.locator('.ask button:text-is("Send answers")').click(); await t.settle();
+    t.check(t.fx.log.some((l) => l.includes('"answers":{"Which colour?":"Blue","Which pages?":"All of them"}')), "answers are sent"); await t.snap("answered");
+    await t.page.locator('.ask button:text-is("Skip")').click(); await t.settle();
+    t.fx.send(ID.bash, { type: "pending", pending: [] }); await t.snap("none");
+    t.fx.snapshot[ID.halted] = { halted: { unsent: ["First message", "Second message"] } };
+    await t.go(session(ID.halted)); await t.snap("halted"); await t.click('#foot .ask button:text-is("Continue")');
+    t.fx.send(ID.halted, { type: "status", status: "busy", mode: "default", model: "default", effort: "", title: "Cut off by a restart", cwd: "/home/me/dev/shop", halted: null }); await t.snap("goes-on");
+  },
+  async locked(t) {
+    await t.go(session(ID.background)); await t.snap("background");
+    await t.click('#foot button:text-is("Take over")'); await t.snap("take-over-ask");
+    t.fx.fail(`POST /api/sessions/${ID.background}/takeover`, "The session did not stop within 10 seconds.", 504); await t.click('#dialog button:text-is("Take over")'); await t.snap("take-over-fails");
+    await menu(t); await t.snap("menu"); await t.click('.choices button:has(b:text-is("Stop session"))'); await t.snap("stop-ask"); await t.click('#dialog button:text-is("Cancel")');
+    await t.go(session(ID.seen)); await t.snap("terminal"); await menu(t); await t.snap("terminal-menu"); await t.key("Escape");
+    await t.go(session(ID.stopped)); await t.snap("stopped"); await t.page.locator(box).focus(); await t.settle(300); await t.page.locator('#foot select[aria-label="Permission mode"]').selectOption("acceptEdits"); await t.snap("stopped-mode");
+    t.fx.get(ID.stopped).control = "full"; t.fx.get(ID.stopped).status = "busy"; t.fx.send(ID.stopped, { type: "closed" }); await t.settle(); await t.snap("opened-by-a-message");
+    t.check(await t.page.locator('#foot select[aria-label="Model"]').count() === 1, "an open session has the model choice");
+  },
+  async holder(t) {
+    const button = async (id: string, what: string) => { if (t.phone) { await t.click(`${row(id)} .more`); await t.click(`.choices button:has(b:text-is("${what === "Close" ? "Close it there" : what}"))`); } else { await t.page.locator(row(id)).hover(); await t.click(`${row(id)} button[title="${what}"]`); } };
+    const sent = (what: string) => t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${what}`)), stays = "The program did not close within 10 seconds. Nothing was opened here.";
+    await t.go(); if (!t.phone) await t.page.locator(row(ID.seen)).hover(); await t.snap("list");
+    await t.click(`${row(ID.terminal)} button:text-is("Take over")`); await t.snap("from-a-card"); await t.click('#dialog button:text-is("Cancel")');
+    await button(ID.seen, "Close"); await t.snap("close-ask"); await t.click('#dialog button:text-is("Cancel")');
+    t.check(!sent(ID.seen).length && !sent(ID.terminal).length, "nothing is closed before you say yes");
+    t.fx.fail(`POST /api/sessions/${ID.seen}/takeover`, stays, 504); await button(ID.seen, "Take over"); await t.snap("take-over-ask");
+    await t.click('#dialog button:text-is("Take over")'); await t.snap("take-over-fails"); t.check(!t.page.url().includes(ID.seen), "a program that stays open opens nothing here");
+    t.fx.on.set(`POST /api/sessions/${ID.seen}/takeover`, () => { const s = t.fx.get(ID.seen); s.control = "full"; delete s.held; return s; });
+    await button(ID.seen, "Take over"); await t.click('#dialog button:text-is("Take over")'); await t.settle(400); await t.snap("taken-over");
+    t.check(t.page.url().includes(ID.seen) && sent(ID.seen).at(-1)!.includes('"pid":4002'), "it opens here, and the program from the dialog was closed");
+    t.fx.on.set(`POST /api/sessions/${ID.terminal}/end`, () => { const s = t.fx.get(ID.terminal); s.control = "resume"; s.status = "stopped"; delete s.held; setTimeout(() => t.fx.send(ID.terminal, { type: "closed" }), 50); return {}; });
+    await t.go(session(ID.terminal)); await t.snap("locked"); await t.click('#foot button:text-is("Close it there")'); await t.snap("end-ask");
+    await t.click('#dialog button:text-is("Close it there")'); await t.settle(400); await t.snap("ended"); t.check(sent(ID.terminal).length === 1 && sent(ID.terminal)[0].includes('/end') && sent(ID.terminal)[0].includes('"pid":4001'), "only the terminal from the dialog was closed");
+    const both = t.fx.get(ID.idle); both.also = { pid: 4003, app: "Claude Desktop", terminal: false }; t.fx.on.set(`POST /api/sessions/${ID.idle}/end`, () => { delete both.also; return {}; });
+    await t.go(session(ID.idle)); await t.settle(5100); await t.snap("open-twice"); await t.click('#foot .also button'); await t.snap("open-twice-ask");
+    await t.click('#dialog button:text-is("Close it there")'); await t.settle(400); await t.snap("open-once"); t.check(await t.page.locator("#foot .also").count() === 0 && await t.page.locator(box).count() === 1, "the warning goes, and the session stays open here");
+  },
+  async menus(t) {
+    t.fx.snapshot[ID.prs] = { work: data.work, todos: data.todos, meter: data.meter, model: "opus" };
+    await t.go(session(ID.prs)); await menu(t); await t.snap("menu");
+    await t.click('.choices button:has(b:text-is("Tasks"))'); await t.snap("tasks");
+    t.fx.send(ID.prs, { type: "work", work: data.work.slice(1) }, { type: "todos", todos: data.todos.map((x) => ({ ...x, status: "completed" })) }); await t.snap("tasks-live");
+    t.fx.fail(`POST /api/sessions/${ID.prs}/stopwork`, "It already ended."); await t.click('.work button'); await t.snap("stopwork-fails");
+    t.fx.send(ID.prs, { type: "work", work: [] }, { type: "todos", todos: [] }); await t.snap("no-tasks"); await shut(t);
+    t.fx.hold = /context/; await menu(t, "Context"); await t.snap("context-loading"); t.fx.release(); await t.snap("context");
+    await t.click('#dialog button:text-is("Clear")'); await t.snap("clear-ask"); await t.click('#dialog button:text-is("Clear")'); await t.snap("cleared");
+    await menu(t, "Context"); await t.click('#dialog button:text-is("Compact")'); await t.snap("compacted");
+    await menu(t, "MCP servers"); await t.snap("mcp"); t.fx.on.set(`GET /api/sessions/${ID.prs}/mcp`, { servers: [] }); await t.click('#dialog button:text-is("Check again")'); await t.snap("mcp-none"); await shut(t);
+    await menu(t, "Search this conversation"); await t.page.keyboard.type("total"); await t.settle(300); await t.snap("search"); await t.page.locator("#dialog .found details summary").nth(1).click(); await t.snap("search-hit"); await shut(t);
+    await menu(t, "Earlier prompts"); await t.snap("prompts"); await t.page.locator("#dialog input").fill("files"); await t.snap("prompts-filter"); await t.click("#dialog .choices button"); await t.snap("prompt-used");
+    await menu(t, "Copy conversation"); await t.snap("copy"); await t.click("#dialog .choices button >> nth=1"); await t.snap("copied"); await t.go(session(ID.prs));
+    await menu(t, "Rename"); await t.snap("rename"); await t.page.locator("#dialog input").fill("New name"); await t.click('#dialog button:text-is("Save name")'); await t.snap("renamed"); t.check(t.fx.log.some((l) => l.includes('/rename {"title":"New name"}')), "the name is sent");
+    await menu(t, "Pin to the top"); await t.snap("pinned"); await menu(t); await t.click(".choices [role=switch]"); await t.snap("tell"); await shut(t);
+    await menu(t, "Close session"); await t.click('#dialog button:text-is("Close session")'); await t.snap("closed");
+  },
+  async changes(t) {
+    t.fx.hold = /changes/; await t.go(session(ID.idle)); await open(t, "diff"); await t.snap("loading"); t.fx.release(); await t.snap("files");
+    await t.click('.tree button:has(span:text-is("total.ts"))'); await t.snap("file");
+    await t.page.locator(".viewtick").click(); await t.snap("viewed-next");
+    t.fx.fail("POST /api/viewed", "Could not save."); await t.page.locator(".viewtick").click(); await t.settle(); await t.snap("viewed-fails"); t.fx.on.clear();
+    if (t.phone) { await t.click(".file .all"); await t.snap("all-files"); }
+    await t.page.locator('.tree summary').first().click(); await t.snap("folder-closed"); await t.page.locator('.tree summary').first().click(); await t.settle();
+    await t.click('.tree button:has(span:text-is("logo.png"))'); await t.snap("binary"); if (t.phone) await t.click(".file .all");
+    await t.click('.tree button:has(span:text-is("private.txt"))'); await t.snap("hidden-text"); if (t.phone) await t.click(".file .all");
+    await t.click('.tree button:has(span:text-is("notes.md"))'); await t.snap("markdown-file");
+    await t.page.locator(".file button.next").click(); await t.snap("next"); if (t.phone) await t.click(".file .all");
+    if (!t.phone) { await t.page.locator('.tree button[aria-current]').focus(); await t.key("ArrowDown"); await t.snap("tree-keys"); await t.click(".treeshow"); await t.snap("tree-hidden"); await t.click(".treeshow"); }
+    await t.click('.tab >> nth=1'); await t.snap("not-committed");
+    await t.page.locator('.dochead select').selectOption({ index: 1 }); await t.settle(); await t.snap("second-folder"); await t.page.locator('.dochead select').selectOption({ index: 0 }); await t.settle();
+    await t.click('.dochead button:has-text("Reload")'); await t.snap("reload");
+    await t.click('.tree button:has(span:text-is("notes.md"))'); await t.click('.filetools button'); await t.snap("preview"); await t.click('.dochead button:has-text("Back")'); await t.snap("back-to-changes");
+    t.fx.on.set(`GET /api/sessions/${ID.idle}/changes`, { folders: [] }); await t.click('.dochead button:has-text("Reload")'); await t.snap("no-git"); await shut(t); await t.snap("closed");
+    t.fx.fail(`GET /api/sessions/${ID.idle}/changes`, "git broke", 500); await open(t, "diff"); await t.snap("error");
+  },
+  async usage(t) {
+    const pick = (name: string) => t.page.locator(`.setbody label:has(span:text-is("${name}"))`).click();
+    await t.go(); t.fx.hold = /usage/; await t.go("#/settings/usage"); await t.snap("counting"); t.fx.release(); await t.snap("sessions"); await t.page.evaluate(() => { for (const x of document.querySelectorAll(".setbody, .settings")) x.scrollTop = 9999; }); await t.snap("end");
+    t.fx.on.set("GET /api/usage", { ...data.uses, sessions: [], more: 0 }); await pick("Today"); await t.settle(200); await t.snap("nothing"); t.fx.on.clear();
+    t.fx.fail("GET /api/usage", "The disk broke", 500); await pick("Private"); await t.settle(200); await t.snap("fails"); t.fx.on.clear();
+    await pick("30 days"); await t.settle(200); const asked = t.fx.log.filter((l) => l.includes("/api/usage")).at(-1)!, days = (data.NOW - Number(/from=(\d+)/.exec(asked)![1])) / 86_400_000; t.check(asked.includes("profile=private") && days > 29 && days <= 30.05, `it asks for 30 days of Private: ${asked}`);
+    await pick("Acme"); await t.settle(200); await t.click(".tokens li a"); await t.settle(300); t.check(t.page.url().endsWith(`#/s/acme/${ID.idle}`), "a row opens its session"); await t.snap("opened");
+  },
+  /** Comments on changed lines, sent as one message. */
+  async comments(t) {
+    const file = (name: string) => t.click(`.tree button:has(span:text-is("${name}"))`), line = (n: number) => t.page.locator(".lines > div > button").nth(n).click(), field = t.page.locator(".remark textarea"), says = () => t.fx.log.filter((l) => l.includes("/message")), all = () => t.page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith("remarks:")).map(([, v]) => v).join(""));
+    await t.go(session(ID.idle)); await open(t, "diff"); await file("total.ts"); await t.snap("hint");
+    await line(2); await t.settle(200); t.check(await field.evaluate((x) => x === document.activeElement), "the box has the cursor"); t.check(await t.page.locator(".remark").evaluate((r) => r.scrollWidth <= r.clientWidth && new Set([...r.querySelectorAll(".btn")].map((b) => b.getBoundingClientRect().top)).size === 1), "the buttons fit in the box, on one line"); await t.snap("box");
+    await t.page.keyboard.type("Why 3? The old value was right."); await t.key("Escape"); await t.settle(200); t.check(await field.count() === 1 && await field.inputValue() !== "", "Escape keeps what you wrote"); await t.snap("written");
+    t.check(await t.page.locator(".lines").isVisible(), "Escape does not close Changes");
+    await t.key("Control+Enter"); await t.settle(200); await t.snap("added"); t.check(await t.page.locator(".remark button, .remarkbar button").evaluateAll((all) => all.every((b) => b.scrollWidth <= b.clientWidth)), "each button is as wide as its text");
+    await line(1); await t.page.keyboard.type("Keep this line."); await t.click('.remark button:text-is("Add comment")'); await t.snap("two");
+    await line(3); await t.page.keyboard.type("Not finished"); t.check((await all()).includes("Not finished"), "an open box is saved");
+    await t.page.reload(); await t.settle(800); if (!await t.page.locator(".lines").isVisible()) { if (!t.wide || !await t.page.locator("#review").isVisible()) await open(t, "diff"); await file("total.ts"); }
+    t.check(await field.inputValue() === "Not finished", "the open box is there after a reload"); await t.snap("after-reload");
+    await field.fill(""); await t.click('.remark button:text-is("Cancel")'); t.check(await t.page.locator(".remark").count() === 2, "Cancel takes an empty box away");
+    await t.page.locator('.remark button:has-text("Edit")').first().click(); await t.page.keyboard.press("End"); await t.page.keyboard.type(" Please."); await t.snap("edit"); await t.click('.remark button:text-is("Save")');
+    t.fx.on.set("GET /api/diff", { text: data.diff.replace("b = 3", "b = 9"), cut: false }); if (t.phone) await t.click(".file .all"); await t.click('.dochead button:has-text("Reload")'); await t.settle(300); if (t.phone) await file("total.ts"); await t.snap("line-gone");
+    t.check((await t.page.locator(".remark small").first().textContent())!.includes("not in these lines now"), "a comment stays when its line is gone"); t.fx.on.delete("GET /api/diff");
+    // Another list with other lines: the comment is there, and "Your comments" leads back to the list you wrote it in.
+    t.fx.on.set("GET /api/diff", (_: unknown, u: URL) => ({ text: u.searchParams.get("scope") === "open" ? "@@ -1 +1 @@\n-x\n+y" : data.diff, cut: false })); if (t.phone) await t.click(".file .all"); await t.click('.tab:has-text("Not committed")'); await file("total.ts"); await t.settle(300); await t.snap("other-list");
+    t.check(await t.page.locator(".remark small").count() === 2, "both comments say that their line is not here"); await t.click(".remarkbar button"); await t.click(".remarked > button"); await t.settle(300); t.check(await t.page.locator(".lines .remark").count() === 2, "the way back leads to the right list");
+    await t.click(".remarkbar button"); await t.snap("your-comments");
+    await t.click(".remarked > button"); await t.settle(300); t.check(await t.page.locator(".lines").isVisible(), "a comment leads to its lines"); await t.snap("to-the-line"); await t.click(".remarkbar button");
+    await t.page.locator('.remark button:has-text("Edit")').first().click(); await t.snap("edit-in-list"); await t.click('.remark button:text-is("Cancel")');
+    await t.page.locator(".remarknote textarea").fill("Then run the tests.");
+    t.fx.fail(`POST /api/sessions/${ID.idle}/message`, "No connection", 500); await t.click(".panel .actions .primary"); await t.settle(200); t.check(await t.page.locator(".remarked").count() === 2, "nothing is lost when it does not send"); await t.snap("send-fails"); t.fx.on.clear();
+    const before = says().length; await t.click(".panel .actions .primary"); await t.settle(400); await t.snap("sent");
+    const got = says().slice(before); t.check(got.length === 1 && ["1. `src/total.ts` removed line 2\\n> const b = 2;\\nKeep this line. Please.", "2. `src/total.ts` line 2\\n", "> const", "Please.", "Then run the tests."].every((x) => got[0]!.includes(x)), `one message has it all: ${got.join(" | ")}`);
+    t.check(!(await all()).includes("Keep this line"), "the comments are gone after sending");
+    await quiet(t); if (!await t.page.locator(".tree").isVisible() && !await t.page.locator(".lines").isVisible()) await open(t, "diff"); if (!await t.page.locator(".lines").isVisible() || t.phone) await file("total.ts");
+    await line(0); await t.page.keyboard.type("Only this."); await t.click('.remark button:text-is("Send now")'); await t.settle(300); await t.snap("sent-one");
+    t.check(says().at(-1)!.includes("Only this.") && !says().at(-1)!.includes("My comments"), "one comment goes alone"); t.check(await t.page.locator(".remark").count() === 0, "its box is closed");
+  },
+  /** The page has only the end of a long conversation. */
+  async earlier(t) {
+    const text = (n: number): Item => ({ kind: "text", uuid: `x${n}`, text: `Answer ${n}. ${"One more line of text for this answer. ".repeat(6)}` }), tool = (id: string): Item => ({ kind: "tool", id, name: "Read", summary: `src/${id}.ts`, detail: id }), result = (id: string): Item => ({ kind: "result", id, text: `out of ${id}`, error: false });
+    const late: Item[] = [result("old"), { kind: "user", text: "Question 3" }, tool("t1"), result("t1"), ...Array.from({ length: 12 }, (_, n) => text(n + 30)), { kind: "user", text: "And now?" }], address = `GET /api/sessions/${ID.idle}/earlier`, count = (words: string) => t.page.locator("#log > *", { hasText: words }).count();
+    const pages: Record<string, object> = { t1: { items: [{ kind: "user", text: "Question 2" }, ...Array.from({ length: 5 }, (_, n) => text(n + 20)), tool("old"), result("old"), { kind: "user", text: "Question 3" }], before: "at:500" }, "at:500": { items: [{ kind: "user", text: "Question 1" }, text(10), tool("a"), result("a"), text(11)], before: null } };
+    t.fx.on.set(address, (_: unknown, url: URL) => (url.searchParams.has("peek") ? { more: true } : pages[url.searchParams.get("before")!])); t.fx.snapshot[ID.idle] = { items: late };
+    await t.go(session(ID.idle)); await t.snap("end"); t.check((await t.page.locator("#newest").count()) === 0, "no button to the newest message at the end");
+    await t.page.evaluate(() => { document.querySelector("#log")!.scrollTop = 0; }); await t.settle(); await t.snap("top");
+    const top = () => t.page.locator("#log > .md", { hasText: "Answer 30." }).evaluate((n) => Math.round(n.getBoundingClientRect().top)), press = async (what: string) => {
+      await t.page.evaluate(() => { document.querySelector("#log")!.scrollTop = 0; }); const was = await top(); await t.page.locator(".earlier button").click(); await t.settle(); t.check(Math.abs(await top() - was) <= 1, `${what}: what you read moved from ${was} to ${await top()}`);
+    };
+    t.fx.hold = /earlier\?.*before=t1$/; await t.page.locator(".earlier button").click(); await t.snap("waits"); const was = await top(); t.fx.release(); await t.settle(); t.check(Math.abs(await top() - was) <= 1, `first page: what you read moved from ${was} to ${await top()}`); await t.snap("first-page");
+    for (const words of ["Question 3", "Question 2", "Answer 20.", "Answer 30."]) t.check((await count(words)) === 1, `${words} is there ${await count(words)} times`);
+    await press("second page"); await t.snap("second-page"); t.check((await t.page.locator(".earlier").count()) === 0, "nothing more before the start"); t.check((await count("Question 1")) === 1, "the start is there");
+    const away = async () => { for (const hidden of [true, false]) { await t.page.evaluate((h) => { Object.defineProperty(document, "hidden", { value: h, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, hidden); await t.settle(200); } };
+    const place = await top(); await away(); t.check((await top()) === place && (await count("Question 1")) === 1, "after another app you are at the same place"); await t.snap("came-back");
+    t.fx.snapshot[ID.idle] = { items: [...late, text(60)] }; await away(); t.check((await top()) === place && (await count("Answer 60.")) === 1, "what came in is below"); await t.snap("came-back-to-more");
+    await t.click("#newest button"); await t.snap("newest"); t.check((await t.page.locator("#newest").count()) === 0, "the button is gone at the end");
+    await away(); t.check((await count("Question 1")) === 0 && (await count("Answer 60.")) === 1, "at the end you get the end again");
+    await t.page.evaluate(() => { document.querySelector("#log")!.scrollTop = 0; }); t.fx.fail(address, "The saved conversation changed. Open the session again."); await t.page.locator(".earlier button").click(); await t.settle(); await t.snap("fails");
+    // The page starts inside a row of steps: both parts become one line, with the result in it.
+    t.fx.snapshot[ID.idle] = { items: [result("old"), tool("t1"), result("t1"), text(1)] }; t.fx.on.set(address, (_: unknown, url: URL) => (url.searchParams.has("peek") ? { more: true } : { items: [{ kind: "user", text: "Question 2" }, tool("old"), result("old")], before: null }));
+    await t.go(session(ID.seen)); await t.go(session(ID.idle)); await t.click(".earlier button"); await t.click(".steps > summary"); await t.click(".tool summary"); await t.snap("one-row-of-steps");
+    t.check((await t.page.locator(".steps").count()) === 1 && (await count("out of old")) === 1, "the steps are one line");
+  },
+  /** The work is in the main branch already: the view still shows what this session committed. */
+  async changesMerged(t) {
+    const [f] = data.folders(), mine = f.branchFiles.slice(0, 3), own = { ...f, branch: "main", base: "main", commits: 0, more: 0, branchFiles: [], openFiles: [], mine, mineCommits: 2 };
+    t.fx.on.set(`GET /api/sessions/${ID.idle}/changes`, { folders: [own] }); await t.go(session(ID.idle)); await open(t, "diff"); await t.snap("merged");
+    t.check(await t.page.getByText("Committed by this session").count(), "says whose commits these are"); t.check(await t.page.getByText("2 commits by this session").count(), "says how many commits");
+    await t.click('.tree button:has(span:text-is("total.ts"))'); await t.snap("merged-file");
+    t.check(t.fx.log.some((l) => l.includes("scope=session") && l.includes(`session=${ID.idle}`)), "asks for the lines of this session");
+    if (!t.wide) await shut(t);
+    t.fx.on.set(`GET /api/sessions/${ID.idle}/changes`, { folders: [{ ...own, branch: "" }] }); await t.go(); await t.go(session(ID.idle)); await open(t, "diff"); await t.snap("worktree-removed");
+    t.check(await t.page.getByText("worktree removed").count(), "names no branch when the worktree is gone"); if (!t.wide) await shut(t);
+    t.fx.on.set(`GET /api/sessions/${ID.idle}/changes`, { folders: [{ ...f, mine, mineCommits: 2 }] }); await t.go(); await t.go(session(ID.idle)); await open(t, "diff"); await t.snap("three-lists");
+    await t.click('.tab:has-text("This session")'); await t.snap("this-session"); t.check(await t.page.locator(".tab").count() === 3, "three lists to choose from");
+  },
+  async changesReload(t) {
+    if (!t.wide) return;
+    const status = (s: string) => ({ type: "status", status: s, mode: "default", model: "default", effort: "", title: "Copy the settings page", cwd: "/home/me/dev/shop", halted: null });
+    await t.go(session(ID.idle)); await open(t, "diff"); t.fx.send(ID.idle, status("busy")); await t.settle();
+    const f = data.folders(); f[0].branchFiles[0].plus = 99; t.fx.on.set(`GET /api/sessions/${ID.idle}/changes`, { folders: f });
+    t.fx.send(ID.idle, status("idle")); await t.snap("loads-again-by-itself");
+  },
+  async pulls(t) {
+    t.fx.hold = /\/prs/; await t.go(session(ID.prs)); await open(t, "pull"); await t.snap("loading"); t.fx.release(); await t.snap("list");
+    await t.click(".prlist button >> nth=0"); await t.snap("one"); await t.click(".prsum"); await t.snap("details");
+    await t.page.locator(".prbox details summary").click(); await t.snap("checks-open");
+    for (const [i, name] of ["commits", "checks", "files"].entries()) { await t.click(`.prtabs button >> nth=${i + 1}`); await t.snap(name); }
+    await t.click('.tree button >> nth=1'); await t.snap("file"); if (t.phone) await t.click(".file .all");
+    await t.click('.dochead button:has-text("Check again")'); await t.snap("again-keeps-the-tab");
+    await t.click('.dochead button:has-text("All pull requests")'); await t.snap("list-again");
+    for (const i of [1, 2, 3, 4]) { await t.click(`.prlist button >> nth=${i}`); await t.snap(`pr-${i}`); await t.click('.dochead button:has-text("All pull requests")'); }
+    t.fx.on.set(`GET /api/sessions/${ID.prs}/prs`, { prs: data.prs().slice(0, 1), more: 0 }); await t.click('.dochead button:has-text("Check again")'); await t.snap("only-one");
+    t.fx.on.set(`GET /api/sessions/${ID.prs}/prs`, { prs: [], more: 0 }); await t.click('.dochead button:has-text("Check again")'); await t.snap("none");
+    t.fx.fail(`GET /api/sessions/${ID.prs}/prs`, "gh is not logged in", 502); await t.click('.dochead button:has-text("Check again")'); await t.snap("error");
+  },
+  async docs(t) {
+    await t.go(session(ID.idle)); await open(t, "page"); await t.snap("files");
+    await t.page.locator('.panel input[type=search]').fill("notes"); await t.settle(200); await t.snap("found"); await t.click(".panel .choices button"); await t.snap("doc");
+    await t.page.locator('.panel .md a:text-is("Go to the end")').click(); await t.snap("jump"); await t.click('.dochead button:has-text("Show source")'); await t.snap("source"); await t.click('.dochead button:has-text("Show preview")'); await t.snap("preview");
+    await t.click('.dochead button:has-text("Copy all")'); t.check((await t.page.evaluate(() => navigator.clipboard.readText())).startsWith("---"), "the text is copied");
+    await t.click('.dochead button:has-text("Reload")'); await t.snap("reload"); await t.click('.dochead button:has-text("Back")'); await t.snap("back-to-files");
+    await t.page.locator('.panel input[type=search]').fill("zzz"); await t.settle(200); await t.snap("no-files"); await shut(t);
+    const link = t.page.locator("#log .doclink:has-text('new-page.png')"); await link.first().scrollIntoViewIfNeeded(); await link.first().click(); await t.settle(200); await t.snap("image");
+    await t.click(".picture"); await t.snap("image-full"); await t.click(".picture"); await t.click('.dochead button:has-text("Previous")'); await t.snap("image-other"); await shut(t);
+    t.fx.fail("GET /api/doc", "This file does not exist, or it was moved.", 404); await t.page.locator("#log .doclink:has-text('docs/notes.md')").first().click(); await t.settle(); await t.snap("missing"); await t.click('.panel button:has-text("Search for it")'); await t.snap("search-for-it"); await shut(t);
+    await t.page.locator("#log .codehead button").first().scrollIntoViewIfNeeded(); await t.click("#log .codehead button"); await t.snap("copied"); await t.settle(1600); await t.snap("copy-again");
+    t.check((await t.page.evaluate(() => navigator.clipboard.readText())).startsWith("const total"), "the code is copied");
+  },
+  async panels(t) {
+    if (t.phone) return;
+    await t.go(session(ID.idle));
+    await t.page.locator("#side .sep").focus(); await t.snap("line-focus"); await t.key("ArrowRight", "ArrowRight"); await t.snap("list-wider"); await t.key("Home"); await t.snap("list-smallest"); await t.page.locator("#side .sep").dblclick(); await t.snap("list-normal");
+    const at = (await t.page.locator("#side .sep").boundingBox())!; await t.page.mouse.move(at.x + 4, 300); await t.page.mouse.down(); await t.page.mouse.move(at.x + 60, 300, { steps: 4 }); await t.snap("list-dragged"); await t.page.mouse.up();
+    const now = (await t.page.locator("#side .sep").boundingBox())!; await t.page.mouse.move(now.x + 4, 300); await t.page.mouse.down(); await t.page.mouse.move(20, 300, { steps: 4 }); await t.page.mouse.up(); await t.snap("list-dragged-away");
+    await t.click(".top .show"); await t.snap("list-back"); await t.click("#hide"); await t.snap("list-hidden"); await t.key("Control+b"); await t.snap("ctrl-b");
+    await open(t, "diff"); await t.snap("review");
+    if (t.wide) {
+      await t.page.locator("#review > .sep").focus(); await t.key("ArrowLeft"); await t.snap("review-wider"); await t.key("End"); await t.snap("review-widest");
+      await t.page.locator("#review .split > .sep").focus(); await t.key("ArrowRight"); await t.snap("tree-wider"); await t.key("Enter"); await t.snap("tree-hidden"); await t.click(".treeshow");
+      await t.click(".top .show:visible, #hide:visible"); await t.snap("list-while-reviewing");
+      await t.click("#views [data-kind=page]"); await t.snap("other-kind"); await t.click("#views [data-kind=page]"); await t.snap("same-button-closes");
+      await open(t, "diff"); await t.page.setViewportSize({ width: 1000, height: 800 }); await t.snap("too-narrow"); await t.page.setViewportSize({ width: t.size.width, height: t.size.height }); await open(t, "diff"); await t.page.locator("#log").click({ position: { x: 5, y: 5 } }); await t.key("Escape"); await t.snap("escape-closes-the-review");
+      await open(t, "diff"); await t.page.locator("#review > .sep").focus(); await t.key("Enter"); await t.snap("enter-closes-the-review");
+    }
+  },
+  /** The mark of the focus is for the keys. After the mouse or a finger there is none, also when the page itself moves the focus. */
+  async focusMark(t) {
+    const marked = () => t.page.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => { const c = getComputedStyle(e); return e.getClientRects().length > 0 && c.opacity !== "0" && c.outlineStyle !== "none" && parseFloat(c.outlineWidth) > 0 && !/, 0\)$/.test(c.outlineColor); }).map((e) => `${e.localName}.${e.className}`).join(", "));
+    const none = async (what: string) => { const m = await marked(); t.check(!m, `no mark of the focus after ${what}, but: ${m}`); }, some = async (what: string) => t.check(await marked(), `a mark of the focus after ${what}`);
+    t.fx.snapshot[ID.idle] = { items: [{ kind: "user", text: "How?", uuid: "u1" }, { kind: "text", text: data.commands, uuid: "a1" }] };
+    await t.go(session(ID.idle)); if (!t.phone) await t.page.locator(box).focus();
+    await t.click('.runs button:has(span:text-is("Run")) >> nth=1'); t.check(await t.page.locator("#dialog[open] .actions").count(), "the window that asks is open"); await none("a click that opens a window"); await t.snap("window");
+    await t.key("Tab"); await some("Tab in a window"); await t.key("Escape");
+    await t.click("#topaction button"); await none("a click on the menu"); await t.click("#dialog .panelhead button"); await none("closing the menu with a click");
+    await t.click("#topaction button"); await t.key("Escape"); await some("closing the menu with a key");
+    if (t.phone) return;
+    await t.click('#foot select[aria-label="Model"]'); await none("a click on a choice"); await t.key("Escape");
+    await t.click("#topaction button"); await t.click("#dialog .panelhead button"); await t.key("Shift"); await none("Shift alone");
+    if (t.wide) {
+      const back = () => t.page.evaluate(() => document.activeElement?.matches("#views [data-kind=diff]"));
+      await open(t, "diff"); await t.click("#review .panelhead button"); t.check(await back(), "the focus goes back when the panel closes with a click"); await none("closing the panel with a click");
+      await open(t, "diff"); await t.page.locator("#review .panelhead button").focus(); await t.key("Enter"); await t.settle(300); t.check(await back(), "the focus goes back when the panel closes with Enter"); await some("closing the panel with Enter");
+      await open(t, "diff"); await t.page.locator("#review .tree button").first().focus(); await t.key("Escape"); await t.settle(300); t.check(await back(), "the focus goes back when the panel closes with Esc");
+      await open(t, "diff"); await t.page.locator(box).focus(); await t.key("Escape"); await t.settle(300); t.check(await t.page.locator(box).evaluate((e) => e === document.activeElement), "the cursor stays in the message box when the panel closes");
+    }
+    await t.go(); await t.click("#find"); await none("a click on Search"); await t.snap("search-by-mouse"); await t.click("#find"); await t.page.locator("#find").focus(); await t.key("Enter"); await some("opening Search with a key"); await t.snap("search-by-keys"); await t.key("Escape");
+    const card = () => t.page.evaluate(() => getComputedStyle(document.querySelector("#list .card.picked")!).boxShadow !== "none");
+    await t.page.locator("#list .card").nth(1).hover(); await t.click('#list .card .btn:text-is("Not now")'); t.check(!(await card()), "the chosen card has no edge after a click"); await t.snap("card-by-mouse");
+    await t.key("ArrowDown"); t.check(await card(), "the chosen card has its edge after an arrow key"); await t.snap("card-by-keys");
+  },
+  async palette(t) {
+    await t.go(); await t.key("Control+k"); await t.snap("home"); await t.page.keyboard.type("pr"); await t.snap("typed"); await t.page.keyboard.type("oject zz"); await t.snap("nothing"); await t.key("Control+k"); await t.snap("closed");
+    await t.key("Control+k"); await t.page.keyboard.type("#41"); await t.key("Enter"); await t.snap("session-opened");
+    await t.key("Control+k"); await t.snap("in-a-session"); await t.key("ArrowUp"); await t.snap("last"); await t.page.locator("#found [role=option]").nth(3).hover(); await t.snap("hover"); await t.page.keyboard.type("tasks"); await t.key("Enter"); await t.snap("tasks");
+    await t.key("Control+k"); await t.page.keyboard.type("changes"); await t.key("Enter"); await t.snap("changes"); if (!t.wide) await shut(t);
+    await t.key("Control+k"); await t.page.keyboard.type("switch"); await t.key("Enter"); t.check((await t.page.locator("#profile-name").textContent()) === "Private", "\"switch\" and Enter changes the profile"); await t.snap("switched");
+    await t.key("Control+k"); await t.page.keyboard.type("saved prom"); await t.key("Enter"); await t.snap("saved-prompts"); await shut(t);
+    await t.key("Control+k"); await t.page.keyboard.type("notif"); await t.key("Enter"); await t.snap("notifications");
+  },
+  async login(t) {
+    t.fx.locked = true; await t.go(session(ID.idle)); await t.snap("login");
+    t.fx.fail("POST /api/login", "That password is not correct.", 401); await t.page.locator("#main input").fill("x"); await t.click("#main button"); await t.snap("wrong");
+    t.fx.on.clear(); t.fx.locked = false; await t.click("#main button"); await t.snap("logged-in"); t.check(await t.page.locator("#log .md").count() > 0, "the session opens after the login");
+    t.fx.locked = true; await t.settle(5100); await t.snap("logged-out"); await t.settle(5100); await t.snap("asks-nothing");
+  },
+  /** The groups of the list fold, and stay so. */
+  async folds(t) {
+    const head = (name: string) => t.page.locator(`#list h2 button:has-text("${name}")`), rows = () => t.page.locator("#list [data-id]").count(), shows = (id: string) => t.page.locator(row(id)).count();
+    await t.go(); const all = await rows(); await head("Earlier").click(); await t.settle(); await t.snap("earlier"); t.check(await shows(ID.stopped) === 0 && await rows() < all, "the rows of a folded group are gone");
+    await head("Ready").click(); await head("Needs you").click(); await t.settle(); await t.snap("three"); t.check(/^Needs you6/.test((await head("Needs you").textContent())!), "a folded group says how many it has");
+    await t.page.reload(); await t.page.waitForSelector("#list h2"); await t.settle(); t.check(await shows(ID.idle) === 0 && await shows(ID.busy) === 1, "it stays folded after a reload");
+    if (!t.phone) {
+      await t.go(session(ID.idle)); await t.settle(); await t.snap("in-a-session"); t.check(await shows(ID.idle) === 1 && await shows(ID.prs) === 0, "the open session shows, also in a folded group");
+      await t.page.locator(box).fill("I write"); await head("Working").click(); t.check(await t.page.evaluate(() => document.activeElement?.matches("#foot textarea")) === true, "the cursor stays in the message box"); await head("Working").click(); await t.page.locator(box).fill("");
+      await t.go(); await head("Ready").focus(); await t.key("Enter"); await t.settle(); t.check(await shows(ID.prs) === 1, "Enter opens a group"); await t.snap("by-key"); await t.key("ArrowDown"); await t.snap("arrow-goes-on"); await head("Ready").click();
+    }
+    await t.go(); if (!(await t.page.locator("#search").isVisible())) await t.click("#find"); await t.page.locator("#search").fill("last week"); await t.settle(300); await t.snap("search"); t.check(await shows(ID.old) === 1, "a search finds a session in a folded group");
+  },
+  /** The grey message that you may want to write next. */
+  async suggestion(t) {
+    const value = () => t.page.locator(box).inputValue(), grey = () => t.page.locator(box).getAttribute("placeholder"), sent = () => t.fx.log.filter((l) => l.includes("/message")).length, idea = "Run the tests and fix what fails";
+    const status = (is: string) => t.fx.send(ID.idle, { type: "status", status: is, mode: "default", model: "default", effort: "", title: "Copy the settings page", cwd: "/home/me/dev/shop", halted: null });
+    t.fx.snapshot[ID.idle] = { suggestion: idea }; await t.go(session(ID.idle)); await t.snap("shown"); t.check(await grey() === idea && await value() === "", "it is grey, and the box is empty");
+    await t.page.locator(box).focus(); if (!t.phone) await t.key("Enter"); t.check(sent() === 0 && await value() === "", "Enter in the empty box sends nothing"); await t.snap("in-the-box");
+    if (t.phone) { await t.click(".offer"); t.check(await value() === idea, "a tap puts it in the box"); }
+    else {
+      await t.key("Tab"); t.check(await value() === idea && await t.page.evaluate(() => document.activeElement?.matches("#foot textarea")) === true, "Tab puts it in the box"); await t.page.locator(box).fill(""); await t.settle();
+      await t.key("ArrowRight"); t.check(await value() === idea, "Right puts it in the box"); await t.key("ArrowRight", "End"); t.check(await value() === idea, "Right in text moves the cursor only");
+      await t.page.locator(box).fill(""); await t.click(".offer"); t.check(await value() === idea, "a click puts it in the box");
+    }
+    t.check(sent() === 0 && await t.page.locator(".offer").count() === 0, "it is not sent yet, and the button is gone"); await t.snap("taken");
+    await t.page.locator(box).fill("I write"); await t.settle(); await t.snap("own-text"); await t.page.locator(box).fill(""); await t.settle(); t.check(await grey() === idea, "it comes back with an empty box");
+    status("busy"); await t.settle(); t.check(await grey() === "Write the next message", "not while Claude works"); t.fx.send(ID.idle, { type: "suggestion", text: "" }); status("idle"); await t.settle(); t.check(await grey() === "Message Claude", "a new turn takes it away");
+    t.fx.send(ID.idle, { type: "suggestion", text: "Now do the same for the page of the orders, and also check that every old link still goes to the right place" }); await t.settle(); await t.snap("long"); t.check(await t.page.evaluate(() => document.querySelector("#foot textarea")!.clientHeight < 60), "a long one stays on one line");
+    await t.click(".offer"); await t.snap("long-taken"); await t.click("#act [type=submit]"); await t.settle(); t.check(sent() === 1 && await grey() === "Message Claude", "after sending, the old one does not come back");
+    t.fx.snapshot[ID.bash] = { pending: [data.bash], suggestion: idea }; await t.go(session(ID.bash)); await t.settle(); t.check(await grey() !== idea, "not while a request waits");
+  },
+  /** The signs in the header: each opens its window, and its name shows under the mouse. */
+  async tools(t) {
+    if (t.phone) return;
+    await t.go(session(ID.prs)); await t.snap("header");
+    for (const [sign, name, title] of [["tasks", "tasks", "Tasks"], ["search", "search", "Search"], ["history", "prompts", "Earlier prompts"], ["copy", "copy", "Copy conversation"], ["plug", "mcp", "MCP servers"]]) {
+      const b = t.page.locator(`#views [data-tool=${sign}]`); await b.hover(); await t.page.waitForTimeout(500); await t.snap(`${name}-name`);
+      t.check(await b.locator(".tip").evaluate((x) => getComputedStyle(x).opacity) === "1", `the name of ${name} shows`);
+      await b.click(); await t.settle(); t.check((await t.page.locator("#dialog .panelhead h3").textContent()) === title, `${name} opens its window`); await shut(t);
+    }
+    for (const kind of ["diff", "pull", "page"]) { await t.page.locator(`#views [data-kind=${kind}]`).hover(); await t.page.waitForTimeout(500); await t.snap(`${kind}-name`); }
+    await open(t, "page"); await t.settle(400); await t.snap("beside-a-file");
+    await t.go(session(ID.terminal)); await t.snap("in-a-terminal");
+  },
+  async bell(t) {
+    await t.page.addInitScript(() => {
+      const w = window as any; w.permission = "denied"; w.sub = null;
+      Object.defineProperty(Notification, "permission", { get: () => w.permission }); Notification.requestPermission = async () => (w.permission = "granted");
+      PushManager.prototype.getSubscription = async () => w.sub;
+      PushManager.prototype.subscribe = async () => (w.sub = { endpoint: "https://push.example.com/1", toJSON: () => ({ endpoint: "https://push.example.com/1" }), unsubscribe: async () => { w.sub = null; return true; } }) as any;
+    });
+    await t.go(); await t.click("#bell"); await t.snap("blocked"); await shut(t);
+    await t.page.evaluate(() => { (window as any).permission = "default"; }); await t.click("#bell"); await t.snap("off");
+    await t.click('#dialog button:text-is("Turn on")'); await t.page.waitForTimeout(400); await t.snap("on");
+    await t.page.locator('#dialog label:has-text("When Claude finishes") input').click(); await t.snap("finish-too");
+    await t.page.locator('#dialog label:has-text("Sessions of Private") input').click(); await t.snap("acme-only"); t.check(t.fx.log.at(-1)!.includes('"mute":["private"]'), "the server knows that Private is off");
+    t.fx.fail("POST /api/push/on", "Could not save."); await t.page.locator('#dialog label:has-text("5-hour") input').click(); await t.snap("change-fails"); t.fx.on.clear();
+    await t.click('#dialog button:text-is("Send a test")'); await t.snap("test-sent"); await t.click('#dialog button:text-is("Turn off")'); await t.snap("off-again"); await shut(t); await quiet(t);
+    await t.click("#install"); await t.snap("install");
+  },
+  async paste(t) {
+    const paste = (types: Record<string, string>, file = true) => t.page.evaluate(([types, file]) => { const d = new DataTransfer(); for (const [k, v] of Object.entries(types as object)) d.setData(k, v); if (file) d.items.add(new File(["x"], "a.pdf", { type: "application/pdf" })); document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); }, [types, file] as const);
+    const drag = (kind: string) => t.page.evaluate((kind) => { const d = new DataTransfer(); d.items.add(new File(["x"], "b.pdf", { type: "application/pdf" })); document.body.dispatchEvent(new DragEvent(kind, { dataTransfer: d, bubbles: true, cancelable: true })); }, kind);
+    await t.go(); await paste({}); await t.snap("home"); await paste({ "text/plain": "a", "text/html": "<b>a</b>" }); await t.snap("office-text");
+    await drag("dragover"); await t.snap("drag"); await drag("dragleave"); await t.snap("drag-left"); await drag("drop"); await t.snap("dropped");
+    await t.page.evaluate((s) => (document.querySelector(`${s} button[title=Reply]`) as HTMLElement).click(), row(ID.idle)); await t.settle(); await paste({}); await t.snap("reply");
+    await t.go(session(ID.idle)); await paste({}); await t.snap("session"); await t.go(session(ID.seen)); await paste({}); await t.snap("no-box");
+  },
+  /** The colours of a command, a skill and a file while you write. */
+  async paint(t) {
+    await t.go(); const clear = async (where: string) => { await t.page.locator(where).fill(""); await t.settle(); };
+    await type(t, home, "! git st"); await t.snap("command"); await clear(home);
+    await type(t, home, "/revi"); await t.snap("skill-not-finished"); await t.settle(800); await t.snap("skill-not-found"); await clear(home);
+    await type(t, home, "/review the @src/total.ts, "); await t.snap("skill-and-file"); await type(t, home, 'and @nothing.ts or @sam or @"a file.txt" end '); await t.settle(800); await t.snap("a-file-is-missing");
+    await t.page.locator(home).blur(); await t.snap("left"); await t.page.locator(home).fill("line one @docs/notes.md\n".repeat(12)); await t.settle(); await t.page.evaluate((h) => { document.querySelector(h)!.scrollTop = 60; }, home); await t.snap("long-text-scrolled");
+    await clear(home); await t.go(session(ID.idle)); await type(t, box, "/clear now"); await t.settle(800); await t.snap("in-a-session"); await clear(box); await type(t, box, "! ls"); await t.snap("command-in-a-session"); await t.settle(20_100); await type(t, box, " -la"); await t.snap("asks-again-later");
+  },
+  async runs(t) {
+    const run = (n: number, what: string) => t.page.locator(".code").nth(n).locator(`.runs button:has(span:text-is("${what}"))`), shell = (id: string, command: string, running = true) => ({ type: "item", item: { kind: "shell", id, command, output: "", running } });
+    const press = async (n: number, what: string) => { const b = run(n, what); if (t.phone) await b.tap(); else await b.click(); await t.settle(250); };
+    t.fx.snapshot[ID.idle] = { items: [{ kind: "user", text: "/review what @docs/notes.md says, and @sam", uuid: "u1" }, { kind: "text", text: data.commands, uuid: "a1" }] };
+    await t.go(session(ID.idle)); await t.snap("buttons"); await t.page.evaluate(() => { document.querySelector("#log")!.scrollTop = 0; });
+    t.fx.hold = /POST .*run/; await press(0, "Run"); await t.snap("starting"); t.fx.release(); await t.settle(); t.fx.send(ID.idle, shell("s1", "npm test")); await t.snap("running");
+    await t.page.evaluate(() => { document.querySelector("#log")!.scrollTop = 0; }); await press(0, "Stop"); await t.snap("stop-asked"); t.fx.send(ID.idle, { type: "shell", id: "s1", output: "Stopped.", failed: true }); await t.snap("failed");
+    await press(0, "Failed"); await t.snap("shows-the-output"); await t.page.evaluate(() => { document.querySelector("#log")!.scrollTop = 0; }); await press(0, "Run again"); t.fx.send(ID.idle, shell("s2", "npm test")); await t.settle(); t.fx.send(ID.idle, { type: "shell", id: "s2", output: "ok", failed: false }); await t.snap("done");
+    await press(1, "Run"); await t.snap("asks-first"); await t.click("#dialog .actions .btn"); await t.snap("cancelled"); await press(1, "Run"); await t.click("#dialog .danger"); await t.snap("risky-runs");
+    await press(2, "Edit"); await t.snap("edit-marks-the-blank"); await press(0, "Edit"); await t.snap("replace"); await t.click("#dialog .primary"); await t.snap("replaced");
+    t.fx.fail(`POST /api/sessions/${ID.idle}/run`, "Too many shells."); await press(5, "Run"); if (await t.page.locator("#dialog[open]").count()) await t.click("#dialog .primary"); await t.snap("run-fails"); t.fx.on.clear(); await quiet(t);
+    await t.page.evaluate(() => { document.querySelector("#log")!.scrollTop = 9999; }); await press(8, "Run"); await t.snap("long-line"); if (await t.page.locator("#dialog[open]").count()) { await t.click("#dialog .actions .btn"); }
+    t.fx.settings.run = "always"; await t.settle(5100); await press(5, "Run"); await t.snap("always-asks"); await t.click("#dialog .actions .btn");
+    t.fx.get(ID.idle).control = "background"; t.fx.send(ID.idle, { type: "closed" }); await t.snap("no-buttons-in-the-background");
+    t.fx.snapshot[ID.stopped] = t.fx.snapshot[ID.idle]; await t.go(session(ID.stopped)); await t.snap("a-stopped-session-can-run");
+    t.fx.snapshot[ID.seen] = t.fx.snapshot[ID.idle]; await t.go(session(ID.seen)); await t.snap("a-terminal-session-cannot");
+  },
+  async profiles(t) {
+    const li = (name: string) => t.page.locator(`.profiles li:has(b:text-is("${name}"))`), posts = () => t.fx.log.filter((l) => l.startsWith("POST /api/profiles")), names = () => t.page.evaluate(() => [...document.querySelectorAll("#profile option")].map((o) => o.textContent).filter((n) => n !== "Settings…").join());
+    await t.go(); await t.go("#/settings/profiles"); await t.snap("list"); t.check((await li("Acme").textContent())!.includes("Logged in as me@example.com (max)"), "says who is logged in");
+    t.check((await li("Private").textContent())!.includes("claude auth login") && !(await li("Acme").textContent())!.includes("auth login"), "the command is only there when you are not logged in");
+    await t.click('.setbody button:text-is("Add ~/.claude-client")'); await t.snap("found"); t.check(await t.page.locator(".profile input").first().inputValue() === "Client", "the name comes from the folder"); await t.click('#dialog button:text-is("Cancel")');
+    await t.click('.setbody button:text-is("Add a profile")'); await t.page.locator(".profile input").first().fill("Work Two"); await t.settle(); t.check(await t.page.locator(".profile input").nth(1).inputValue() === "~/.claude-work-two", "the folder follows the name");
+    await t.page.locator(".profile input").nth(1).fill("~/.claude-w"); await t.page.locator(".profile textarea").fill(" ~/dev/w \n\n"); await t.page.locator('.profile label:has(span:text-is("Purple"))').click(); await t.click('.profile [role="switch"]'); await t.snap("form");
+    t.fx.fail("POST /api/profiles/save", "This Claude folder is in use."); await t.click('#dialog button:text-is("Add")'); await t.snap("refused"); t.fx.on.clear(); await t.click('#dialog button:text-is("Add")'); await t.snap("added");
+    t.check(posts().at(-1) === 'POST /api/profiles/save {"dir":"~/.claude-w","name":"Work Two","folders":["~/dev/w"],"colour":"purple","keys":true}', `sends what you wrote: ${posts().at(-1)}`); t.check(await names() === "Acme,Private,Work Two", `the picker has it at once: ${await names()}`);
+    await t.click('button[aria-label="Edit Private"]'); t.check(await t.page.locator(".profile input").nth(1).isDisabled(), "the Claude folder stays"); await t.page.locator(".profile input").first().fill("Home"); await t.click('#dialog button:text-is("Save")'); t.check(await names() === "Acme,Home,Work Two", "a new name is everywhere"); await quiet(t);
+    t.fx.fail("POST /api/profiles/remove", "Sessions of Acme are open here. Close them first."); await t.click('button[aria-label="Remove Acme"]'); await t.snap("asks"); await t.click("#dialog .primary"); await t.snap("not-removed"); t.fx.on.clear();
+    await t.click('button[aria-label="Remove Acme"]'); await t.click("#dialog .primary"); await t.snap("removed"); t.check(await names() === "Home,Work Two" && await t.page.locator("#profile-name").textContent() === "Home", "the page goes to a profile that is there");
+    t.fx.fail("GET /api/profiles", "No answer."); await t.go("#/settings/look"); await t.go("#/settings/profiles"); await t.snap("fails");
+  },
+  /** On a Mac there are no memory limits and no numbers, so nothing on the page speaks of them. */
+  async mac(t) {
+    const rows = () => t.page.locator(".setbody").textContent();
+    await t.go("#/settings/sessions"); t.check((await rows())!.includes("Memory for each session"), "on Linux the limit is there");
+    t.fx.measures = false; t.fx.health = null; await t.go("#/settings/sessions"); await t.page.reload(); await t.settle(600); await t.snap("sessions"); const text = (await rows())!;
+    t.check(!/Memory for each session|Protect the server/.test(text) && text.includes("Open sessions again after a restart"), `only what works on a Mac: ${text.slice(0, 200)}`);
+    await t.go("#/server"); await t.settle(300); t.check(!(await t.page.locator("#dialog[open]").count()), "the address of the Server panel opens nothing");
+    await t.key("Control+k"); await t.page.keyboard.type("memory"); t.check(!(await t.page.locator("#found").textContent())!.includes("Server"), "no Server in the palette"); await t.snap("palette");
+  },
+  async settings(t) {
+    const pick = async (group: string, name: string) => { await t.page.locator(`fieldset:has(legend:text-is("${group}")) label:has(span:text-is("${name}"))`).click(); await t.settle(250); };
+    await t.go(session(ID.idle)); await t.go("#/settings"); await t.snap("first"); await t.go("#/settings/look"); await t.snap("look");
+    for (const [group, name] of [["Theme", "Paper"], ["Main colour", "Purple"], ["Text font", "Inter"], ["Code font", "JetBrains Mono"], ["Text size", "Large"], ["Spacing", "Relaxed"], ["Added and removed lines", "Blue and orange"], ["Colour mark for each profile", "On"], ["Theme", "Black"]]) await pick(group, name);
+    await t.snap("other-look"); await t.page.evaluate(() => { document.querySelector(".setbody")!.scrollTop = 9999; }); await t.snap("other-look-end");
+    await t.go(session(ID.idle)); await t.snap("session-in-the-other-look"); await t.go(); await t.snap("list-in-the-other-look"); await t.go("#/settings/look"); await t.click('.setbody button:text-is("Reset look")'); await t.snap("reset"); await quiet(t);
+    await t.go("#/settings/start"); await t.snap("start"); await t.page.locator(".setbody select").nth(1).selectOption("opus"); await t.settle(); await t.page.locator(".setbody select").nth(3).selectOption("plan"); await t.settle(); await t.click(".setbody .choices button"); await t.snap("start-changed");
+    await t.page.locator(".setbody select").nth(0).selectOption("+"); await t.settle(); await t.snap("another-folder"); await t.page.locator("#dialog input").fill("~/dev/new/"); await t.click("#dialog .primary"); await t.snap("folder-saved"); await pick("Profile", "Private"); await t.snap("other-profile");
+    await t.go("#/settings/messages"); await t.snap("messages"); await pick("Speech to text", "Fast"); await pick("Tool steps", "Open"); await pick("The Run button asks first", "Always"); if (!t.phone) { await pick("Enter key", "Makes a new line"); } await t.snap("messages-changed"); await t.click('.setbody button:text-is("Edit for Private")'); await t.snap("prompts-of-private"); await shut(t);
+    await t.go("#/settings/notifications"); await t.snap("notifications"); await pick("Warn when this much of the 5-hour limit is used", "Never"); await t.click(".setbody .choices button"); await t.snap("quiet-hours"); await t.page.locator("input[type=time]").first().fill("07:00"); await t.settle(); await t.snap("same-times"); await quiet(t); await t.page.locator("input[type=time]").first().fill("21:30"); await t.settle(); await t.snap("other-times");
+    await t.go("#/settings/sessions"); await t.snap("sessions"); await t.click(".setbody .choices button"); await pick("Close a session that did nothing for", "6 hours"); t.fx.fail("POST /api/settings", "This value is not allowed.", 400); await pick("Show stopped sessions of the last", "3 days"); await t.snap("not-saved"); t.fx.on.clear(); await quiet(t);
+    await t.go("#/settings/security"); await t.snap("security"); await t.page.locator(".setbody input").nth(0).fill("old password"); await t.page.locator(".setbody input").nth(1).fill("new password"); await t.click(".setbody form .primary"); await t.snap("password-changed"); await quiet(t); await t.click('.setbody button:text-is("Log out all other devices")'); await t.snap("log-out-others"); await t.click("#dialog .primary"); await t.snap("others-logged-out"); await quiet(t);
+    t.fx.settings.days = 7; await t.settle(5100); await t.go("#/settings/sessions"); await t.snap("changed-on-another-device"); if (!t.phone) await t.key("Escape"); await t.snap("left");
+    t.fx.snapshot[ID.idle] = { items: [...data.items(), { kind: "tool", id: "t9", name: "Bash", summary: "ls", detail: "ls" }], meter: { ...data.meter, fiveHour: { used: 91, resets: "2026-12-23T12:00:00Z" } } }; await t.go(session(ID.idle)); await t.snap("steps-open"); if (!t.phone) { await type(t, box, "a"); await t.key("Enter"); await type(t, box, "b"); await t.snap("enter-makes-a-line"); await t.key("Control+Enter"); await t.snap("control-enter-sends"); }
+    await t.go(); await t.snap("home-with-the-settings"); await t.page.locator("#compose textarea").fill("Go"); await t.settle(); await t.click("#compose [type=submit]"); await t.snap("started-with-the-settings");
+    if (t.phone) { await t.page.locator("#profile").selectOption("settings"); await t.snap("from-the-profile-list"); await t.click(".setnav a:nth-child(3)"); await t.snap("a-section"); await t.click(".top .back"); await t.snap("back-to-all"); await t.click(".top .back"); await t.snap("back-to-the-list"); } else { await t.click("#gear"); await t.snap("gear"); await t.click(".top .shut"); await t.snap("closed"); }
+  },  async server(t) {
+    const full = (text: string, status: number) => t.fx.on.set("POST /api/sessions", () => { throw Object.assign(new Error(text), { status, full: true }); }), again = async () => { await t.page.locator("#compose textarea").fill("Go"); await t.settle(); await t.click("#compose [type=submit]"); await t.settle(); };
+    t.fx.health = data.health(); await t.go(); await t.snap("meter"); await t.click("#server"); await t.settle(300); await t.snap("panel");
+    if (!t.phone) { const b = (await t.page.locator(".chart svg").first().boundingBox())!; await t.page.mouse.move(b.x + b.width / 2, b.y + 30); await t.snap("chart-point"); }
+    await t.click(".server .chips label:nth-child(2)"); await t.settle(300); await t.snap("two-weeks"); await t.click(".server .numbers >> nth=0"); await t.snap("table");
+    await t.click('.server button:has-text("idle for over")'); await t.snap("close-idle-asks"); await t.click("#dialog .primary"); await t.settle(300); await t.snap("closed-idle"); await quiet(t);
+    await t.click('.server button:has-text("Show all")'); await t.click(".server details:last-of-type summary >> nth=-1"); await t.page.evaluate(() => { document.querySelector(".panel")!.scrollTop = 9999; }); await t.snap("left-over");
+    await t.click('.server button:has-text("End 2")'); await t.snap("end-asks"); await t.click("#dialog .primary"); await t.settle(300); await quiet(t);
+    await t.click('.server button:has-text("Measure")'); await t.settle(300); await t.page.evaluate(() => { document.querySelector(".panel")!.scrollTop = 9999; }); await t.snap("disk"); await t.click('.server button:text-is("Empty") >> nth=0'); await t.snap("empty-asks"); await shutAny(t);
+    t.fx.health = data.health("warn"); await t.settle(5100); await t.snap("low"); full("Ubuntu has 5.1 GB of 23 GB memory free.", 428); await again(); await t.snap("asks-first"); await t.key("Escape"); await t.snap("said-no");
+    await again(); t.fx.on.clear(); await t.click("#dialog .primary"); await t.settle(300); await t.snap("opened-anyway");
+    t.fx.health = data.health("critical"); full("The server has almost no memory left, so nothing new starts now.", 503); await t.settle(5100); await again(); await t.snap("refused"); await t.click("#dialog .primary"); await t.settle(300); await t.snap("what-to-close"); await shutAny(t); t.fx.on.clear();
+    t.fx.health = data.health("ok", { stale: 720 }); await t.settle(5100); await t.snap("recorder-stopped"); await t.go(session(ID.idle)); await t.snap("in-the-narrow-list");
+    t.fx.health = { ...data.health("critical"), waits: 3 }; await t.settle(5100); await t.snap("sessions-wait"); t.fx.health = null; await t.settle(5100); await t.snap("not-measured"); t.fx.health = data.health(); await t.go("#/server"); await t.settle(300); await t.snap("from-a-notification");
+  },
+  /** A diagram that Claude wrote is a picture. A worker draws it, in real time and not in the time of the test, so each step waits for it. */
+  async diagram(t) {
+    const say = (uuid: string, text: string): Item => ({ kind: "text", uuid, text }), send = async (...e: object[]) => { t.fx.send(ID.idle, ...e); await t.settle(); };
+    const drawn = (n: number) => t.page.waitForFunction((n) => document.querySelectorAll("#log .drawn img").length === n && !document.querySelector("#log .drawing"), n, { timeout: 15_000, polling: 50 });
+    const atEnd = () => t.page.evaluate(() => { const l = document.querySelector("#log")!; return l.scrollHeight - l.scrollTop - l.clientHeight < 2; });
+    t.fx.snapshot[ID.idle] = { items: [say("d1", `The page service sits in the middle.\n\n${data.flow}\n\nThe socket is the last step.`)] };
+    await t.go(session(ID.idle)); await drawn(1); await t.snap("one"); t.check(await atEnd(), "you stay at the end when the picture comes in");
+    const box = await t.page.locator(".diagram").evaluate((x) => [x.scrollWidth, x.clientWidth]); t.check(box[0] <= box[1], "the picture fits its block");
+    await t.click('.diagram .copy:has-text("Show text")'); await t.snap("as-text"); await t.click('.diagram .copy:has-text("Show picture")');
+    await t.click('.diagram .copy:has-text("Copy")'); t.check((await t.page.evaluate(() => navigator.clipboard.readText())).startsWith("flowchart TB"), "Copy gives the text");
+    const [file] = await Promise.all([t.phone ? null : t.page.waitForEvent("download"), t.phone ? null : t.click('.diagram .copy:has-text("Save")')]);
+    if (file) { const png = PNG.sync.read(readFileSync(await file.path())); t.check(file.suggestedFilename() === "diagram.png" && png.width > 800, `Save gives a sharp picture, not ${png.width} px`); }
+    // Large: all of it at first, then nearer, and Esc closes it.
+    await t.click(".drawn"); await t.snap("large"); const size = () => t.page.locator(".area img").evaluate((x) => x.getBoundingClientRect().width), percent = () => t.page.locator(".big small").textContent(), first = await size(), all = await percent();
+    await t.click('.big [aria-label="Larger"]'); await t.click('.big [aria-label="Larger"]'); await t.click('.big [aria-label="Larger"]'); t.check(await size() > first * 1.8, "Larger makes it larger"); await t.snap("nearer");
+    if (!t.phone) {
+      const area = t.page.locator(".big .area"), at = () => area.evaluate((x) => [x.scrollLeft, x.scrollTop, x.clientWidth]), box = (await area.boundingBox())!, [x, y] = [box.x + box.width / 2, box.y + box.height / 2], [left, top, wide] = await at();
+      await t.page.mouse.move(x, y); await t.page.mouse.down(); await t.page.mouse.move(x - 20, y - 60); const now = await at(); await t.page.mouse.up();
+      t.check(now[1] === top + 60 && now[0] >= left && now[2] === wide, `a drag moves the picture and changes nothing else: ${[left, top, wide]} to ${now}`);
+    }
+    await t.key("0"); t.check(await percent() === all, "0 shows all of it"); await t.key("Escape"); await t.settle(300); t.check(await t.page.locator("dialog[open]").count() === 0, "Esc closes it");
+    // While Claude writes: no picture before the block is complete, and no other picture after it.
+    const [start, rest] = [data.wideFlow.slice(0, 60), data.wideFlow.slice(60)];
+    await send({ type: "session", session: { ...t.fx.get(ID.idle), status: "busy" } }, { type: "delta", text: `The two servers:\n\n${start}` }); await t.snap("writing"); t.check(await t.page.locator("#partial .drawing").count() === 1 && !(await t.page.locator("#partial").innerText()).includes("flowchart"), "an unfinished diagram is no text");
+    await send({ type: "delta", text: `${rest}\n\nBoth read` }); await drawn(2); const src = () => t.page.locator(".drawn img").nth(1).getAttribute("src"), was = await src(); await t.snap("written");
+    await send({ type: "item", item: say("d2", `The two servers:\n\n${data.wideFlow}\n\nBoth read the cache.`) }); await drawn(2); t.check(await src() === was, "the finished message keeps the picture"); t.check(await atEnd(), "you stay at the end");
+    await send({ type: "item", item: say("d3", `A mistake:\n\n${data.brokenFlow}`) }); await t.page.waitForSelector(".diagram pre"); await t.snap("mistake"); t.check((await t.page.locator(".diagram").nth(2).innerText()).includes("never closed"), "a diagram with a mistake shows its text");
+    // A new look draws them again.
+    await t.page.evaluate(() => { document.documentElement.dataset.theme = "paper"; document.documentElement.dataset.scheme = document.documentElement.dataset.scheme === "dark" ? "light" : "dark"; });
+    await t.page.waitForFunction((was) => document.querySelectorAll<HTMLImageElement>(".drawn img")[1].src !== was, was, { polling: 50 }); await t.snap("other-look");
+  },
+  /** A plan to approve is Markdown with diagrams too, in the session and in the window over the list. */
+  async diagramPlan(t) {
+    const drawn = (where: string) => t.page.waitForSelector(`${where} .drawn img`, { timeout: 15_000 });
+    t.fx.snapshot[ID.plan] = { pending: [data.plan] }; t.fx.on.set(`GET /api/sessions/${ID.plan}/pending`, { pending: [data.plan] });
+    await t.go(session(ID.plan)); await drawn("#foot"); await t.snap("in-session"); t.check(!(await t.page.locator("#foot .ask").innerText()).includes("flowchart"), "a plan shows no diagram text");
+    await t.go("#/"); await t.settle(800); await t.page.locator(`${row(ID.plan)} button:text-is("Review")`).click(); await drawn("#dialog"); await t.snap("in-window");
+    await t.click("#dialog .drawn"); await t.settle(300); await t.snap("large"); await t.click('.big button:has-text("Back"), .big [aria-label="Back"]'); await drawn("#dialog"); t.check(await t.page.locator('#dialog button:text-is("Allow once")').count() === 1, "Back goes to the plan");
+  },
+  /** The other kinds of diagram, and one with colours of its own. */
+  async diagramKinds(t) {
+    for (const [name, text] of Object.entries(data.kinds)) {
+      t.fx.snapshot[ID.idle] = { items: [{ kind: "text", uuid: name, text }] };
+      await t.go("#/"); await t.go(session(ID.idle)); await t.page.waitForSelector(".drawn img, .diagram pre", { timeout: 15_000 }); t.check(await t.page.locator(".drawn img").count() === 1, `${name} is drawn`); await t.snap(name);
+    }
+  },
+};

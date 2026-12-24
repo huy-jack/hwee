@@ -1,0 +1,139 @@
+/** A small server with made-up answers. The test decides what it says and when, and it writes down every request. */
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import * as data from "./data.ts";
+
+export type Files = (path: string, req: IncomingMessage, res: ServerResponse) => boolean;
+type Answer = unknown | ((body: any, url: URL) => unknown);
+
+export class Fixture {
+  sessions = data.sessions();
+  others = data.others();
+  pins = [data.ID.pinned];
+  tells: string[] = [];
+  errors: string[] = [];
+  locked = false;
+  /** What the server keeps from the settings page. */
+  settings: any = { start: { acme: { folder: "", model: "", effort: "", mode: "", worktree: false }, "private": { folder: "", model: "", effort: "", mode: "", worktree: false } }, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, voice: "v3" };
+  prompts: Record<string, string[]> = { acme: ["Run the tests and fix what fails", "merge", "Explain this in simple words, with one example for each part"], "private": [] };
+  profiles: any[] = [{ id: "acme", name: "Acme", colour: "pink", first: "~/dev/acme/shop" }, { id: "private", name: "Private", colour: "teal", first: "~/dev" }];
+  details: any = { profiles: [
+    { id: "acme", name: "Acme", dir: "~/.claude-acme", normal: false, folders: ["~/dev/acme"], colour: "pink", keys: false, exists: true, login: "CLAUDE_CONFIG_DIR=~/.claude-acme claude auth login" },
+    { id: "private", name: "Private", dir: "~/.claude", normal: true, folders: [], colour: "teal", keys: false, exists: true, login: "claude auth login" }], found: ["~/.claude-client"] };
+  /** Memory and disk of the server. Null: nothing measures them, so the page shows nothing. */
+  health: any = null;
+  /** False: the computer is a Mac. */ measures = true;
+  /** What a session says when its page opens. */
+  snapshot: Record<string, object> = {};
+  /** Answers for one address, for example "POST /api/sessions". They win over the normal ones. */
+  on = new Map<string, Answer>();
+  log: string[] = [];
+  /** Requests that wait until `release`, so a test can look at "Loading…". */
+  hold: RegExp | null = null;
+  open = 0;
+  /** Everything that came in or went out, to see when the page is quiet. */
+  count = 0;
+  #held: (() => void)[] = [];
+  #streams = new Map<string, Set<ServerResponse>>();
+  #server: Server;
+  #files: Files;
+
+  constructor(files: Files) {
+    this.#files = files;
+    this.#server = createServer((req, res) => void this.#answer(req, res));
+  }
+  async start(port = 0) { await new Promise<void>((r) => this.#server.listen(port, "127.0.0.1", r)); return `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}`; }
+  stop() { this.drop(); this.#server.close(); this.#server.closeAllConnections(); }
+  send(id: string, ...events: object[]) { for (const s of this.#streams.get(id) ?? []) for (const e of events) s.write(`data: ${JSON.stringify(e)}\n\n`); }
+  /** The connection of each open session breaks. */
+  drop() { for (const set of this.#streams.values()) for (const s of set) s.destroy(); this.#streams.clear(); }
+  release() { this.hold = null; for (const go of this.#held.splice(0)) go(); }
+  /** An error answer for one address. */
+  fail(what: string, error: string, status = 409) { this.on.set(what, () => { throw Object.assign(new Error(error), { status }); }); }
+  get(id: string) { return [...this.sessions, ...this.others].find((s) => s.id === id)!; }
+
+  async #answer(req: IncomingMessage, res: ServerResponse) {
+    this.count++; res.on("finish", () => { this.count++; });
+    const url = new URL(req.url!, "http://x"), what = `${req.method} ${url.pathname}`;
+    if (this.#files(url.pathname, req, res)) return;
+    let body: any = null, chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const raw = Buffer.concat(chunks).toString();
+    if (raw) try { body = JSON.parse(raw); } catch { body = `${raw.length} bytes`; }
+    this.log.push(`${req.method} ${req.url}${raw ? ` ${JSON.stringify(body)}` : ""}`);
+    const json = (status: number, value: unknown) => res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
+    if (this.locked && url.pathname !== "/api/login") return json(401, { error: "Log in first." });
+    const stream = url.pathname.match(/^\/api\/sessions\/([^/]+)\/stream$/);
+    if (stream) {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+      const id = stream[1], set = this.#streams.get(id) ?? new Set(); this.#streams.set(id, set.add(res));
+      res.on("close", () => set.delete(res));
+      const s = this.get(id), full = s.control === "full";
+      res.write(`data: ${JSON.stringify({ type: "snapshot", session: s, items: data.items(), partial: "", pending: [], work: [], todos: [], ...(full ? { mode: "default", model: "default", effort: "", halted: null, init: null, meter: null } : {}), ...this.snapshot[id] })}\n\n`);
+      return;
+    }
+    const screen = url.pathname.match(/^\/api\/sessions\/([^/]+)\/screen$/);
+    if (screen) { // send to it with "screen <id>"
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" }).write(": open\n\n");
+      const id = `screen ${screen[1]}`, set = this.#streams.get(id) ?? new Set(); this.#streams.set(id, set.add(res));
+      res.on("close", () => set.delete(res));
+      return;
+    }
+    this.open++;
+    try {
+      if (this.hold?.test(`${req.method} ${req.url}`)) { this.open--; await new Promise<void>((r) => this.#held.push(r)); this.open++; }
+      const own = this.on.get(what), value = own === undefined ? this.#normal(what, url, body) : typeof own === "function" ? own(body, url) : own;
+      if (value === undefined) json(404, { error: "Not found." });
+      else if (Buffer.isBuffer(value)) res.writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=600" }).end(value);
+      else json(200, value);
+    } catch (e: any) { json(e.status ?? 500, { error: e.message, full: e.full }); }
+    finally { this.open--; }
+  }
+  #normal(what: string, url: URL, body: any): unknown {
+    const q = url.searchParams, profile = q.get("profile") ?? body?.profile;
+    switch (what) {
+      case "GET /api/sessions": { // a new device has no profile yet, and one can be removed: then it is the first one
+        const at = this.profiles.some((p) => p.id === profile) ? profile : this.profiles[0].id, own = at === "acme";
+        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], tells: this.tells, settings: this.settings, health: this.health, measures: this.measures };
+      }
+      case "GET /api/profiles": return this.details;
+      case "GET /api/profiles/check": return profile === "private" ? { ok: false, text: "Not logged in." } : { ok: true, text: "Logged in as me@example.com (max)" };
+      case "POST /api/profiles/save": {
+        const old = this.details.profiles.find((p: any) => p.id === body.id), id = body.id ?? body.name.toLowerCase(), one = { ...old, normal: false, exists: true, login: `CLAUDE_CONFIG_DIR=${body.dir} claude auth login`, colour: "blue", ...body, id };
+        this.details = { profiles: old ? this.details.profiles.map((p: any) => (p === old ? one : p)) : [...this.details.profiles, one], found: this.details.found.filter((f: string) => f !== body.dir) };
+        this.profiles = this.details.profiles.map((p: any) => ({ id: p.id, name: p.name, colour: p.colour, first: "~/dev" }));
+        return { id, profile: id, profiles: this.profiles };
+      }
+      case "POST /api/profiles/remove": this.profiles = this.profiles.filter((p) => p.id !== body.id); this.details = { ...this.details, profiles: this.details.profiles.filter((p: any) => p.id !== body.id) }; return { profiles: this.profiles };
+      case "GET /api/catalog": return data.catalog;
+      case "GET /api/files": return { files: q.get("docs") ? ["docs/notes.md", "README.md"].filter((f) => f.toLowerCase().includes(q.get("q")!.toLowerCase())) : ["src/", "src/total.ts", "a file.txt"].filter((f) => f.includes(q.get("q")!)) };
+      case "POST /api/files": return { path: `/home/me/.local/share/claude-dashboard/files/0a1b2c3d/${q.get("name")}` };
+      case "GET /api/exists": return { found: /^(~\/|src\/|docs\/|a file|README)/.test(q.get("name")!) };
+      case "GET /api/server": return { health: this.health, ...data.users };
+      case "GET /api/server/history": return { points: data.points(q.get("range")!) };
+      case "GET /api/usage": return data.uses;
+      case "GET /api/server/disk": case "POST /api/server/clean": return { places: data.places };
+      case "GET /api/version": return { id: "abc1234", date: "2026-12-20", started: data.NOW - 60 * 60_000 };
+      case "POST /api/settings": {
+        const s = this.settings;
+        this.settings = profile ? { ...s, start: { ...s.start, [profile]: { ...s.start[profile], [body.key]: body.value } } } : { ...s, [body.key]: body.value };
+        return { settings: this.settings };
+      }
+      case "GET /api/folder": return { git: q.get("cwd")!.includes("acme") };
+      case "GET /api/prompts": return { prompts: this.prompts[profile] };
+      case "POST /api/prompts/add": return { prompts: (this.prompts[profile] = [...this.prompts[profile], body.text]) };
+      case "POST /api/prompts/remove": return { prompts: (this.prompts[profile] = this.prompts[profile].filter((p) => p !== body.text)) };
+      case "GET /api/doc": return data.doc;
+      case "GET /api/image": return data.PNG;
+      case "GET /api/image/info": return { path: "/home/me/dev/shop/shots/new-page.png", size: 1_234_567, changed: data.NOW - 60 * 60_000, names: ["a.png", "new-page.png", "z.png"] };
+      case "GET /api/diff": return { text: data.diff, cut: q.get("path") === "src/total.ts" };
+      case "GET /api/pr/files": return { files: data.prFiles };
+      case "GET /api/search": return { sessions: data.found, more: false };
+      case "GET /api/push": return { key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" };
+    }
+    const m = what.match(/^(GET|POST) \/api\/sessions\/[^/]+\/(\w+)$/);
+    if (m?.[1] === "GET") return { pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: { prs: data.prs(), more: 2 }, search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
+    if (m) return m[2] === "copy" ? this.get(data.ID.idle) : {};
+    return what.startsWith("POST ") ? {} : undefined;
+  }
+}

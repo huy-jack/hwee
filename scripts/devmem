@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+"""devmem: memory report, recorder and orphan reaper for the computer that runs Hwee.
+
+  devmem                 report: totals, Claude sessions, dev stacks, orphans
+  devmem --json          the same as JSON, for the dashboard
+  devmem reap            dry run: list orphan processes and the MB they hold
+  devmem reap --apply    TERM, then KILL after 10 s, the orphans listed by `reap`
+  devmem reap --apply --pid N[,N]   same, limited to these PIDs (each must still qualify)
+  devmem record          loop forever, one sample every 15 s (systemd user service)
+  devmem history [H]     low-water marks from the recorder for the last H hours (default 24)
+
+Kill rule: only processes in a dev class (MCP server, browser, vite, uvicorn,
+arq, minio, pytest, playwright test) whose ancestor chain holds no live Claude
+process and no human shell (tty shell, tmux, sshd, vscode-server). A live
+session's tree is never touched. Sessions of the dashboard count as Claude too:
+they run the binary inside node_modules/@anthropic-ai/claude-agent-sdk-*.
+
+Lives in scripts/devmem. ~/.local/bin/devmem can be a link to it.
+"""
+import json, os, re, signal, subprocess, sys, time
+from collections import defaultdict
+
+STATE = os.path.expanduser("~/.local/state/devmem")
+CPU_STATE = os.path.join(STATE, "session-cpu.json")
+os.makedirs(STATE, exist_ok=True)
+HZ = os.sysconf("SC_CLK_TCK")
+PAGE_MB = os.sysconf("SC_PAGE_SIZE") / 1048576
+
+SERVER_MIN_AGE_S = 2 * 3600  # orphan dev server: reap only after 2 h
+TEST_MIN_AGE_S = 30 * 60  # orphan pytest / playwright test: reap after 30 min
+# Session tree CPU rate that counts as idle. Measured 2026-12-01: untouched
+# sessions 0.1-0.6 CPU-s/min, working sessions 11-45 CPU-s/min.
+IDLE_CPU_PER_MIN = 1.5
+WARN_AVAIL_PCT = 15  # recorder writes WARN below this MemAvailable %
+RECORD_EVERY_S = 15
+GROUPS_EVERY_S = 60
+HOST_EVERY_S = 300  # Windows memory, and both disks
+KEEP_DAYS = 14
+POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def procs():
+    out = {}
+    boot = time.time() - float(read("/proc/uptime").split()[0])
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        pid = int(d)
+        stat = read(f"/proc/{pid}/stat")
+        if not stat:
+            continue
+        rest = stat[stat.rfind(")") + 2 :].split()
+        args = read(f"/proc/{pid}/cmdline").replace("\0", " ").strip()
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            cwd = ""
+        out[pid] = dict(
+            pid=pid,
+            ppid=int(rest[1]),
+            tty=int(rest[4]),
+            cpu=(int(rest[11]) + int(rest[12])) / HZ,
+            age=time.time() - (boot + int(rest[19]) / HZ),
+            rss=int(rest[21]) * PAGE_MB,
+            args=args,
+            comm=stat[stat.find("(") + 1 : stat.rfind(")")],
+            cwd=cwd,
+        )
+    return out
+
+
+def is_claude(p):
+    a = p["args"]
+    return bool(
+        re.match(r"(claude|/\S+/\.local/(bin/claude|share/claude/versions/)|/\S+/@anthropic-ai/claude-agent-sdk[^/\s]*/claude(\s|$))", a)
+    )
+
+
+def is_human(p):
+    if p["comm"] in ("tmux: server", "tmux", "sshd", "sshd-session"):
+        return True
+    if ".vscode-server" in p["args"]:
+        return True
+    if p["comm"].startswith("containerd-shim") or p["comm"] in ("dockerd", "containerd"):
+        return True  # a container is started on purpose; never reap it
+    return p["comm"] in ("bash", "zsh", "fish", "sh") and p["tty"] != 0
+
+
+def dev_class(p):
+    a = p["args"]
+    if "claude-mem" in a or "worker-service" in a:
+        return None  # shared memory worker, not per session
+    if re.search(r"playwright-mcp|@playwright/mcp|run-test-mcp-server|mcp-server-", a):
+        return "mcp"
+    if "crashpad_handler" in a:
+        return None  # detaches to PID 1 by design while Chrome is alive; ~4 MB
+    if p["comm"] in ("chrome", "chrome-headless") or "chrome-headless-shell" in a:
+        return "browser"
+    if "vite" in a and "node" in a:
+        return "server"
+    if re.search(r"\b(uvicorn|arq)\b", a) or re.match(r"\S*minio\b", a):
+        return "server"
+    if re.search(r"\bpytest\b|@playwright/test|playwright test", a):
+        return "test"
+    return None
+
+
+def classify(pid, P):
+    """dev_class, but a multiprocessing child (uvicorn reload worker, pytest
+    worker) takes its parent's class and is never a reap root of its own."""
+    p = P[pid]
+    if "multiprocessing.spawn" in p["args"] or "multiprocessing.forkserver" in p["args"]:
+        par = P.get(p["ppid"])
+        return (dev_class(par) if par else None), False
+    return dev_class(p), True
+
+
+def owner(pid, P):
+    """Return ('session', pid) | ('human', pid) | ('orphan', 0)."""
+    seen = 0
+    cur = P.get(pid, {}).get("ppid", 0)
+    while cur > 1 and cur in P and seen < 64:
+        p = P[cur]
+        if is_claude(p):
+            return ("session", cur)
+        if is_human(p):
+            return ("human", cur)
+        cur = p["ppid"]
+        seen += 1
+    return ("orphan", 0)
+
+
+def children(P):
+    k = defaultdict(list)
+    for pid, p in P.items():
+        k[p["ppid"]].append(pid)
+    return k
+
+
+def tree(root, kids, P=None):
+    """root and its descendants; with P, stop at the Claude daemon and job hosts
+    so a CLI that spawned the daemon is not charged for every background job."""
+    out, st = [], [root]
+    while st:
+        x = st.pop()
+        out.append(x)
+        for c in kids.get(x, []):
+            a = P[c]["args"] if P else ""
+            if P and is_claude(P[c]) and (" daemon " in a + " " or "bg-pty-host" in a):
+                continue
+            st.append(c)
+    return out
+
+
+def where(p):
+    m = re.search(r"worktrees/([\w.-]+)", p["cwd"] + " " + p["args"])
+    if m:
+        return m.group(1)
+    return p["cwd"].replace(os.path.expanduser("~"), "~") or "?"
+
+
+def sessions(P):
+    """Top-level Claude processes: interactive CLIs and background jobs."""
+    kids = children(P)
+    out = []
+    for pid, p in P.items():
+        if not is_claude(p) or "bg-pty-host" in p["args"] or " daemon " in p["args"] + " ":
+            continue
+        par = P.get(p["ppid"])
+        if par and is_claude(par) and "bg-pty-host" not in par["args"]:
+            continue  # a child of another Claude process (subagent etc.)
+        t = tree(pid, kids, P)
+        out.append(
+            dict(
+                pid=pid,
+                kind="job" if "bg-spare" in p["args"] else "cli",
+                where=where(p),
+                age=p["age"],
+                mb=sum(P[x]["rss"] for x in t),
+                cpu=sum(P[x]["cpu"] for x in t),
+                idle_spare="bg-spare" in p["args"] and "/spare" in p["cwd"],
+            )
+        )
+    return out
+
+
+def meminfo():
+    m = {}
+    for line in read("/proc/meminfo").splitlines():
+        k, v = line.split(":")
+        m[k] = int(v.split()[0]) / 1024
+    psi = {}
+    for line in read("/proc/pressure/memory").splitlines():
+        kind, *kv = line.split()
+        psi[kind] = float(dict(x.split("=") for x in kv)["avg10"])
+    return m, psi
+
+
+def fmt_age(s):
+    s = int(s)
+    return f"{s // 86400}d{s % 86400 // 3600}h" if s >= 86400 else f"{s // 3600}h{s % 3600 // 60:02d}m"
+
+
+def idle_map(sess):
+    """Seconds each session has been idle, from CPU deltas saved by reap runs."""
+    try:
+        old = json.load(open(CPU_STATE))
+    except (OSError, ValueError):
+        old = {}
+    now, new, idle = time.time(), {}, {}
+    for s in sess:
+        prev = old.get(str(s["pid"]))
+        since = now
+        if prev and "t" in prev:
+            delta, mins = s["cpu"] - prev["cpu"], max((now - prev["t"]) / 60, 0.1)
+            # a negative delta means a child (pytest, vite) exited: that is activity
+            if 0 <= delta and delta / mins < IDLE_CPU_PER_MIN:
+                since = prev["since"]
+        new[str(s["pid"])] = dict(cpu=s["cpu"], since=since, t=now)
+        idle[s["pid"]] = now - since
+    return new, idle
+
+
+def orphans(P, only=None):
+    out = []
+    for pid, p in P.items():
+        if only is not None and pid not in only:
+            continue
+        c, root = classify(pid, P)
+        if not c or not root or owner(pid, P)[0] != "orphan":
+            continue
+        if c == "server" and p["age"] < SERVER_MIN_AGE_S:
+            continue
+        if c == "test" and p["age"] < TEST_MIN_AGE_S:
+            continue
+        out.append(dict(pid=pid, cls=c, where=where(p), age=p["age"], mb=p["rss"], args=p["args"][:90]))
+    return out
+
+
+def stacks_of(P):
+    stacks = defaultdict(lambda: [0.0, 0, set()])
+    for pid, p in P.items():
+        c = classify(pid, P)[0]
+        if c in ("server", "test", "browser"):
+            k = (where(p), c, owner(pid, P)[0])
+            stacks[k][0] += p["rss"]
+            stacks[k][1] += 1
+            stacks[k][2].update(re.findall(r"--port[ =](\d+)", p["args"]))
+    return sorted(stacks.items(), key=lambda x: -x[1][0])
+
+
+def saved_idle():
+    try:
+        return json.load(open(CPU_STATE))
+    except (OSError, ValueError):
+        return {}
+
+
+def report_json():
+    P, now, saved = procs(), time.time(), saved_idle()
+    sess = sorted(sessions(P), key=lambda s: -s["mb"])
+    open_in = {s["where"] for s in sess}
+    print(json.dumps(dict(
+        sessions=[
+            dict(pid=s["pid"], kind=s["kind"], where=s["where"], mb=round(s["mb"]), age=round(s["age"]), spare=s["idle_spare"],
+                 idle=round(now - saved[str(s["pid"])]["since"]) if str(s["pid"]) in saved else None)
+            for s in sess
+        ],
+        stacks=[dict(where=w, cls=c, owner=o, mb=round(mb), count=n, ports=sorted(ports)) for (w, c, o), (mb, n, ports) in stacks_of(P)],
+        # near: a session in the same folder may still use it, because a detached browser has no parent either.
+        # An MCP server talks to its parent only, so without one it is of no use.
+        orphans=[dict(pid=o["pid"], cls=o["cls"], where=o["where"], mb=round(o["mb"]), age=round(o["age"]), args=o["args"], near=o["cls"] != "mcp" and o["where"] in open_in) for o in orphans(P)],
+    )))
+
+
+def report():
+    P = procs()
+    m, psi = meminfo()
+    tot, avail = m["MemTotal"], m["MemAvailable"]
+    swap_used = m["SwapTotal"] - m["SwapFree"]
+    print(
+        f"MEM  {tot - avail:,.0f} of {tot:,.0f} MB used, {avail:,.0f} MB available ({100 * avail / tot:.0f}%)"
+        f"  swap used {swap_used:,.0f} MB  PSI full avg10 {psi.get('full', 0):.1f}"
+    )
+    sess = sorted(sessions(P), key=lambda s: -s["mb"])
+    saved = saved_idle()
+    print(f"\nCLAUDE SESSIONS  {len(sess)} open, {sum(s['mb'] for s in sess):,.0f} MB with their MCP servers and stacks")
+    print(f"  {'MB':>6}  {'kind':4}  {'age':>6}  {'idle':>6}  where")
+    for s in sess:
+        prev = saved.get(str(s["pid"]))
+        idle = fmt_age(time.time() - prev["since"]) if prev else "?"
+        tag = "  (idle spare)" if s["idle_spare"] else ""
+        print(f"  {s['mb']:6,.0f}  {s['kind']:4}  {fmt_age(s['age']):>6}  {idle:>6}  {s['where']}{tag}")
+    print("\nDEV STACKS (vite/uvicorn/arq/minio, tests, browsers)")
+    for (w, c, o), (mb, n, ports) in stacks_of(P):
+        port = ",".join(sorted(ports))
+        print(f"  {mb:6,.0f}  {c:7} {n:3} procs  {w}  {('ports ' + port) if port else ''}  [{o}]")
+    orph = orphans(P)
+    print(f"\nORPHANS  {len(orph)} reapable, {sum(o['mb'] for o in orph):,.0f} MB   (devmem reap --apply)")
+    for o in orph:
+        print(f"  {o['mb']:6,.0f}  {o['cls']:7} {fmt_age(o['age']):>6}  {o['where']}  {o['args']}")
+
+
+def reap(apply, only=None):
+    P = procs()
+    sess = sessions(P)
+    if only is None:  # a run for some PIDs must not reset the idle clock
+        new, idle = idle_map(sess)
+        with open(CPU_STATE, "w") as f:
+            json.dump(new, f)
+    else:
+        idle = {s["pid"]: 0 for s in sess}
+    orph = orphans(P, only)
+    mb = sum(o["mb"] for o in orph)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+    mode = "APPLY" if apply else "DRY"
+    lines = [f"{stamp} {mode} orphans={len(orph)} mb={mb:.0f}"]
+    lines += [f"{stamp} {mode}   pid={o['pid']} {o['cls']} {o['mb']:.0f}MB age={fmt_age(o['age'])} {o['where']} {o['args']}" for o in orph]
+    long_idle = [s for s in sess if idle[s["pid"]] >= 4 * 3600]
+    if long_idle:
+        lines.append(
+            f"{stamp} IDLE sessions>=4h: {len(long_idle)}, {sum(s['mb'] for s in long_idle):.0f} MB: "
+            + ", ".join(f"{s['where']}({s['mb']:.0f}MB)" for s in long_idle)
+        )
+    with open(os.path.join(STATE, "reap.log"), "a") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    if not apply or not orph:
+        return
+    for o in orph:
+        try:
+            os.kill(o["pid"], signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    time.sleep(10)
+    for o in orph:
+        try:
+            os.kill(o["pid"], signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def groups(P):
+    g = defaultdict(float)
+    for pid, p in P.items():
+        c = dev_class(p)
+        if c:
+            g[c] += p["rss"]
+        elif is_claude(p):
+            g["claude"] += p["rss"]
+        elif "postgres" in p["args"]:
+            g["postgres"] += p["rss"]
+        elif ".vscode-server" in p["args"]:
+            g["vscode"] += p["rss"]
+        else:
+            g["other"] += p["rss"]
+    return {k: round(v) for k, v in g.items()}
+
+
+def disk():
+    """Free space as Ubuntu sees it. The Windows drive under it can be smaller: see host_disk_free_mb."""
+    v = os.statvfs("/")
+    return dict(disk_free_mb=round(v.f_bavail * v.f_frsize / 1048576), disk_total_mb=round(v.f_blocks * v.f_frsize / 1048576))
+
+
+def host():
+    try:
+        r = subprocess.run(
+            [POWERSHELL, "-NoProfile", "-Command",
+             "$o=Get-CimInstance Win32_OperatingSystem; $v=@(Get-ChildItem \"$env:LOCALAPPDATA\\wsl\\*\\ext4.vhdx\" -ErrorAction SilentlyContinue);"
+             "$size=if($v.Count -eq 1){$v[0].Length}else{0};"  # with two Linux systems, it is not known which file is this one
+             "\"$($o.FreePhysicalMemory) $($o.TotalVirtualMemorySize) $($o.FreeVirtualMemory) $($o.TotalVisibleMemorySize) $((Get-PSDrive C).Free) $size\""],
+            capture_output=True, text=True, timeout=30,
+        )
+        free, vtot, vfree, ram, cfree, vhdx = (int(x) / 1024 for x in r.stdout.split())
+        out = dict(host_free_mb=round(free), host_commit_mb=round(vtot - vfree), host_commit_limit_mb=round(vtot), host_total_mb=round(ram),
+                   host_disk_free_mb=round(cfree / 1024))
+        return {**out, "host_vhdx_mb": round(vhdx / 1024)} if vhdx else out
+    except Exception:
+        return {}
+
+
+def record():
+    last_groups = last_host = 0
+    while True:
+        now = time.time()
+        m, psi = meminfo()
+        row = dict(
+            t=time.strftime("%Y-%m-%dT%H:%M:%S"),
+            avail_mb=round(m["MemAvailable"]),
+            total_mb=round(m["MemTotal"]),
+            swap_used_mb=round(m["SwapTotal"] - m["SwapFree"]),
+            swap_total_mb=round(m["SwapTotal"]),
+            commit_mb=round(m["Committed_AS"]),
+            psi_some=psi.get("some", 0),
+            psi_full=psi.get("full", 0),
+        )
+        if now - last_host >= HOST_EVERY_S:
+            last_host = now
+            row.update(disk())
+            row.update(host())
+        if now - last_groups >= GROUPS_EVERY_S:
+            P = procs()
+            row["groups_mb"] = groups(P)
+            row["sessions"] = len(sessions(P))
+            last_groups = now
+        if 100 * m["MemAvailable"] / m["MemTotal"] < WARN_AVAIL_PCT:
+            row["warn"] = "low MemAvailable"
+            subprocess.run(["logger", "-t", "devmem", f"WARN MemAvailable {row['avail_mb']} MB"])
+        path = os.path.join(STATE, f"record-{time.strftime('%Y-%m-%d')}.jsonl")
+        with open(path, "a") as f:
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        for name in os.listdir(STATE):
+            fp = os.path.join(STATE, name)
+            if name.startswith("record-") and now - os.path.getmtime(fp) > KEEP_DAYS * 86400:
+                os.remove(fp)
+        time.sleep(RECORD_EVERY_S)
+
+
+def history(hours):
+    cutoff = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - hours * 3600))
+    rows = []
+    for name in sorted(os.listdir(STATE)):
+        if name.startswith("record-"):
+            for line in open(os.path.join(STATE, name)):
+                r = json.loads(line)
+                if r["t"] >= cutoff:
+                    rows.append(r)
+    if not rows:
+        print("no samples yet")
+        return
+    lo = min(rows, key=lambda r: r["avail_mb"])
+    hi_swap = max(rows, key=lambda r: r["swap_used_mb"])
+    hosts = [r for r in rows if "host_free_mb" in r]
+    print(f"{len(rows)} samples since {rows[0]['t']}")
+    print(f"lowest MemAvailable  {lo['avail_mb']:,} MB at {lo['t']}  groups {lo.get('groups_mb', '')}")
+    print(f"highest swap used    {hi_swap['swap_used_mb']:,} MB at {hi_swap['t']}")
+    print(f"highest PSI full     {max(r['psi_full'] for r in rows):.1f}")
+    if hosts:
+        h = min(hosts, key=lambda r: r["host_free_mb"])
+        print(f"lowest Windows free  {h['host_free_mb']:,} MB at {h['t']}  commit {h['host_commit_mb']:,}/{h['host_commit_limit_mb']:,} MB")
+    print(f"WARN samples         {sum(1 for r in rows if 'warn' in r)}")
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "report"
+    if cmd == "--json":
+        report_json()
+    elif cmd == "report":
+        report()
+    elif cmd == "reap":
+        only = {int(n) for n in sys.argv[sys.argv.index("--pid") + 1].split(",")} if "--pid" in sys.argv else None
+        reap("--apply" in sys.argv, only)
+    elif cmd == "record":
+        record()
+    elif cmd == "history":
+        history(float(sys.argv[2]) if len(sys.argv) > 2 else 24)
+    else:
+        print(__doc__)
+        sys.exit(2)

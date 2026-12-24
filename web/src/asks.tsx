@@ -1,0 +1,71 @@
+import { useLayoutEffect, useRef } from "react";
+import { attempt, call, refreshList } from "./api.ts";
+import { browserPanel, freeBrowser } from "./browser.tsx";
+import { KEY, shortPath, toolName } from "./lib.ts";
+import { askMoved } from "./shortcuts.tsx";
+import { Icon } from "./icons.tsx";
+import { Markdown } from "./markdown.tsx";
+import { toast, useApp } from "./state.ts";
+import type { Ask, Halted, Pending, Session } from "./types.ts";
+import { closeDialog, panel, Soft } from "./ui.tsx";
+
+export function DiffView({ diff }: { diff: string }) {
+  return <pre className="diff">{diff.split("\n").map((l, i) => <span key={i} className={l[0] === "+" ? "add" : l[0] === "-" ? "del" : undefined}>{`${l}\n`}</span>)}</pre>;
+}
+type Answer = { decision: "allow" | "deny" | "always"; reason?: string; answers?: Record<string, string> };
+type Reply = (button: HTMLButtonElement, answer: Answer) => void;
+/** `after` runs when the answer is in, or when somebody else already answered. */
+export function AskCard({ p, id, after }: { p: Pending; id: string; after?: () => Promise<void> }) {
+  const reason = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => { askMoved(); return askMoved; }, []);
+  const reply: Reply = (button, answer) => void attempt(button, async () => { try { await call(`/api/sessions/${id}/answer`, { requestId: p.requestId, ...answer }); } finally { await after?.(); } });
+  if (p.tool === "AskUserQuestion") return <QuestionCard id={p.requestId} of={id} questions={p.input.questions as Question[]} reply={reply} />;
+  const i = p.input as { command?: string; plan?: string; description?: string; file_path?: string };
+  return <section className="ask" data-request={p.requestId}><h3>{`Allow ${toolName(p.tool)}?`}</h3>{(i.description || i.file_path) && <p>{i.description ?? shortPath(i.file_path!)}</p>}
+    {p.diff ? <DiffView diff={p.diff} /> : i.plan ? <Markdown text={i.plan} /> : <pre>{i.command ?? JSON.stringify(i, null, 2)}</pre>}
+    <input ref={reason} placeholder="Reason, if you deny (optional)" aria-label="Reason for denying" />
+    <div className="actions"><button className="btn bad" title={`Deny (${KEY}Backspace)`} onClick={(e) => reply(e.currentTarget, { decision: "deny", reason: reason.current!.value })}>Deny</button><button className="btn primary" title={`Allow once (${KEY}Enter)`} onClick={(e) => reply(e.currentTarget, { decision: "allow" })}>Allow once</button></div>
+    {p.always.length > 0 && <button className="btn wide" onClick={(e) => reply(e.currentTarget, { decision: "always" })}>Always allow in this session<small>{p.always.join("\n")}</small></button>}
+  </section>;
+}
+type Question = { question: string; multiSelect?: boolean; options: { label: string; description: string }[] };
+function QuestionCard({ id, of, questions, reply }: { id: string; /** The session. */ of: string; questions: Question[]; reply: Reply }) {
+  const send = useRef<HTMLButtonElement>(null), browsing = useApp((s) => s.view?.id === of && s.sessions.some((x) => x.id === of && x.browsing));
+  /** Your answer means that Claude goes on, so it gets the browser back first. */
+  const answer: Reply = async (button, a) => { if (await attempt(button, () => freeBrowser(of))) reply(button, a); };
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    const answers = Object.fromEntries(questions.map((q, n) => [q.question, String(data.get(`other${n}`)).trim() || data.getAll(`q${n}`).join(", ")]));
+    const open = questions.findIndex((q) => !answers[q.question]);
+    if (open >= 0) { e.currentTarget.querySelectorAll("fieldset")[open].querySelector("input")!.focus(); return toast("Answer every question, or press Skip."); }
+    void answer(send.current!, { decision: "allow", answers });
+  };
+  return <form className="ask" data-request={id} onSubmit={submit}>
+    {browsing && <button className="btn tobrowser" type="button" onClick={browserPanel}><Icon name="web" />Open Claude's browser</button>}
+    {questions.map((q, n) => <fieldset key={n}><legend>{q.question}</legend>
+      {q.options.map((o) => <label key={o.label} className="choice"><input type={q.multiSelect ? "checkbox" : "radio"} name={`q${n}`} value={o.label} /><span>{o.label}<small>{o.description}</small></span></label>)}
+      <input name={`other${n}`} placeholder="Or write your own answer" aria-label={`Own answer: ${q.question}`} /></fieldset>)}
+    <div className="actions"><button className="btn" type="button" onClick={(e) => void answer(e.currentTarget, { decision: "deny", reason: "The user skipped the question." })}>Skip</button><button ref={send} className="btn primary" type="submit">Send answers</button></div>
+  </form>;
+}
+/** The full request over the list, so you can answer it and stay here. */
+export async function askPanel(s: Session): Promise<void> {
+  const { pending } = await call<{ pending: Pending[] }>(`/api/sessions/${s.id}/pending`);
+  if (!pending.length) { closeDialog(); void refreshList(); return; }
+  panel(s.title, <><a className="soft toit" href={`#/s/${s.profile}/${s.id}`}>Open the session</a><AskCard key={pending[0].requestId} p={pending[0]} id={s.id} after={() => askPanel(s)} /></>);
+}
+
+/** Claude goes on only when you say so: a command can have run before the restart. */
+export function HaltedButtons({ id, ready = () => true }: { id: string; ready?: () => boolean }) {
+  const act = (what: "leave" | "continue") => (e: React.MouseEvent<HTMLButtonElement>) => { if (ready()) void attempt(e.currentTarget, async () => { try { await call(`/api/sessions/${id}/${what}`, {}); } finally { await refreshList(); } }); };
+  return <><button className="btn" type="button" onClick={act("leave")}>Not now</button><button className="btn primary" type="button" onClick={act("continue")}>Continue</button></>;
+}
+export function HaltedCard({ of: { unsent }, id }: { of: NonNullable<Halted>; id: string }) {
+  return <section className="ask"><h3>Stopped by a restart</h3><p>The dashboard restarted while Claude was working. With Continue, Claude first checks what is done, then goes on.</p>
+    {unsent.length > 0 && <><Soft>Continue also sends what Claude had not read yet:</Soft><pre>{unsent.join("\n\n")}</pre></>}
+    <div className="actions"><HaltedButtons id={id} /></div></section>;
+}
+
+const ASKS: Record<string, string> = { Bash: "Asks to run a command", Edit: "Asks to edit a file", Write: "Asks to write a file", ExitPlanMode: "Has a plan for you to approve", AskUserQuestion: "Has a question" };
+export const askLine = (ask: Ask) => `${ASKS[ask.tool] ?? `Asks to use ${toolName(ask.tool)}`}${ask.more ? `, and ${ask.more} more` : ""}`;

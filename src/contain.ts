@@ -1,0 +1,84 @@
+import { execFile, spawn, type ChildProcess, type StdioOptions } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { promisify } from "node:util";
+import { LINUX } from "./paths.ts";
+import { DIR, readState } from "./state.ts";
+
+/*
+ * Each session runs in its own memory group (a systemd scope). When one session takes too
+ * much, its largest process ends. The dashboard and the other sessions are in other groups, so they go on.
+ * There is no MemoryHigh (a limit that only slows down): tried on 23 December 2026, a test that needed too much then
+ * hung without an end and without a message. With MemoryMax alone it ended in a second.
+ * A Mac has no such groups, so there every session runs without a limit.
+ */
+const run = promisify(execFile);
+// The port and the state folder are in the name: a second copy of this app must never end the sessions of the first one.
+const NAME = `dashboard-${process.env.DASHBOARD_PORT ?? 5197}-${createHash("sha256").update(DIR).digest("hex").slice(0, 6)}-session-`;
+/** All sessions together. Its limit is in units/dashboard.slice. */
+const SLICE = "dashboard.slice";
+/** In GB, for each session. 0 is no limit. */
+export const SESSION_MEMORY = [0, 4, 6, 8, 12];
+/** The page service writes the settings, so here the file is read again for each session. */
+function limitNow(): number { const { sessionMemory: gb } = readState<{ sessionMemory: number }>("settings.json", { sessionMemory: 6 }); return SESSION_MEMORY.includes(gb) ? gb : 6; }
+/** systemd gives this number only to the process it started itself, so a test copy inside a session does not count. */
+const SERVICE = process.env.SYSTEMD_EXEC_PID === String(process.pid) ? (readFileSync("/proc/self/cgroup", "utf8").trim().match(/[^/]+\.service$/)?.[0] ?? "") : "";
+/** Linux ends the highest number first when the whole computer has no memory left. The service itself has 100. */
+const KILL_FIRST = "300";
+const SWAP_MB = 1024;
+let ready = false;
+
+/** Ends what an earlier start left, so no two processes work on one conversation. Must finish before sessions open again. */
+export async function prepareGroups(): Promise<void> {
+  if (process.env.DASHBOARD_NO_GROUPS || !LINUX) return;
+  try {
+    await run("systemctl", ["--user", "stop", `${NAME}*.scope`], { timeout: 30_000 });
+    await run(...inGroup("true", [], 1), { timeout: 10_000 });
+    ready = true;
+  } catch (e) { console.error(`Sessions run without a memory limit: ${(e as Error).message.split("\n")[0]}`); }
+}
+/** The command that starts a program inside its own group. systemd-run and choom replace themselves, so the process id, the pipes and signals stay those of the program. */
+export function inGroup(command: string, args: string[], limitGb: number, name = randomBytes(6).toString("hex")): [string, string[]] {
+  return ["systemd-run", [
+    "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--description=A dashboard session", `--slice=${SLICE}`, `--unit=${NAME}${name}`,
+    "-p", `MemoryMax=${limitGb}G`, "-p", `MemorySwapMax=${SWAP_MB}M`,
+    "-p", "OOMPolicy=continue", "-p", "TimeoutStopSec=10", // one process ends, not the session
+    // Stops with the service, but after it: it first saves which sessions were open and busy.
+    ...(SERVICE ? ["-p", `PartOf=${SERVICE}`, "-p", `Before=${SERVICE}`] : []),
+    "--", "choom", "-n", KILL_FIRST, "--", command, ...args]];
+}
+export function start(command: string, args: string[], o: { cwd?: string; env: NodeJS.ProcessEnv; stdio: StdioOptions; signal?: AbortSignal; detached?: boolean }): { child: ChildProcess; /** 0 is no limit. */ limitGb: number } {
+  const limitGb = ready ? limitNow() : 0, [c, a] = limitGb ? inGroup(command, args, limitGb) : [command, args];
+  return { child: spawn(c, a, o), limitGb };
+}
+
+export type GroupState = { mb: number; /** How many processes Linux ended here, for any reason: this group was full, all sessions together were, or the computer. */ ended: number; /** How often this group itself was full. */ full: number };
+/** Null when the process is not in a group of its own, or is gone. */
+export function groupState(pid: number | undefined): GroupState | null {
+  try {
+    const path = readFileSync(`/proc/${pid}/cgroup`, "utf8").trim().slice(3);
+    if (!path.includes(`/${NAME}`)) return null;
+    const read = (name: string) => readFileSync(`/sys/fs/cgroup${path}/${name}`, "utf8"), field = (text: string, key: string) => Number(text.match(new RegExp(`^${key} (\\d+)$`, "m"))?.[1] ?? 0);
+    // Files that Linux keeps in memory are left out: it gives them back when somebody needs the room.
+    const events = read("memory.events");
+    return { mb: Math.round((field(read("memory.stat"), "anon") + Number(read("memory.swap.current"))) / 1_048_576), ended: field(events, "oom_kill"), full: field(events, "oom") };
+  } catch { return null; }
+}
+
+/** What the conversation says when Linux ended a command there. */
+export const endedText = (own: boolean, limitGb: number) => `A command of this session was stopped, because ${own ? `the session used all of its ${limitGb} GB of memory` : "all sessions together used too much memory. This one was not over its own limit"}. Claude goes on.`;
+
+/** Under 15% free, as in health.ts. Read here directly, so the session service does not load that file: each change in it would then stop your sessions at an update. */
+export function isTight(meminfo: string): boolean {
+  const kb = (key: string) => Number(meminfo.match(new RegExp(`^${key}:\\s+(\\d+)`, "m"))?.[1] ?? 0), total = kb("MemTotal");
+  return total > 0 && kb("MemAvailable") / total < 0.15;
+}
+let holds = false;
+/** Sessions wait for memory at this moment. */
+export const isWaiting = () => holds;
+/** Waits while the computer has almost no memory. Your own click still opens a session. */
+export async function room(): Promise<void> {
+  const tight = () => LINUX && readState("settings.json", { guard: true }).guard !== false && isTight(readFileSync("/proc/meminfo", "utf8"));
+  if (tight()) console.error("Almost no memory is free, so the other sessions wait before they open again.");
+  while ((holds = tight())) await new Promise((r) => setTimeout(r, 5_000));
+}

@@ -1,0 +1,348 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { execFileSync } from "node:child_process";
+import { basename, dirname, join, resolve } from "node:path";
+import { showScreen, touchScreen, withBrowsers } from "./src/browser.ts";
+import { clearLogins, closeBrowser, closeQuiet, sweepUnused } from "./src/tidy.ts";
+import { earlier } from "./src/earlier.ts";
+import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
+import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
+import { withWaits, admission, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
+import { closeUnused, forward, openSessions } from "./src/link.ts";
+import { listAll, prLinks, transcripts } from "./src/list.ts";
+import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
+import { pins, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
+import { findProfile, gitTop, HOME, profileIds, profiles, wrongFolder } from "./src/profile.ts";
+import { LINUX } from "./src/paths.ts";
+import { checkProfile, details, removeProfile, saveProfile, shown } from "./src/profiles.ts";
+import { addPrompt, removePrompt, savedPrompts } from "./src/prompts.ts";
+import { addDevice, findDevice, keepDevice, parseDevice, publicKey, removeDevice, send, watch } from "./src/push.ts";
+import { describe } from "./src/sessions.ts";
+import { change, settings } from "./src/settings.ts";
+import { BUILD } from "./src/part.ts";
+import { DIR } from "./src/state.ts";
+import { readPage, sendFile } from "./src/static.ts";
+import { findTranscript } from "./src/transcript.ts";
+import { tokenUse } from "./src/tokens.ts";
+import { whoUses } from "./src/usage.ts";
+import { hear, isAwake, NO_MODEL, readSound, wake } from "./src/voice.ts";
+import { voiceFiles, type Voice } from "./src/voices.ts";
+import { prLink, readChanges, readDiff, readPr, readPrFiles, trace } from "./src/work.ts";
+
+const HOST = process.env.DASHBOARD_HOST ?? "127.0.0.1";
+const PORT = Number(process.env.DASHBOARD_PORT ?? 5197);
+const TOKEN_FILE = process.env.DASHBOARD_TOKEN_FILE ?? join(DIR, "token");
+if (HOST === "0.0.0.0" || HOST === "::") throw new Error("Refusing to listen on every network: this server can run commands. Use 127.0.0.1, or the address of a private network such as Tailscale.");
+
+if (!existsSync(TOKEN_FILE)) {
+  mkdirSync(dirname(TOKEN_FILE), { recursive: true, mode: 0o700 });
+  writeFileSync(TOKEN_FILE, `${randomBytes(24).toString("base64url")}\n`, { mode: 0o600 });
+}
+let TOKEN = readFileSync(TOKEN_FILE, "utf8").trim(); // "Log out all other devices" makes a new one
+if (TOKEN.length < 24) throw new Error(`The token in ${TOKEN_FILE} is too short.`);
+const sha = (s: string) => createHash("sha256").update(s).digest();
+const isToken = (s: string) => timingSafeEqual(sha(s), sha(TOKEN));
+// People log in with the password. The token then only fills the cookie, so a short password cannot be guessed there.
+const PASSWORD_FILE = process.env.DASHBOARD_PASSWORD_FILE ?? join(DIR, "password");
+const passwordTime = () => (existsSync(PASSWORD_FILE) ? statSync(PASSWORD_FILE).mtimeMs : 0);
+let tries = new TryLimit(), triesFor = passwordTime();
+const canLogIn = (s: string) => (existsSync(PASSWORD_FILE) ? isPassword(s, readFileSync(PASSWORD_FILE, "utf8")) : isToken(s.trim()));
+
+const logIn = (res: ServerResponse) => res.setHeader("set-cookie", `dash=${TOKEN}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${90 * 86_400}`);
+/** The wrong tries of the login screen and of "Change password" count together. */
+function checkPassword(value: unknown): void {
+  // Who can write that file already controls this computer, so a new password also ends the wait.
+  if (triesFor !== passwordTime()) { tries = new TryLimit(); triesFor = passwordTime(); }
+  const wait = tries.wait();
+  if (wait) throw new HttpError(429, `Too many wrong passwords. Try again in ${wait} min.`);
+  if (typeof value !== "string" || !canLogIn(value)) { tries.fail(); throw new HttpError(401, "That password is not correct."); }
+}
+
+const ROOT = import.meta.dirname;
+const VERSION = BUILD ? { id: BUILD.version, date: BUILD.date } : (() => { try { const [id, date] = execFileSync("git", ["log", "-1", "--format=%h %cs"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split(" "); return { id, date }; } catch { return { id: "", date: "" }; } })(), STARTED = Date.now();
+const PAGE = readPage(ROOT);
+
+/** The folder of a session that is open here. */
+const openFolder = (id: string) => openSessions().then((open) => open.sessions.find((s) => s.id === id)?.cwd, () => undefined);
+/** The name under which the browsers of a session are shared. */
+const browserOf = async (id: string) => (await openSessions()).sessions.find((s) => s.id === id)?.browser;
+
+function cookieToken(req: IncomingMessage): string {
+  return req.headers.cookie?.match(/(?:^|;\s*)dash=([^;]+)/)?.[1] ?? "";
+}
+
+/** Every open page, to end them when their login ends. */
+const pages = new Set<ServerResponse>();
+/** What the session service answers. The rest is answered here, so it also works while that service restarts. */
+const THERE = new Set("stream pending context mcp message run stopshell stopwork takeover stop end continue leave copy interrupt close mode model effort rename answer".split(" "));
+
+/** These can start a new Claude Code process. */
+const STARTS = new Set(["message", "run", "copy"]);
+/** 428 asks you first, and "anyway" is your yes. 503 is a no: with almost no memory left, one more process can end the others. */
+async function admit(url: URL, id?: string): Promise<void> {
+  const { answer, text } = admission(health(), settings().guard, url.searchParams.has("anyway"));
+  if (answer === "yes" || (id && (await openFolder(id)) !== undefined)) return;
+  throw Object.assign(new HttpError(answer === "ask" ? 428 : 503, text), { full: true });
+}
+
+/** The speech model takes up to 1.8 GB, so it does not start while the server has almost no memory left. */
+function admitVoice(): Voice {
+  const { voice, guard } = settings(), { answer, text } = isAwake(voice) ? { answer: "yes", text: "" } : admission(health(), guard, true);
+  if (answer === "no") throw new HttpError(503, text);
+  return voice;
+}
+
+async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  const match = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(\w+)$/);
+  if (match ? THERE.has(match[2]) : url.pathname === "/api/catalog" || (url.pathname === "/api/sessions" && req.method === "POST")) {
+    if (req.method === "POST" && (!match || STARTS.has(match[2]))) await admit(url, match?.[2] === "copy" ? undefined : match?.[1]);
+    if (match?.[2] === "stream") { pages.add(res); res.on("close", () => pages.delete(res)); }
+    return forward(req, res);
+  }
+  if (req.method === "GET" && url.pathname === "/api/sessions") {
+    // A new device, or one that looked at a profile that is gone, gets the first one.
+    const profile = (findProfile(url.searchParams.get("profile")) ?? profiles()[0]).id;
+    const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, problem: e.message }));
+    const { sessions, errors } = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem);
+    return json(res, 200, { profile, profiles: shown(), sessions: await withBrowsers(sessions), errors, pins: pins(profile), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), measures: LINUX });
+  }
+  if (req.method === "GET" && url.pathname === "/api/folder") { const cwd = parseFolder(url.searchParams.get("cwd")); return json(res, 200, { git: gitTop(cwd) === cwd }); }
+  if (req.method === "GET" && url.pathname === "/api/profiles") return json(res, 200, details());
+  if (req.method === "GET" && url.pathname === "/api/profiles/check") return json(res, 200, await checkProfile(parseProfile(url.searchParams.get("profile"))));
+  if (req.method === "GET" && url.pathname === "/api/version") return json(res, 200, { ...VERSION, started: STARTED });
+  if (req.method === "GET" && url.pathname === "/api/usage") return json(res, 200, await tokenUse(parseProfile(url.searchParams.get("profile")), Number(url.searchParams.get("from")) || 0));
+  if (url.pathname.startsWith("/api/server") && !LINUX) throw new HttpError(409, "On a Mac, Hwee does not measure memory and disk. Use Activity Monitor.");
+  if (req.method === "GET" && url.pathname === "/api/server") return json(res, 200, { health: health(), ...(await whoUses()) });
+  if (req.method === "GET" && url.pathname === "/api/server/history") return json(res, 200, { points: await history(url.searchParams.get("range") === "weeks" ? "weeks" : "day") });
+  if (req.method === "GET" && url.pathname === "/api/server/disk") return json(res, 200, { places: await diskUse(url.searchParams.has("fresh")) });
+  if (req.method === "GET" && url.pathname === "/api/push") return json(res, 200, { key: publicKey() });
+  if (req.method === "GET" && url.pathname === "/api/exists") { // for the name after an "@"; outside your home folder it says nothing
+    const path = resolve(parseFolder(url.searchParams.get("cwd")), String(url.searchParams.get("name") ?? "").replace(/^~(?=\/|$)/, HOME));
+    return json(res, 200, { found: path === HOME || path.startsWith(`${HOME}/`) ? existsSync(path) : null });
+  }
+  if (req.method === "GET" && url.pathname === "/api/files") {
+    const find = url.searchParams.get("docs") ? findDocs : findFiles;
+    return json(res, 200, { files: await find(parseFolder(url.searchParams.get("cwd")), (url.searchParams.get("q") ?? "").slice(0, 200)) });
+  }
+  if (req.method === "GET" && url.pathname === "/api/doc") {
+    const doc = await readDoc(url.searchParams.get("cwd") ?? "", url.searchParams.get("path") ?? "");
+    if (doc === "missing") throw new HttpError(404, "This file does not exist, or it was moved.");
+    if (doc === "not-markdown") throw new HttpError(400, "Only Markdown files can be shown here.");
+    if (doc === "too-large") throw new HttpError(413, `The file is larger than ${MAX_DOC / 1_000_000} MB.`);
+    return json(res, 200, doc);
+  }
+  if (req.method === "GET" && (url.pathname === "/api/image" || url.pathname === "/api/image/info")) {
+    const image = await findImage(url.searchParams.get("cwd") ?? "", url.searchParams.get("path") ?? "");
+    if (image === "missing") throw new HttpError(404, "This file does not exist, or it was moved.");
+    if (image === "not-image") throw new HttpError(400, "Only PNG, JPEG, GIF and WebP images can be shown here.");
+    if (image === "too-large") throw new HttpError(413, `The image is larger than ${MAX_IMAGE / 1_000_000} MB.`);
+    if (url.pathname === "/api/image/info") return json(res, 200, { path: image.path, size: image.size, changed: image.changed, names: await imagesBeside(image.path) });
+    res.writeHead(200, { "content-type": image.type, "cache-control": "private, max-age=600" }); // the page adds the time of the last change to the address
+    createReadStream(image.real).on("error", () => res.destroy()).pipe(res);
+    return;
+  }
+  if (req.method === "GET" && url.pathname === "/api/prompts") return json(res, 200, { prompts: savedPrompts(parseProfile(url.searchParams.get("profile"))) });
+  if (req.method === "GET" && url.pathname === "/api/search") {
+    const profile = parseProfile(url.searchParams.get("profile")), q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
+    if (q.length < 3) throw new HttpError(400, "Write at least 3 letters.");
+    const gone = new AbortController();
+    res.on("close", () => gone.abort()); // you typed on, or left
+    const { hits, more } = await searchAll(await transcripts(profile), q, gone.signal);
+    const sessions = await Promise.all(hits.map(async (h) => { const { title, cwd } = await describe(h.path), id = basename(h.path, ".jsonl"); return { id, title: title || id.slice(0, 8), cwd, changed: h.changed, matches: h.matches }; }));
+    return json(res, 200, { sessions, more });
+  }
+  if (req.method === "GET" && url.pathname === "/api/pr/files") {
+    const link = prLink(`https://github.com/${url.searchParams.get("repo")}/pull/${url.searchParams.get("number")}`);
+    if (!link) throw new HttpError(400, "This is not a pull request.");
+    const files = await readPrFiles(link);
+    if ("error" in files) throw new HttpError(502, files.error);
+    return json(res, 200, { files });
+  }
+  if (req.method === "GET" && url.pathname === "/api/diff") {
+    const scope = url.searchParams.get("scope"), cwd = parseFolder(url.searchParams.get("cwd"));
+    if ((scope !== "branch" && scope !== "open" && scope !== "session") || gitTop(cwd) !== cwd) throw new HttpError(400, "This is not a Git folder.");
+    const id = url.searchParams.get("session") ?? "", path = scope === "session" && /^[0-9a-f-]{36}$/.test(id) ? await findTranscript(parseProfile(url.searchParams.get("profile")), id) : null;
+    const diff = await readDiff(cwd, scope, url.searchParams.get("path") ?? "", url.searchParams.get("old") ?? undefined, path ? (await trace(path)).commits : []);
+    if (diff === "hidden") throw new HttpError(400, "This file can hold keys, so its text is not shown.");
+    if (diff === "missing") throw new HttpError(404, "No text changed in this file.");
+    return json(res, 200, diff);
+  }
+  if (req.method === "GET" && match) {
+    const [, id, what] = match;
+    if (what === "screen") {
+      const name = await browserOf(id);
+      if (!name) throw new HttpError(409, "This session is not open in the dashboard.");
+      pages.add(res); res.on("close", () => pages.delete(res));
+      return showScreen(res, id, name);
+    }
+    const profile = parseProfile(url.searchParams.get("profile"));
+    const path = await findTranscript(profile, id);
+    if (what === "changes") {
+      const seen = path ? await trace(path) : { edited: [], visited: [], commits: [] };
+      return json(res, 200, { folders: await readChanges([...seen.edited, ...seen.visited, ...((cwd) => (cwd ? [cwd] : []))(await openFolder(id))], seen.commits) });
+    }
+    if (what === "prs") {
+      const links = await prLinks(profile, id, path);
+      return json(res, 200, { prs: await Promise.all(links.slice(0, 10).map((p) => readPr(p, url.searchParams.has("fresh")))), more: Math.max(0, links.length - 10) });
+    }
+    if (what === "earlier") { // "peek" asks only if there is more than that many items
+      const before = url.searchParams.get("before") ?? "", peek = Number(url.searchParams.get("peek") ?? NaN);
+      if (!/^[\w:-]{1,200}$/.test(before)) throw new HttpError(400, "Say where the conversation on the page starts.");
+      const found = path ? await earlier(path, before, peek >= 0 ? peek + 1 : undefined) : null;
+      if (peek >= 0) return json(res, 200, { more: found !== null && (found.before !== null || found.items.length > peek) });
+      if (!found) throw new HttpError(409, "The saved conversation changed. Open the session again.");
+      return json(res, 200, found);
+    }
+    if (what === "search") {
+      const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
+      return json(res, 200, { matches: path && q ? await searchConversation(path, q) : [] });
+    }
+    if (what === "prompts") return json(res, 200, { prompts: await earlierPrompts(profile, (await openFolder(id)) ?? (path ? (await describe(path)).cwd : ""), path) });
+  }
+  if (req.method !== "POST") throw new HttpError(404, "Not found.");
+  if (url.pathname === "/api/files") {
+    if (req.headers["content-type"] !== "application/octet-stream") throw new HttpError(415, "Send the file itself.");
+    try { return json(res, 201, { path: await saveFile(url.searchParams.get("name") ?? "", req) }); }
+    catch (e) { throw (e as Error).message === "TOO_LARGE" ? new HttpError(413, `A file can be at most ${MAX_UPLOAD / 1_000_000} MB.`) : e; }
+  }
+  if (url.pathname === "/api/voice") {
+    if (req.headers["content-type"] !== "application/octet-stream") throw new HttpError(415, "Send the recording itself.");
+    return json(res, 200, { text: await hear(admitVoice(), await readSound(req)) });
+  }
+  if (!req.headers["content-type"]?.startsWith("application/json")) throw new HttpError(415, "Send JSON.");
+  const body = await readBody(req);
+
+  switch (url.pathname) {
+    case "/api/settings": {
+      const profile = body.profile === undefined ? undefined : parseProfile(body.profile);
+      if (profile && body.key === "folder" && body.value !== "") {
+        const wrong = wrongFolder(profile, parseFolder(body.value));
+        if (wrong) throw new HttpError(400, wrong);
+      }
+      if (body.key === "voice" && (body.value === "v3" || body.value === "small") && !voiceFiles(body.value)) throw new HttpError(409, NO_MODEL);
+      const next = change(body.key, body.value, profile);
+      if (!next) throw new HttpError(400, "This value is not allowed.");
+      if (body.key === "warnAt") for (const p of profileIds()) setWarned(p, 0); // a new level gets its own warning
+      return json(res, 200, { settings: next });
+    }
+    case "/api/voice/wake": wake(admitVoice()); return json(res, 200, {});
+    case "/api/profiles/save": { const id = saveProfile(body); return json(res, 200, { id, profile: id, profiles: shown() }); }
+    case "/api/profiles/remove": {
+      // When the open sessions are not known, this fails: one of them could be in that profile.
+      removeProfile(body.id, (await openSessions()).sessions.map((s) => s.profile));
+      return json(res, 200, { profiles: shown() });
+    }
+    case "/api/server/end": {
+      const pids: unknown[] = Array.isArray(body.pids) ? body.pids : [];
+      if (!pids.length || pids.length > 200 || !pids.every((p): p is number => Number.isInteger(p) && (p as number) > 1)) throw new HttpError(400, "Choose what to end first.");
+      await endLeftovers(pids);
+      return json(res, 200, {});
+    }
+    case "/api/server/clean": {
+      if (!(await cleanPlace(String(body.id)))) throw new HttpError(400, "This cannot be emptied from here.");
+      return json(res, 200, { places: await diskUse() });
+    }
+    case "/api/password": {
+      checkPassword(body.now);
+      if (typeof body.next !== "string" || body.next.length < 8 || body.next.length > 200) throw new HttpError(400, "The new password needs at least 8 characters.");
+      writeSecret(PASSWORD_FILE, hashPassword(body.next));
+      return json(res, 200, {});
+    }
+    case "/api/logout-others": {
+      if (!existsSync(PASSWORD_FILE)) throw new HttpError(409, "Set a password first. Without one, the token is your login, and this makes a new token.");
+      const next = randomBytes(24).toString("base64url");
+      writeSecret(TOKEN_FILE, next);
+      TOKEN = next; logIn(res); keepDevice(body.endpoint);
+      setTimeout(() => { for (const page of pages) page.destroy(); }, 200); // this device connects again with its new login
+      return json(res, 200, {});
+    }
+    case "/api/push/on": {
+      const device = parseDevice(body);
+      if (!device) throw new HttpError(400, "This browser sent a bad subscription.");
+      addDevice(device);
+      return json(res, 200, {});
+    }
+    case "/api/prompts/add": {
+      const prompts = addPrompt(parseProfile(body.profile), parseText(body.text).slice(0, 2_000));
+      if (!prompts) throw new HttpError(409, "You have 30 saved prompts. Remove one first.");
+      return json(res, 200, { prompts });
+    }
+    case "/api/prompts/remove": return json(res, 200, { prompts: removePrompt(parseProfile(body.profile), parseText(body.text)) });
+    case "/api/viewed": {
+      const folder = parseFolder(body.folder), { path, stamp } = body;
+      if (gitTop(folder) !== folder || typeof path !== "string" || !path || path.length > 1_000 || (stamp !== null && !/^[\w-]{1,60}$/.test(String(stamp)))) throw new HttpError(400, "This is not a changed file.");
+      setViewed(folder, path, stamp);
+      return json(res, 200, {});
+    }
+    case "/api/push/off": removeDevice(body.endpoint); return json(res, 200, {});
+    case "/api/push/test": {
+      const device = findDevice(body.endpoint);
+      if (!device) throw new HttpError(409, "Notifications are off on this device.");
+      const problem = await send(device, { title: "Test notification", body: "Notifications work on this device.", tag: "test", url: "/" });
+      if (problem) throw new HttpError(502, problem);
+      return json(res, 200, {});
+    }
+  }
+  if (!match) throw new HttpError(404, "Not found.");
+  const [, id, action] = match;
+  switch (action) {
+    case "pin": setPin(parseProfile(body.profile), id, body.on === true); return json(res, 200, {});
+    case "browser": {
+      const name = await browserOf(id);
+      if (!name) throw new HttpError(409, "This session is not open in the dashboard.");
+      if (body.do !== "close" && body.do !== "clear") throw new HttpError(400, "Choose close or clear.");
+      await (body.do === "close" ? closeBrowser(name) : clearLogins(name));
+      return json(res, 200, {});
+    }
+    case "touch": return json(res, 200, await touchScreen(id, body));
+    case "tell": setTell(id, body.on === true); return json(res, 200, {});
+    default: throw new HttpError(404, "Not found.");
+  }
+}
+
+const server = createServer(async (req, res) => {
+  res.setHeader("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("referrer-policy", "no-referrer");
+  try {
+    const url = new URL(req.url ?? "/", "http://dashboard");
+    if (sendFile(PAGE, req, res, url.pathname)) return;
+    // A page on another site must not be able to drive this server through your browser.
+    if (req.method === "POST" && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new HttpError(403, "Wrong origin.");
+    if (req.method === "POST" && url.pathname === "/api/login") {
+      const body = await readBody(req);
+      checkPassword(body.password);
+      logIn(res);
+      return json(res, 200, {});
+    }
+    if (!isToken(cookieToken(req))) throw new HttpError(401, "Log in first.");
+    await api(req, res, url);
+  } catch (e) {
+    const status = e instanceof HttpError ? e.status : 500;
+    if (status === 500) console.error(e);
+    if (res.headersSent) res.end();
+    else json(res, status, { error: (e as Error).message, full: (e as { full?: true }).full });
+  }
+});
+/** With DASHBOARD_SPLIT=1 the sessions are in their own service (host.ts), and a restart here does not stop them. Without it, this one service runs both. */
+const host = process.env.DASHBOARD_SPLIT === "1" ? null : await import("./host.ts");
+await host?.listen();
+await new Promise<void>((done) => server.listen(PORT, HOST, done));
+console.log(`Hwee on http://${HOST}:${PORT}, token in ${TOKEN_FILE}`);
+host?.begin();
+void sweepFiles().catch(console.error);
+// The session service may still start. Then the first look is in a day.
+const sweep = () => void sweepUnused().catch((e: Error) => console.error(`Browser profiles: ${e.message}`));
+setTimeout(sweep, 60_000); setInterval(sweep, 86_400_000);
+setInterval(() => void closeQuiet().catch(() => {}), 60_000);
+await startHealth(); // before the first message can ask for a new session
+void watch();
+setInterval(() => { if (settings().idleHours) closeUnused(settings().idleHours).catch((e: Error) => console.error(`Unused sessions: ${e.message}`)); }, Number(process.env.DASHBOARD_IDLE_POLL_MS ?? 60_000));
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
+  if (host) { host.stop(); process.exit(0); }
+  // What was asked already still gets its answer. An open page connects again by itself.
+  server.close(() => process.exit(0));
+  for (const page of pages) page.destroy();
+  setTimeout(() => process.exit(0), 3_000);
+});

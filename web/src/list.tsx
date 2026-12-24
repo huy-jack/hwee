@@ -1,0 +1,172 @@
+import { Component, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { appOf, canEnd, endSession, holderOf, holderSign, hrefOf, takeOver, PinChoice, TellChoice } from "./actions.tsx";
+import { attempt, call, message, outgoing, refreshList } from "./api.ts";
+import { askLine, askPanel, HaltedButtons } from "./asks.tsx";
+import { boxes } from "./boxes.ts";
+import { MessageBox } from "./compose.tsx";
+import { Icon } from "./icons.tsx";
+import { $, ago, joined, shortPath, store } from "./lib.ts";
+import { allPanel } from "./panels.tsx";
+import { focusHome, pickables } from "./route.ts";
+import { get, isNew, isOpen, isPinned, place, set, setNow, toast, useApp, type Attached } from "./state.ts";
+import type { Session } from "./types.ts";
+import { Choice, confirmDialog, panel, Soft } from "./ui.tsx";
+
+type DotKind = "need" | "busy" | "new" | "";
+const DOT = { need: "Needs you", busy: "Working", new: "New answer" };
+export const Dot = ({ kind }: { kind: DotKind }) => (kind ? <span className={`dot ${kind}`} role="img" aria-label={DOT[kind]} /> : <span className="dot" />);
+export const dotOf = (s: Session): DotKind => (s.status === "busy" ? "busy" : isNew(s) ? "new" : "");
+
+/** Cards that just moved do not take a tap for a moment: it was meant for another one. */
+let moved = 0;
+const isSteady = () => Date.now() - moved >= 700;
+
+/* ---------- the list ---------- */
+/** The groups that you folded, on this device. The same ones on the start screen, beside a session, and in both profiles. */
+const foldedNow = (): string[] => { try { const saved = JSON.parse(store.get("folded", "[]")); return Array.isArray(saved) ? saved : []; } catch { return []; } };
+/** A folded group still says how many it has, and that one waits for you or has a new answer. A press with the mouse leaves the cursor where it is: you may be writing. */
+function Heading({ name, folded, flip, hidden }: { name: string; folded: boolean; flip: () => void; hidden: Session[] }) {
+  const kind = hidden.some((s) => s.status === "needs-you") ? "need" : hidden.some((s) => dotOf(s) === "new") ? "new" : "";
+  return <h2 className={folded ? "folded" : undefined}><button type="button" aria-expanded={!folded} onMouseDown={(e) => e.preventDefault()} onClick={flip}>{name}{folded && hidden.length > 0 && <small>{hidden.length}</small>}{kind && <Dot kind={kind} />}<Icon name={folded ? "right" : "down"} /></button></h2>;
+}
+export function List() {
+  const sessions = useApp((s) => s.sessions), errors = useApp((s) => s.listErrors), loaded = useApp((s) => s.listLoaded), pins = useApp((s) => s.pins), picked = useApp((s) => s.picked);
+  const profile = useApp((s) => s.profile), reply = useApp((s) => s.reply), search = useApp((s) => s.search).trim(), q = search.toLowerCase(), [folded, setFolded] = useState(foldedNow);
+  useApp((s) => s.view?.id); useApp((s) => s.seen); // for `isOpen` and `isNew`
+  const shown = sessions.filter((x) => !q || `${x.title} ${x.cwd}`.toLowerCase().includes(q)), by = (status: Session["status"]) => shown.filter((x) => x.status === status), rest = (status: Session["status"]) => by(status).filter((x) => !isPinned(x.id));
+  // Working rows are in order of name: their time changes every second, and a row must not move under a finger.
+  const need = by("needs-you").sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id)), pinned = pins.flatMap((id) => shown.filter((x) => x.id === id && x.status !== "needs-you")), work = rest("busy").sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  const order = JSON.stringify(need.map((x) => [x.id, x.ask?.requestId]));
+  useLayoutEffect(() => { moved = Date.now(); }, [order]);
+
+  const kids: { id?: string; node: ReactNode }[] = errors.map((t, i) => ({ node: <p key={`error ${i}`} className="empty error">{t}</p> }));
+  // A search opens every group, or it would find nothing in a folded one. The open session and the one you reply to always show.
+  const section = (name: string, of: Session[], draw: (of: Session[]) => typeof kids) => {
+    if (!of.length) return;
+    const isFolded = !q && folded.includes(name), stays = isFolded ? of.filter((x) => isOpen(x) || x.id === reply?.id) : of;
+    const flip = () => { const next = isFolded ? folded.filter((n) => n !== name) : [...folded, name]; store.set("folded", JSON.stringify(next)); setFolded(next); };
+    kids.push({ node: q ? <h2 key={name}>{name}</h2> : <Heading key={name} name={name} folded={isFolded} flip={flip} hidden={of.filter((x) => !stays.includes(x))} /> }, ...(stays.length ? draw(stays) : []));
+  };
+  const rows = (of: Session[]) => of.map((x) => ({ id: x.id, node: <Row key={x.id} s={x} on={x.id === picked} /> }));
+  section("Needs you", need, (need) => [{ id: need.some((x) => x.id === reply?.id) ? reply!.id : undefined, node: <div key="cards" className="cards">{need.map((x) => <Card key={x.id} s={x} on={x.id === picked} />)}</div> }]);
+  section("Pinned", pinned, rows); section("Working", work, rows); section("Ready", rest("idle"), rows); section("Earlier", rest("stopped"), rows);
+  if (!shown.length && !errors.length) kids.push({ node: <p key="empty" className="empty">{!loaded ? "Loading sessions…" : q ? "No session matches this search." : "No sessions yet. Start one in the box below."}</p> });
+  if (q.length > 2) kids.push({ node: <button key="all" className="all" type="button" onClick={() => allPanel(search)}><b>{`Search all conversations for “${search}”`}</b><small>In the text of every saved session</small></button> });
+  const at = reply ? kids.findIndex((k) => k.id === reply!.id) + 1 : kids.length;
+  return <Steady picked={picked} id={reply?.id} before={kids.slice(0, at).map((k) => k.node)} reply={reply && <Reply key={`${profile} ${reply.id}`} first={reply} />} after={kids.slice(at).map((k) => k.node)} />;
+}
+type SteadyProps = { picked: string; /** The session of the open reply box. */ id?: string; before: ReactNode[]; reply: ReactNode; after: ReactNode[] };
+type Held = { was: number; id?: string; nth: number; /** Where the open reply box is on the screen. */ top?: number };
+const replyTop = () => $("#list > .reply")?.getBoundingClientRect().top;
+/** Keeps your place when rows move or go: the focus stays on its button, and the chosen row stays chosen. The reply box keeps its place on the screen. It also never moves in the page, because that would close the phone's keyboard. */
+class Steady extends Component<SteadyProps> {
+  override getSnapshotBeforeUpdate(was: SteadyProps): Held {
+    const at = document.activeElement, row = at?.closest<HTMLElement>("#list [data-id]");
+    return { was: pickables().findIndex((n) => n.dataset.id === was.picked), id: row?.dataset.id, nth: row ? [...row.querySelectorAll("a, button")].indexOf(at!) : -1, top: was.id === this.props.id ? replyTop() : undefined };
+  }
+  override componentDidMount() { this.choose(0); }
+  override componentDidUpdate(_props: SteadyProps, _state: unknown, { was, id, nth, top }: Held) {
+    const now = top === undefined ? undefined : replyTop();
+    if (now !== undefined && Math.abs(now - top!) >= 1) $("#list")!.scrollTop += now - top!; // you may be typing in it
+    if (id && nth >= 0 && !document.activeElement?.closest("#list [data-id]")) document.getElementById(`s-${id}`)?.querySelectorAll<HTMLElement>("a, button")[nth]?.focus({ preventScroll: true });
+    this.choose(was);
+  }
+  /** The chosen row is gone: the one in its place is next. */
+  choose(was: number) {
+    const ids = pickables().map((n) => n.dataset.id!), { picked } = get(), next = ids.includes(picked) ? picked : ids[Math.min(Math.max(was, 0), ids.length - 1)] ?? "";
+    if (next !== picked) set({ picked: next });
+  }
+  override render() { const { before, reply, after } = this.props; return <div id="list"><>{before}</>{reply}<>{after}</></div>; }
+}
+
+/* ---------- a row ---------- */
+function Row({ s, on }: { s: Session; on: boolean }) {
+  const where = place(s.cwd), kind = dotOf(s);
+  return <div className={["row", s.status === "stopped" && kind !== "new" && "old", on && "picked"].filter(Boolean).join(" ")} id={`s-${s.id}`} data-id={s.id}>
+    <a href={hrefOf(s)} aria-current={isOpen(s) ? "page" : undefined}><Dot kind={kind} /><span className="t">{s.title}</span><span className="l">{s.line}</span>{s.control === "view" ? <small className="held" title={holderOf(s)}>{holderSign(s.held)}</small> : s.also && <small className="held also" title={`Open here and in ${appOf(s.also)}`}>{`Also ${holderSign(s.also).replace("In", "in")}`}</small>}{where && <span className="p">{where}</span>}
+      {s.prs.length > 0 && <span className="pr" title={s.prs.map((n) => `#${n}`).join(", ")}>{s.prs.length === 1 ? `#${s.prs[0]}` : `${s.prs.length} PRs`}</span>}{kind !== "busy" && <time>{ago(s.updatedAt)}</time>}</a>
+    <span className="do"><button className="ico more" type="button" aria-label={`More: ${s.title}`} title="More" onClick={() => rowPanel(s)}><Icon name="dots" /></button>{/* on a phone, instead of the buttons */}
+      {s.control !== "view" ? <Mini s={s} sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Mini s={s} sign="take" label="Take over" fn={() => takeOver(s)} />}{canEnd(s) && <Mini s={s} sign={s.control === "background" ? "stop" : "close"} label={s.control === "background" ? "Stop" : "Close"} fn={() => endSession(s)} />}</span>
+  </div>;
+}
+const Mini = ({ s, sign, label, fn }: { s: Session; sign: string; label: string; fn: () => void }) => <button className="mini" type="button" aria-label={`${label}: ${s.title}`} title={label} onClick={fn}><Icon name={sign} /><span>{label}</span></button>;
+function rowPanel(s: Session) {
+  const stop = s.control === "background";
+  panel(s.title, <><Soft>{joined(holderOf(s), place(s.cwd), s.prs.map((n) => `#${n}`).join(", "))}</Soft>{s.line && <p>{s.line}</p>}
+    <div className="choices">
+      {s.control !== "view" ? <Choice sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Choice sign="take" label="Take over" note="Close it there and open it here" fn={() => takeOver(s)} />}
+      <Choice sign="out" label="Open" fn={() => { location.hash = hrefOf(s); }} />
+      <hr /><PinChoice s={s} /><TellChoice s={s} />{canEnd(s) && <hr />}
+      {canEnd(s) && <Choice sign={stop ? "stop" : "close"} label={stop ? "Stop session" : s.held ? "Close it there" : "Close session"} fn={() => endSession(s)} bad />}
+    </div></>);
+}
+
+/* ---------- a session that waits for you ---------- */
+/** Allow and Deny are here only when the card shows the whole request. Everything else opens the session. */
+function Card({ s, on }: { s: Session; on: boolean }) {
+  const { ask } = s, where = place(s.cwd), open = isOpen(s), plain = !ask && !s.halted && s.control !== "view" && s.line; // the heading says "Needs you" already
+  return <div className={["card", plain && "plain", open && "on", on && "picked"].filter(Boolean).join(" ")} id={`s-${s.id}`} data-id={s.id}>
+    <a href={hrefOf(s)}><b>{s.title}</b>{where && <span className="p">{where}</span>}<time>{ago(s.updatedAt)}</time></a>
+    <p>{s.halted ? "Stopped by a restart" : ask ? askLine(ask) : s.control === "view" ? `Waits for you in ${appOf(s.held)}` : "Waits for your answer"}</p>
+    {ask?.text ? <Request ask={ask} /> : s.line && <span className="part">{s.line}</span>}
+    {!open && <CardActions s={s} />}{/* else the full request is already on the screen */}
+  </div>;
+}
+function Request({ ask }: { ask: NonNullable<Session["ask"]> }) {
+  const cls = ask.whole ? undefined : "part", text = ask.whole || ask.tool === "Bash" ? ask.text : shortPath(ask.text);
+  return ask.tool === "AskUserQuestion" ? <span className={cls}>{text}</span> : <code className={cls}>{text}</code>;
+}
+function CardActions({ s }: { s: Session }) {
+  const { ask } = s;
+  if (s.halted) return <div className="actions"><HaltedButtons id={s.id} ready={isSteady} /></div>;
+  if (!ask) return <div className="actions"><a className="btn" href={hrefOf(s)}>Open</a>{s.control === "view" ? s.held && <button className="btn primary" type="button" aria-label={`Take over: ${s.title}`} onClick={() => takeOver(s)}>Take over</button> : <button className="btn primary" type="button" aria-label={`Reply: ${s.title}`} onClick={() => openReply(s.id)}>Reply</button>}</div>;
+  if (!ask.whole) {
+    const label = ask.tool === "AskUserQuestion" ? "Answer" : "Review";
+    return <div className="actions"><button className="btn primary" type="button" aria-label={`${label}: ${s.title}`} onClick={(e) => { if (isSteady()) void attempt(e.currentTarget, () => askPanel(s)); }}>{label}</button></div>;
+  }
+  const answer = (decision: "allow" | "deny") => async (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (!isSteady()) return;
+    const buttons = [...e.currentTarget.closest(".card")!.querySelectorAll("button")];
+    for (const b of buttons) b.disabled = true;
+    try { await call(`/api/sessions/${s.id}/answer`, { requestId: ask.requestId, decision }); } catch (e) { toast(message(e)); }
+    await refreshList();
+    for (const b of buttons) b.disabled = false;
+  };
+  return <div className="actions"><button className="btn" type="button" aria-label={`Deny: ${ask.text}`} onClick={answer("deny")}>Deny</button><button className="btn primary" type="button" aria-label={`Allow once: ${ask.text}`} onClick={answer("allow")}>Allow</button></div>;
+}
+
+/* ---------- reply from the list ---------- */
+export function openReply(id: string) {
+  const s = get().sessions.find((x) => x.id === id);
+  if (!s || s.control === "view") return;
+  const top = () => document.getElementById(`s-${id}`)?.getBoundingClientRect().top ?? 0, was = top();
+  if (get().reply?.id !== id) setNow({ reply: s, picked: id });
+  $("#list")!.scrollTop += top() - was; // the row that you clicked stays under your finger
+  boxes.reply!.text.focus(); $(".reply")!.scrollIntoView({ block: "nearest" });
+}
+export function closeReply() { setNow({ reply: null }); focusHome(); }
+export function answerOrReply(id: string) {
+  const s = get().sessions.find((x) => x.id === id);
+  if (s?.control === "view") { if (s.held) takeOver(s); else toast("View only. This session is open in another program."); }
+  else if (s?.ask) void attempt(null, () => askPanel(s));
+  else if (s) openReply(id);
+}
+function Reply({ first }: { first: Session }) {
+  const { id, profile, title } = first, draft = `draft:${id}`, found = useApp((x) => x.sessions.find((y) => y.id === id)), last = useRef(first), files = useRef<Attached[]>([]), send = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { if (found) last.current = found; });
+  const now = found ?? last.current, busy = now.status === "busy";
+  const note = { background: busy ? "It works in the background now. A reply stops that work first." : "It runs in the background. Your reply opens it in the dashboard first.", resume: "It is stopped. Your reply starts it again.", full: busy ? "Claude is working. It reads your reply next." : "", view: "" }[now.control];
+  const deliver = () => attempt(send.current, async () => {
+    const mode = store.get("mode", "default"), body = outgoing(boxes.reply!.text.value, files.current);
+    try {
+      if ((get().sessions.find((x) => x.id === id) ?? now).control === "background") await call(`/api/sessions/${id}/takeover`, { profile, mode });
+      await call(`/api/sessions/${id}/message`, { profile, mode, ...body });
+      store.set(draft, ""); if (get().reply?.id === id) closeReply();
+      toast(`Sent to ${title}.`);
+    } finally { await refreshList(); }
+  });
+  const submit = () => { if (now.control === "background" && busy) confirmDialog("Stop its work and reply?", `"${title}" is working in the background. Your reply stops that work, then continues the same conversation here.`, "Stop and reply", deliver); else void deliver(); };
+  return <section className="reply" aria-label="Reply"><p>Reply to <b>{title}</b><small>{note}</small></p>
+    <MessageBox name="reply" first={store.get(draft, "")} placeholder="Write your reply" label={`Reply to ${title}`} where={() => [first.cwd]} files={files.current} fit={0} saved onText={(text) => store.set(draft, text)} submit={submit}
+      act={() => <span className="act"><button className="mini" type="button" onClick={closeReply}>Cancel</button><button ref={send} className="send" type="submit" aria-label="Send reply" title="Send reply"><Icon name="up" /></button></span>} /></section>;
+}

@@ -1,0 +1,170 @@
+import { execFile } from "node:child_process";
+import { accessSync, constants, existsSync } from "node:fs";
+import { open, stat } from "node:fs/promises";
+import { delimiter, join } from "node:path";
+import { promisify } from "node:util";
+import { holderOf, type Holder } from "./holder.ts";
+import { claudeEnv, dirOf, HOME, nameOf, profileIds, type Profile } from "./profile.ts";
+import { FILLER, findTranscript, parseLines, statusLine } from "./transcript.ts";
+
+const run = promisify(execFile);
+/** Where Claude Code is. Its own installer uses the first place; npm and others put it somewhere in PATH. */
+export function claudeBin(env = process.env): string | null {
+  if (env.DASHBOARD_CLAUDE_BIN) return env.DASHBOARD_CLAUDE_BIN;
+  const runs = (path: string) => { try { accessSync(path, constants.X_OK); return true; } catch { return false; } };
+  return [`${HOME}/.local/bin/claude`, ...(env.PATH ?? "").split(delimiter).filter(Boolean).map((d) => join(d, "claude")), `${HOME}/.claude/local/claude`, "/opt/homebrew/bin/claude", "/usr/local/bin/claude"].find(runs) ?? null;
+}
+export const LOGIN_HELP = "Put the key in the file env beside profiles.json, then restart the app.";
+
+/** How far the dashboard may control a session. */
+export type Control =
+  | "full" // started or resumed here
+  | "background" // may be stopped, then taken over
+  | "view" // open in a terminal or in Desktop: a second process on it would corrupt the conversation, so that one must end first
+  | "resume"; // not running
+
+export type Session = {
+  id: string;
+  profile: Profile;
+  title: string;
+  cwd: string;
+  control: Control;
+  status: "needs-you" | "busy" | "idle" | "stopped";
+  updatedAt: number;
+  /** When Claude last wrote text to you. 0 means not known. */
+  answeredAt: number;
+  /** What it asks now. Only a session open here can say. */
+  ask?: Ask;
+  /** Where it stands, in one line. */
+  line: string;
+  /** Pull requests it opened or worked on. */
+  prs: number[];
+  /** The program that has it open. Only with "view", and not when it is a background session of another profile. */
+  held?: Holder;
+  /** It is open here and in this program too, so two processes write to one conversation. */
+  also?: Holder;
+  /** A restart of the dashboard stopped its work. */
+  halted?: true;
+  /** The name under which its browsers are shared. Only between the two services: the page gets `browsing`. */
+  browser?: string;
+  /** When Claude last did a step in a browser. Only between the two services. */
+  used?: number;
+  /** The dashboard restarted at this time, and that closed its browser. */
+  lost?: number;
+  /** Claude has a browser open that you can see and use. */
+  browsing?: true;
+};
+/** `whole` means `text` is the complete request, so it may be answered without opening the session. */
+export type Ask = { requestId: string; tool: string; text: string; whole: boolean; more: number };
+
+export type Running = { sessionId: string; pid?: number; id?: string; kind: string; name?: string; cwd: string; status?: string; state?: string; waitingFor?: string; startedAt: number; /** The profile it runs on. */ on?: Profile; held?: Holder };
+
+export async function claude(profile: Profile, args: string[]): Promise<string> {
+  const bin = claudeBin();
+  if (!bin) throw new Error("Claude Code was not found on this computer. Install it from https://claude.com/claude-code, then try again.");
+  const { stdout } = await run(bin, args, { env: claudeEnv(profile), cwd: HOME, timeout: 30_000, maxBuffer: 8_000_000 });
+  return stdout;
+}
+
+async function agents(profile: Profile): Promise<Running[]> {
+  const all = (JSON.parse(await claude(profile, ["agents", "--json"])) as Running[]).filter((s) => s.sessionId && !s.cwd.includes("/.claude-mem/"));
+  return Promise.all(all.map(async (s) => ({ ...s, on: profile, ...(s.kind !== "background" && s.pid ? { held: await holderOf(profile, s.pid) } : {}) })));
+}
+
+const cache = new Map<Profile, { at: number; value: Promise<Running[]> }>();
+/** What Claude Code says for one profile. One process answers for everybody who asks in the same moment. */
+function agentsOf(profile: Profile, maxAge: number): Promise<Running[]> {
+  const hit = cache.get(profile);
+  if (hit && Date.now() - hit.at < maxAge) return hit.value;
+  // Before the first login the folder is not there, and nothing can run in it.
+  const value = existsSync(dirOf(profile)) ? agents(profile).catch((e: Error) => { throw new Error(`${nameOf(profile)}: ${e.message.split("\n")[0]}`); }) : Promise.resolve([]);
+  const entry = { at: Date.now(), value };
+  cache.set(profile, entry);
+  value.catch(() => { if (cache.get(profile) === entry) cache.delete(profile); });
+  return value;
+}
+
+/** Which of the sessions belong to `profile`. `savedIn` says if a profile has the conversation. */
+export async function belonging(profile: Profile, lists: [Profile, Running[]][], savedIn: (p: Profile, id: string) => Promise<boolean>): Promise<Running[]> {
+  const others = lists.map(([p]) => p).filter((p) => p !== profile);
+  const anywhereElse = async (id: string) => (await Promise.all(others.map((p) => savedIn(p, id)))).includes(true);
+  return (await Promise.all(lists.flatMap(([p, list]) => list.map(async (s): Promise<Running[]> => {
+    if (p === profile) return (await savedIn(profile, s.sessionId)) || !(await anywhereElse(s.sessionId)) ? [s] : [];
+    return (await savedIn(profile, s.sessionId)) ? [{ ...s, kind: "interactive" }] : [];
+  })))).flat();
+}
+/**
+ * Running sessions of one profile. A session belongs to the profile that saves its conversation,
+ * which is not always the one it runs on: Claude Desktop runs on the normal profile, but a project folder of it can be a
+ * link into another one. Those are view only until you take them over. Without them they would look stopped, and
+ * continuing one would put two processes on one conversation. So if the list of any profile fails, this fails.
+ */
+export async function listRunning(profile: Profile, maxAge = 3_000): Promise<Running[]> {
+  dirOf(profile); // refuses one that is gone
+  const lists = await Promise.all(profileIds().map(async (p): Promise<[Profile, Running[]]> => [p, await agentsOf(p, maxAge)]));
+  return belonging(profile, lists, async (p, id) => (await findTranscript(p, id)) !== null);
+}
+
+export function runningToSession(profile: Profile, r: Running, saved?: Saved): Session {
+  const background = r.kind === "background";
+  return {
+    id: r.sessionId,
+    profile,
+    title: r.name || r.sessionId.slice(0, 8),
+    cwd: r.cwd,
+    control: background ? "background" : "view",
+    // Background sessions say "blocked", terminal sessions say "waiting".
+    status: r.state === "blocked" || r.status === "waiting" ? "needs-you" : r.status === "busy" ? "busy" : "idle",
+    updatedAt: saved?.mtime ?? r.startedAt,
+    answeredAt: saved?.answeredAt ?? 0,
+    line: r.status === "waiting" && r.waitingFor ? r.waitingFor : (saved?.line ?? ""),
+    prs: saved?.prs ?? [],
+    ...(r.held ? { held: r.held } : {}),
+  };
+}
+
+type Described = { title: string; /** Given with /rename. The title is this name, or one that Claude made. */ name: string; cwd: string; answeredAt: number; line: string; prs: number[] };
+export type Saved = Described & { mtime: number };
+
+export async function describe(path: string): Promise<Described> {
+  const file = await open(path);
+  try {
+    const { size } = await file.stat();
+    const span = Math.min(size, 200_000);
+    const buffer = Buffer.alloc(span);
+    await file.read(buffer, 0, span, size - span);
+    let custom = "", auto = "", prompt = "", cwd = "", answeredAt = 0, line = "";
+    const prs = new Set<number>();
+    for (const l of parseLines(buffer.toString("utf8"))) {
+      if (l.type === "custom-title") custom = l.customTitle ?? custom;
+      if (l.type === "ai-title") auto = l.aiTitle ?? auto;
+      if (l.type === "last-prompt") prompt = l.lastPrompt ?? prompt;
+      if (typeof l.cwd === "string") cwd = l.cwd;
+      if (l.type === "pr-link" && Number.isInteger(l.prNumber)) prs.add(l.prNumber);
+      const text = l.type === "assistant" && !l.isSidechain && Array.isArray(l.message?.content) ? l.message.content.findLast((b: any) => b.type === "text" && b.text?.trim() && b.text !== FILLER) : undefined;
+      if (text) { answeredAt = Date.parse(l.timestamp) || answeredAt; line = statusLine(text.text) || line; }
+    }
+    if (!cwd && size > span) { // the first request alone can be longer than the part read above
+      const head = Buffer.alloc(64_000);
+      const { bytesRead } = await file.read(head, 0, head.length, 0);
+      cwd = parseLines(head.toString("utf8", 0, bytesRead)).find((l) => typeof l.cwd === "string")?.cwd ?? "";
+    }
+    return { title: (custom || auto || prompt).slice(0, 120), name: custom.slice(0, 120), cwd, answeredAt, line, prs: [...prs] };
+  } finally {
+    await file.close();
+  }
+}
+
+const described = new Map<string, Saved>();
+/** Reads a conversation again only after it changed. */
+export async function saved(path: string, mtime: number): Promise<Saved> {
+  let hit = described.get(path);
+  if (hit?.mtime !== mtime) described.set(path, (hit = { mtime, ...(await describe(path)) }));
+  return hit;
+}
+
+/** The name given with /rename, in the dashboard or in a terminal. Empty when there is none. */
+export async function savedName(profile: Profile, id: string): Promise<string> {
+  const path = await findTranscript(profile, id);
+  return path ? (await saved(path, (await stat(path)).mtimeMs)).name : "";
+}

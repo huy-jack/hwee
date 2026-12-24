@@ -1,0 +1,47 @@
+{
+  "name": "hwee",
+  "version": "1.2.1",
+  "description": "One page for all your Claude Code sessions, on your computer and your phone",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.ts",
+    "dev": "vite",
+    "build": "vite build",
+    "prepare": "vite build",
+    "check": "tsc && tsc -p web",
+    "test": "node --test",
+    "check:page": "node page-check/run.ts --new",
+    "check:motion": "node page-check/motion.ts",
+    "package": "node scripts/pack.ts",
+    "compare:page": "node page-check/run.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.357",
+    "dompurify": "3.5.2",
+    "lucide-react": "1.96.0",
+    "marked": "16.4.1",
+    "mermaid": "13.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sherpa-onnx-node": "2.0.4",
+    "web-push": "4.0.0",
+    "what-input": "6.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "24.9.2",
+    "@types/pngjs": "6.0.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/web-push": "3.6.4",
+    "@vitejs/plugin-react": "6.4.0",
+    "playwright-core": "1.62.1",
+    "pngjs": "7.0.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.5"
+  }
+}

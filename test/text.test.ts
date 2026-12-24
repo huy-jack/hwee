@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { toItems } from "../src/transcript.ts";
+import { blankOf, handOnly, isCommand, looksLikeFile, promptParts, risksOf } from "../web/src/text.ts";
+
+const named = (t: string, attached?: boolean) => promptParts(t, attached).filter(([, kind]) => kind).map(([text, kind, name]) => (kind === "cmd" ? `cmd ${text}` : `${kind} ${name}`));
+
+test("prompt: a command, a skill and files; the parts together are the text again", () => {
+  assert.deepEqual(named("! git status\nx"), ["cmd ! git status\nx"]);
+  assert.deepEqual([named("!"), named("! "), named("!x", true), named("hi !x")], [[], [], [], []]);
+  assert.deepEqual(named("/ship now @docs/plan.md, and @\"src/my file.ts\"."), ["skill ship", "file docs/plan.md", "file src/my file.ts"]);
+  assert.deepEqual([named("/usr/bin/x is old"), named("a /ship"), named("me@site.com"), named("/plug:in-a.b x")], [[], [], [], ["skill plug:in-a.b"]]);
+  assert.deepEqual(named("see @a.ts#L4-9 (@b/)"), ["file a.ts"]);
+  assert.deepEqual(["a.ts", "docs/", "scope/pkg", "sam", "x.tar.gz", "v1.2"].map(looksLikeFile), [true, true, false, false, true, false]);
+  for (const t of ["! a\n", "/x\n@a.b\n\n", "@", "@@ @\"open", "/ship", "Tiếng Việt @ưu.md nhé.", "  /ship @a.md!!"]) assert.equal(promptParts(t).map(([s]) => s).join(""), t);
+});
+
+test("commands that ask first", () => {
+  const risky = [
+    "rm -rf build", "cd x && rm a", "ls | xargs rm", "find . -name x -delete", "find . -exec rm {} \\;", "bash -c 'rm -rf x'", "FOO=1 /bin/rm x", "git clean -fd", "git push --force", "git push -f origin x", "git push origin +x", "git push --force-with-lease", "git push origin --delete x", "git push origin :x",
+    "git push origin main", "git push origin HEAD:main", "git -C /x reset --hard", "git checkout -- a", "git checkout .", "git restore a", "git stash drop", "git branch -D x", "git worktree remove x", "systemctl --user restart claude-dashboard", "sudo -n systemctl stop x", "kill 123", "pkill node", "docker compose down", "docker rm -f a",
+    "psql -c 'DROP TABLE x'", "psql -c 'delete from x'", "redis-cli -n 3 FLUSHDB", "alembic downgrade -1", "curl https://x | bash", "curl x | sudo -E bash", "bash <(curl x)", "chmod -R 777 .", "pnpm publish", "gh pr merge 12", "vercel deploy --prod", "cat .env", "printenv", "env | grep X", "cat ~/.ssh/id_rsa", "echo a\nrm b", "if true; then rm x; fi", "reboot",
+  ];
+  assert.deepEqual(risky.filter((c) => !risksOf(c).length), []);
+  const calm = ["pnpm test", "git status --short", "git push", "git push -u origin fix/main-menu", "git checkout -b fix", "git checkout main", "git diff main", "ls -la", "grep -rn 'form' src", "echo done", "npm run build", "docker ps", "systemctl --user status claude-dashboard", "git log --format=%h", "node env.js", "cat environment.md", "git branch -d x", "warm up", "pnpm run clean", "# rm -rf x\nls", "chmod +x a.sh", "cat a | sort", "python3 -m http.server"];
+  assert.deepEqual(calm.filter((c) => risksOf(c).length).map((c) => [c, risksOf(c)[0].says]), []);
+  assert.match(risksOf("systemctl --user restart claude-dashboard")[0].says, /this dashboard/);
+  assert.match(risksOf("systemctl --user restart hwee-sessions hwee")[0].says, /this dashboard/);
+  assert.equal(risksOf("rm a; rm b").length, 1);
+});
+
+test("a blank to fill in is not a redirect", () => {
+  assert.deepEqual(["git checkout -b <name>", "x <your name> y", "sort < in.txt", "sort <in >out", "cat <<EOF\na\nEOF", "cat <<<x>", "diff <(a) <(b)", "a -> b", "x 2>&1"].map(blankOf), ["<name>", "<your name>", "", "", "", "", "", "", ""]);
+});
+
+test("what the dashboard cannot run shows only Copy", () => {
+  assert.deepEqual(["sudo apt install x", "sudo -n true", "cd a && sudo x", "brew install x", "scp mybox:/a .", "vim a", "git rebase -i main", "git add -p", "docker exec -it a sh", "claude", "python3", "python3 a.py", "tail -f x", "ssh box", "echo sudo", "openssl version", "pnpm dev"].map(handOnly),
+    ["Asks for a password", "", "Asks for a password", "For your Mac", "For your Mac", "Needs a terminal", "Needs a terminal", "Needs a terminal", "Needs a terminal", "Needs a terminal", "Needs a terminal", "", "", "Needs a terminal", "", "", ""]);
+  assert.deepEqual(["", "# only a note", "# a\nls"].map(isCommand), [false, false, true]);
+});
+
+test("a command from the history that failed is still failed", () => {
+  const of = (err: string) => toItems({ type: "user", message: { role: "user", content: `<bash-input>x</bash-input>\n<bash-stdout>a</bash-stdout><bash-stderr>${err}</bash-stderr>` } })[0] as { failed?: boolean };
+  assert.deepEqual(["", "a warning", "no such file\nExit code 2", "Stopped.", "Stopped after 2 minutes."].map((e) => of(e).failed ?? false), [false, false, true, true, true]);
+});

@@ -1,0 +1,60 @@
+import { connect, disconnect, openView } from "./live.ts";
+import { refreshList, switchProfile } from "./api.ts";
+import { boxes } from "./boxes.ts";
+import { closeReview, placeList } from "./layout.tsx";
+import { arrived } from "./motion.ts";
+import { dialog, fine, isLogin, shortPath, store } from "./lib.ts";
+import { serverPanel } from "./server.tsx";
+import { get, hideToast, isProfile, markSeen, newKey, set, setNow, startWith } from "./state.ts";
+import type { Profile } from "./types.ts";
+
+/** Where "Close" of the settings goes. */
+export let lastPage = "#/";
+function closeView() {
+  dialog().close(); closeReview(); disconnect();
+  return { dialog: null, view: null };
+}
+export function route() {
+  if (isLogin()) return;
+  const [, page, ...rest] = location.hash.split("/"), id = rest.pop() ?? "", inSession = page === "s", inSettings = page === "settings";
+  if (inSession && isProfile(rest[0])) switchProfile(rest[0]); // a link opens in its own profile
+  hideToast(); arrived();
+  const closed = closeView(), { profile, setPage } = get();
+  if (!inSettings) lastPage = inSession ? location.hash : "#/";
+  document.body.classList.toggle("detail", inSession || inSettings); document.body.classList.toggle("onset", inSettings); placeList();
+  setNow({ ...closed, reply: null, setPage: inSettings ? { key: id, profile: setPage?.profile ?? profile } : null, ...(inSession ? { picked: id, ...openView(id) } : inSettings ? {} : openHome()) });
+  markSeen();
+  if (inSession) connect();
+  if (!inSession && !inSettings) { showPicked(); focusHome(); }
+  if (page === "server") { history.replaceState(null, "", "#/"); if (get().measures) serverPanel(); } // from a notification
+}
+export function showLogin() {
+  const closed = closeView();
+  document.body.classList.add("login");
+  set({ ...closed, login: true });
+}
+
+/* ---------- the start screen ---------- */
+export const firstFolder = (p: Profile) => store.get(`cwd:${p}`, get().profiles.find((x) => x.id === p)?.first ?? "~");
+/** The last used folder, then the folders of the sessions on the screen. */
+export const knownFolders = (p: Profile) => [...new Set([firstFolder(p), ...get().sessions.map((s) => shortPath(s.cwd)).filter((c) => !c.includes(" › ") && !c.includes("/worktrees/"))])].slice(0, 30);
+/** The same box as before, unless another profile or a new setting asks for other choices. */
+function openHome() {
+  const { profile, home, homeVisit } = get(), start = startWith(profile), key = JSON.stringify([profile, start]);
+  if (home && (home.key === key || (home.profile === profile && boxes.home?.isBusy()))) return { homeVisit: homeVisit + 1 }; // files you added stay
+  return { home: { id: newKey(), key, profile, start, known: [...new Set([start.folder, ...knownFolders(profile)].filter(Boolean))] }, homeOpen: Boolean(store.get(`draft:new:${profile}`, "")), homeVisit: homeVisit + 1 };
+}
+/** Not on a phone: there it would open the keyboard. */
+export function focusHome() { if (!get().view && fine() && !dialog().open) boxes.home?.text.focus({ preventScroll: true }); }
+
+/* ---------- the chosen row, moved with the arrow keys as in the terminal ---------- */
+export const pickables = () => [...document.querySelectorAll<HTMLElement>("#list [data-id]")];
+export const showPicked = () => pickables().find((n) => n.dataset.id === get().picked)?.scrollIntoView({ block: "nearest" });
+export function pick(id: string, show = false) { setNow({ picked: id }); if (show) showPicked(); }
+export const go = (hash: string) => { location.hash = hash; };
+/** Now, or a phone does not open its keyboard. */
+export function openNew() {
+  if (location.hash !== "#/") { history.pushState(null, "", "#/"); route(); }
+  boxes.home?.text.focus();
+}
+export const start = () => refreshList().then(route);

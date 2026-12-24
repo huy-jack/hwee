@@ -1,0 +1,108 @@
+import { Fragment, useEffect, useRef } from "react";
+import { $, slim, store } from "./lib.ts";
+import { glide } from "./motion.ts";
+import { get, setNow, useApp } from "./state.ts";
+
+/* ---------- the place in the conversation ---------- */
+const log = () => $("#log")!;
+export const isNear = () => { const l = $("#log"); return !l || l.scrollHeight - l.scrollTop - l.clientHeight < 120; };
+export function toBottom(now = false) {
+  const l = log();
+  l.scrollTop = l.scrollHeight;
+  if (now) requestAnimationFrame(() => { l.scrollTop = l.scrollHeight; });
+}
+
+/** Draws more above what you read, and what you read stays at its place. Safari does not do this by itself. */
+export function keepPlace(draw: () => void) {
+  const l = log(), top = l.getBoundingClientRect().top, node = [...l.children].find((n) => !n.classList.contains("earlier") && n.getBoundingClientRect().bottom > top), was = node?.getBoundingClientRect().top;
+  l.style.overflowAnchor = "none"; // else Chrome moves it too
+  draw();
+  if (node?.isConnected) l.scrollTop += node.getBoundingClientRect().top - was!;
+  l.style.overflowAnchor = "";
+}
+
+/** Something in the conversation gets another height, long after its message came in. You stay at the end if you were there, and what you read stays at its place. */
+export function keepStill(node: HTMLElement, draw: () => void) {
+  const l = node.closest<HTMLElement>("#log, .panel");
+  if (!l) return draw();
+  const end = l.id === "log" && isNear(), above = node.getBoundingClientRect().bottom <= l.getBoundingClientRect().top, was = node.offsetHeight;
+  l.style.overflowAnchor = "none";
+  draw();
+  if (end) toBottom(); else if (above) l.scrollTop += node.offsetHeight - was;
+  l.style.overflowAnchor = "";
+}
+
+/* ---------- the width of the panels, saved on this device ---------- */
+type Size = "list" | "tree" | "review";
+const root = document.documentElement;
+/** `list` and `tree` are pixels. `review` is the part of the width that the review gets, in percent. */
+export function setSize(name: Size, n: number | null) {
+  store.set(`size:${name}`, n === null ? "" : String(Math.round(n)));
+  if (name === "review") for (const [k, v] of [["--chat", 100 - n!], ["--review", n]] as const) { if (n === null) root.style.removeProperty(k); else root.style.setProperty(k, `${v}fr`); }
+  else if (n === null) root.style.removeProperty(`--${name}`); else root.style.setProperty(`--${name}`, `${Math.round(n)}px`);
+}
+for (const name of ["list", "tree", "review"] as const) { const n = Number(store.get(`size:${name}`, "")); if (n) setSize(name, n); }
+
+type SplitterProps = { label: string; /** The id of the panel. */ controls?: string; range: () => [number, number]; now: () => number; set: (px: number) => void; reset: () => void; hide: () => void; flip?: boolean };
+/** The line between two panels, with the keys of the W3C "window splitter": arrows, Home, End, and Enter to hide. A double click brings the first width back. */
+export function Splitter({ label, controls, range, now, set, reset, hide, flip = false }: SplitterProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const tell = () => { const node = ref.current; if (!node) return; const [min, max] = range(); node.ariaValueNow = String(Math.round(Math.min(1, Math.max(0, (now() - min) / (max - min || 1))) * 100)); };
+  const to = (px: number) => { const [min, max] = range(); set(Math.min(max, Math.max(min, px))); tell(); };
+  useEffect(() => { const frame = requestAnimationFrame(tell); return () => cancelAnimationFrame(frame); }, []);
+  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button) return;
+    const node = e.currentTarget, from = e.clientX, was = now(), stop = () => { node.onpointermove = null; document.body.classList.remove("resizing"); };
+    node.setPointerCapture(e.pointerId); document.body.classList.add("resizing");
+    node.onpointermove = (m) => {
+      if (Math.abs(m.clientX - from) < 3 && !node.classList.contains("on")) return;
+      const px = was + (m.clientX - from) * (flip ? -1 : 1);
+      if (px < range()[0] * .6) { stop(); set(was); hide(); } else to(px);
+    };
+    node.onpointerup = node.onpointercancel = node.onlostpointercapture = stop;
+  };
+  const key = (e: React.KeyboardEvent) => {
+    const [min, max] = range(), step = { ArrowLeft: -24, ArrowRight: 24 }[e.key];
+    if (step) to(now() + step * (flip ? -1 : 1)); else if (e.key === "Home") to(min); else if (e.key === "End") to(max); else if (e.key === "Enter") hide(); else return;
+    e.preventDefault(); e.stopPropagation();
+  };
+  return <div ref={ref} className={flip ? "sep flip" : "sep"} tabIndex={0} role="separator" aria-orientation="vertical" aria-label={label} aria-valuemin={0} aria-valuemax={100} title="Drag to resize. Double-click for the normal width." aria-controls={controls}
+    onFocus={tell} onDoubleClick={() => { reset(); tell(); }} onPointerDown={drag} onKeyDown={key} />;
+}
+
+/* ---------- the session list can hide ---------- */
+const has = (name: string) => document.body.classList.contains(name);
+/** While you review, the list has its own choice: below 1700 px there is no room for three. */
+const wide = matchMedia("(min-width: 1700px)");
+const listKey = () => (has("reviewing") ? "panel:list:review" : "panel:list");
+const listHidden = () => (store.get(listKey(), "") || (has("reviewing") && !wide.matches ? "hidden" : "shown")) === "hidden";
+/** The choice, not what is on the screen: that changes a moment later. */
+export const isListHidden = () => has("detail") && !has("onset") && listHidden();
+export function placeList() { document.body.classList.toggle("nolist", isListHidden()); }
+export function showList(on: boolean) {
+  if (!get().view || slim()) return;
+  store.set(listKey(), on ? "shown" : "hidden");
+  const side = $("#side")!, place = () => { placeList(); (on ? $("#hide") : $(".top .show"))?.focus(); };
+  side.classList.toggle("comes", on); side.onanimationend = () => side.classList.remove("comes");
+  if (on) place(); else glide("list", place);
+}
+wide.addEventListener("change", placeList);
+
+export function closeReview() {
+  document.body.classList.remove("reviewing"); placeList();
+  if (get().review) setNow({ review: null });
+}
+/** The same, after a press of the user: the panel slides out. A focus that was in it goes to the button in the header that opens it, or the keys start again at the top of the page. */
+export const leaveReview = () => glide("review", () => {
+  const kind = get().review?.kind, inside = $("#review")!.contains(document.activeElement);
+  closeReview();
+  if (inside) $(`#views [data-kind="${kind}"]`)?.focus();
+});
+matchMedia("(min-width: 1100px)").addEventListener("change", (e) => { if (!e.matches) closeReview(); });
+const both = () => $("#main")!.offsetWidth + $("#review")!.offsetWidth;
+export function Review() {
+  const shown = useApp((s) => s.review);
+  return <aside id="review" aria-label="Review" hidden={!shown} data-kind={shown?.kind ?? ""}>{shown && <>
+    <Splitter label="Review width" controls="review" flip range={() => [both() * .3, both() * .75]} now={() => $("#review")!.offsetWidth} set={(px) => setSize("review", px / both() * 100)} reset={() => setSize("review", null)} hide={leaveReview} />
+    <Fragment key={shown.key}>{shown.body}</Fragment></>}</aside>;
+}

@@ -1,0 +1,44 @@
+import type { McpServerConfig, McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { CACHE } from "./paths.ts";
+import { DIR, readState, writeState } from "./state.ts";
+
+/*
+ * Each session has a browser profile of its own, so two sessions in one folder can both use a browser.
+ * The name of a session's browser is also the name of its folder. A session keeps it after /clear and after a restart, and with it the logins.
+ */
+const { DASHBOARD_BROWSERS_DIR, DASHBOARD_STATE_DIR, XDG_CACHE_HOME } = process.env;
+/** Where Playwright keeps its profiles. A test run has its own files, so it can never clean up yours. */
+export const PROFILES = DASHBOARD_BROWSERS_DIR ?? (DASHBOARD_STATE_DIR ? join(DIR, "browsers") : join(XDG_CACHE_HOME || CACHE, "ms-playwright-mcp"));
+export const OWN_NAME = /^dashboard-[0-9a-f]{18}$/;
+/** When this service started. Every browser of an earlier one is closed. */
+export const STARTED = Date.now();
+
+/** Any of these says where the browser or its profile is. Playwright does not start with "isolated" and a folder together. */
+const SET = "isolated|user-data-dir|cdp-endpoint|endpoint|extension|config|storage-state";
+const SET_ARG = new RegExp(`^--(${SET})(=|$)`), SET_ENV = new RegExp(`^PLAYWRIGHT_MCP_(${SET.replaceAll("-", "_").toUpperCase()})$`);
+/** The Playwright servers that would share the profile of the folder, each with a folder of its own. The others stay as they are. */
+export function ownServers(all: Pick<McpServerStatus, "name" | "status" | "config">[], dir: string): Record<string, McpServerConfig> {
+  const out: Record<string, McpServerConfig> = {};
+  for (const { name, status, config: c } of all) {
+    if (status === "disabled" || !c || !("command" in c)) continue;
+    const args = c.args ?? [];
+    if (!args.some((a) => /^@playwright\/mcp(@|$)/.test(a)) || args.some((a) => SET_ARG.test(a)) || Object.keys(c.env ?? {}).some((k) => SET_ENV.test(k))) continue;
+    out[name] = { ...c, type: "stdio", args: [...args, "--user-data-dir", join(dir, name.replace(/[^\w-]+/g, "_"))] };
+  }
+  return out;
+}
+
+/** `open`: a browser was open when this was written. */
+type Known = { name: string; used: number; open: boolean };
+// One list for each port: two copies of this app would write over each other.
+const FILE = `browsers-${process.env.DASHBOARD_PORT ?? 5197}.json`, KEEP_MS = 60 * 86_400_000;
+let known: Record<string, Known> | null = null;
+const all = () => (known ??= readState<{ of: Record<string, Known> }>(FILE, { of: {} }).of);
+export const freshName = () => `dashboard-${randomBytes(9).toString("hex")}`;
+export const knownBrowser = (id: string): Known | undefined => (Object.hasOwn(all(), id) && OWN_NAME.test(all()[id].name) ? all()[id] : undefined);
+export function rememberBrowser(id: string, name: string, open: boolean, now = Date.now()): void {
+  known = Object.fromEntries(Object.entries({ ...all(), [id]: { name, used: now, open } }).filter(([, k]) => now - k.used < KEEP_MS));
+  try { writeState(FILE, { of: known }); } catch (e) { console.error(`The browser of a session was not noted: ${(e as Error).message}`); } // a full disk must not stop Claude's step
+}

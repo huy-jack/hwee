@@ -20,7 +20,7 @@ If `node -v` shows less than 24, or npm says `EACCES: permission denied`, instal
 ## Install on a Mac
 
 ```text
-npm install -g ./hwee-1.2.0.tgz
+npm install -g ./hwee-1.2.1.tgz
 hwee init
 hwee start
 ```
@@ -34,7 +34,7 @@ On a Mac, Hwee does not start by itself with the computer. It also has no memory
 ## Install on Linux or WSL
 
 ```text
-npm install -g ./hwee-1.2.0.tgz
+npm install -g ./hwee-1.2.1.tgz
 hwee init
 ```
 
@@ -109,6 +109,19 @@ When open sessions have to stop for it, `hwee update` says so and changes nothin
 | `journalctl --user -u hwee -n 50` | Linux: the last lines of the log |
 
 Settings are in `~/.config/hwee`. Files that you add to a message and the speech models are in `~/.local/share/hwee`.
+
+## Build it from the source
+
+With [Node.js](https://nodejs.org) 24 or newer, in a clone of this repo:
+
+```text
+npm ci
+npm run package
+```
+
+That writes `out/hwee-<version>.tgz`, the same kind of file as in Releases. `npm run check` checks the types, and `npm test` runs the tests. `npm run check:page` checks the page in a browser: load that once with `npx playwright-core install chromium`.
+
+You can read the code here, but it has no open licence. Ask before you use it in something else.
 
 ## Optional: on your phone
 

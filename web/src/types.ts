@@ -1,0 +1,22 @@
+import type { Halted, LiveEvent, Meter, Pending, Work } from "../../src/live.ts";
+import type { Session } from "../../src/sessions.ts";
+import type { Item, Todo } from "../../src/transcript.ts";
+
+/** The shapes the server sends. Only types, so no server code comes into the page. */
+export type { Ask, Control, Session } from "../../src/sessions.ts";
+export type { Holder } from "../../src/holder.ts";
+export type { Item, Todo } from "../../src/transcript.ts";
+export type { Catalog, Halted, McpServer, Meter, Pending, Work } from "../../src/live.ts";
+export type { ScreenEvent, Tab, Touch } from "../../src/browser.ts";
+export type { Doc, Match } from "../../src/extras.ts";
+export type { Change, Check, FileDiff, Folder, Pr, PrFile, Scope } from "../../src/work.ts";
+export type { Health, Leftover, Point, Used } from "../../src/health.ts";
+export type { TokenUse, Tokens, Use } from "../../src/tokens.ts";
+export type { User, Users } from "../../src/usage.ts";
+export type { Profile, ProfileInfo } from "../../src/profile.ts";
+export type { Detail, LoginCheck, ShownProfile } from "../../src/profiles.ts";
+export type { Settings, StartWith } from "../../src/settings.ts";
+
+/** The first message of a stream: all there is until now. The last six are there only when the session is open in the dashboard. */
+type Snapshot = { type: "snapshot"; session: Session; items: Item[]; partial: string; pending: Pending[]; work: Work[]; todos: Todo[]; mode?: string; model?: string; effort?: string; halted?: Halted; meter?: Meter; suggestion?: string };
+export type StreamEvent = Snapshot | LiveEvent;

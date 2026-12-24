@@ -1,0 +1,142 @@
+import { dialog, isLogin, store } from "./lib.ts";
+import { showLogin } from "./route.ts";
+import { askAnyway, tellFull } from "./server.tsx";
+import { get, isPinned, markSeen, set, toast, type Attached, type State, type View } from "./state.ts";
+import type { Catalog, Folder, Profile, Session, Settings } from "./types.ts";
+
+/** You said no to a question, so nothing is wrong and your text stays. */
+class Kept extends Error {}
+export async function call<T = any>(path: string, body?: object | null, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : { signal })
+    .catch((e) => { throw e.name === "AbortError" ? e : new Error("The dashboard does not answer. Try again in a few seconds."); }); // a restart takes a second
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== "/api/login") { showLogin(); throw new Error("Log in first."); }
+  if (data.full && body) { // the server is short of memory or disk, so it asks before it starts a session, or refuses
+    if (res.status !== 428) tellFull(data.error);
+    else if (await askAnyway(data.error)) return call(`${path}?anyway=1`, body);
+    throw new Kept("Not started.");
+  }
+  if (!res.ok) throw new Error(data.error || `Server error ${res.status}`);
+  return data;
+}
+/** Shows an error as a notice. The button cannot be pressed again while it waits. */
+export async function attempt<T>(button: { disabled: boolean } | null | undefined, fn: () => Promise<T>): Promise<T | undefined> {
+  if (button) button.disabled = true;
+  try { return await fn(); } catch (e) { if (!(e instanceof Kept)) toast((e as Error).message); } finally { if (button) button.disabled = false; }
+}
+export const message = (e: unknown) => (e as Error).message;
+
+/* ---------- the list ---------- */
+/** Settings that this device still saves: the list does not bring the old ones back then. */
+let saving = 0;
+export async function refreshList() {
+  if (document.hidden || isLogin()) return;
+  const asked = get().profile;
+  try {
+    const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "tells" | "settings" | "health" | "measures"> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
+    if (asked !== get().profile) return; // switched while this was loading
+    if (data.profile !== asked) store.set("profile", data.profile); // a new device, or this profile was removed
+    const { settings, profiles, setPage } = get(), next = data.settings && !saving && JSON.stringify(data.settings) !== JSON.stringify(settings) ? data.settings : settings;
+    set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, tells: data.tells, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, measures: data.measures });
+    if (setPage && !data.profiles.some((p) => p.id === setPage.profile)) set({ setPage: { ...setPage, profile: data.profile } });
+    markSeen();
+  } catch (e) { if (asked === get().profile && !isLogin()) set({ listErrors: [`No connection to the computer: ${message(e)}`] }); }
+}
+/** The whole page shows one profile. Each device remembers its own choice. */
+export function switchProfile(p: Profile) {
+  if (p === get().profile) return;
+  store.set("profile", p);
+  set({ profile: p, sessions: [], pins: [], listErrors: [], listLoaded: false });
+  void refreshList();
+}
+/** Shows at once, and goes back when the server did not save it. */
+export async function setPin(s: Session, on: boolean) {
+  const was = get().pins;
+  set({ pins: on ? [...was, s.id] : was.filter((x) => x !== s.id) });
+  try { await call(`/api/sessions/${s.id}/pin`, { profile: s.profile, on }); toast(on ? "Pinned. It stays at the top of the list." : "No longer pinned."); } catch (e) { set({ pins: was }); toast(message(e)); }
+}
+export const togglePin = (s: Session) => setPin(s, !isPinned(s.id));
+
+/** Shows at once. When the server did not save it, the next look at the list brings the old value back. */
+export async function saveSetting(key: string, value: unknown, p?: Profile) {
+  const { settings } = get();
+  set({ settings: (p ? { ...settings, start: { ...settings.start, [p]: { ...settings.start[p], [key]: value } } } : { ...settings, [key]: value }) as Settings });
+  saving++;
+  try { await call("/api/settings", { key, value, ...(p ? { profile: p } : {}) }); } catch (e) { toast(message(e)); }
+  saving--;
+  await refreshList();
+}
+
+/* ---------- skills, commands and models for a folder ---------- */
+const catalogs = new Map<string, Promise<Catalog>>();
+export function getCatalog(cwd: string, of: Profile = get().profile): Promise<Catalog> {
+  const key = `${of}:${cwd}`;
+  let p = catalogs.get(key);
+  if (!p) {
+    p = call<Catalog>(`/api/catalog?profile=${of}&cwd=${encodeURIComponent(cwd)}`);
+    catalogs.set(key, p);
+    p.catch(() => catalogs.delete(key));
+  }
+  return p;
+}
+export async function loadSaved(p: Profile) {
+  const put = (list: string[] | undefined) => set({ saved: { ...get().saved, [p]: list } });
+  if (get().saved[p]) return;
+  put([]);
+  try { put((await call(`/api/prompts?profile=${p}`)).prompts); } catch { put(undefined); }
+}
+
+/** `sum` is the number on the button. Null: nothing changed. */
+export async function readChanges(v: View): Promise<{ folders: Folder[]; sum: View["sum"] }> {
+  const { folders } = await call<{ folders: Folder[] }>(`/api/sessions/${v.id}/changes?profile=${v.session!.profile}`);
+  const f = folders.find((x) => x.branchFiles.length || x.mine.length), own = !f?.branchFiles.length, files = f ? (own ? f.mine : f.branchFiles) : [], add = (k: "plus" | "minus") => files.reduce((n, x) => n + x[k], 0);
+  return { folders, sum: f ? { files: files.length + (own ? f.mineMore : f.more), plus: add("plus"), minus: add("minus") } : null };
+}
+
+/* ---------- photos and files ---------- */
+export const MAX_PHOTOS = 5;
+export const isPhoto = (file: File) => /^image\/(?!svg)/.test(file.type);
+function shrink(bitmap: ImageBitmap, side: number, quality: number) {
+  const k = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+  const c = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(bitmap.width * k)), height: Math.max(1, Math.round(bitmap.height * k)) });
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); // JPEG has no transparency
+  g.drawImage(bitmap, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", quality);
+}
+async function readPhoto(file: File) {
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); } catch { throw new Error(`This browser cannot read ${file.name || "that file"} as a photo.`); }
+  let data = "";
+  for (const [side, quality] of [[2000, .88], [2000, .7], [1400, .7]]) { data = shrink(bitmap, side, quality); if (data.length < 2_000_000) break; }
+  const thumb = shrink(bitmap, 240, .7);
+  bitmap.close();
+  return { data: data.slice(data.indexOf(",") + 1), thumb };
+}
+async function upload(file: File) {
+  const res = await fetch(`/api/files?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Could not send ${file.name}.`);
+  return { path: data.path as string };
+}
+/** A photo goes inside the message. Any other file is saved on the server, and the message names its path. */
+export async function attachment(file: File): Promise<Partial<Attached>> {
+  if (!file.size) throw new Error(`${file.name} is empty, or it is a folder.`);
+  if (isPhoto(file)) try { return await readPhoto(file); } catch { /* this browser cannot show it, so it goes as a file */ }
+  return upload(file);
+}
+/** What the server gets: your text, then one path per file. */
+export function outgoing(text: string, files: Attached[]) {
+  if (files.some((f) => f.busy)) throw new Error("A file is still loading. Try again in a moment.");
+  return { text: [text.trim(), ...files.filter((f) => f.path).map((f) => `@"${f.path}"`)].filter(Boolean).join("\n"), photos: files.filter((f) => f.data).map(({ data, thumb }) => ({ data, thumb })) };
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* not on the http address: use the old way */ }
+  const t = Object.assign(document.createElement("textarea"), { value: text, readOnly: true, className: "offscreen" }), was = document.activeElement as HTMLElement | null;
+  (dialog().open ? dialog() : document.body).append(t); // an open dialog blocks everything outside it
+  t.select();
+  const done = document.execCommand("copy");
+  t.remove(); was?.focus?.({ preventScroll: true });
+  return done;
+}
