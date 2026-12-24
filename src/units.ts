@@ -8,7 +8,8 @@ export const PAGE = `${NAME}.service`, SESSIONS = `${NAME}-sessions.service`, RE
 const quote = (v: string) => `"${v.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
 
 export function units(o: Install): Record<string, string> {
-  const path = [dirname(o.node), ...o.path.split(":")].filter((d, i, all) => d.startsWith("/") && all.indexOf(d) === i).join(":");
+  // Yours comes first: the sessions keep the version of Node.js that you work with.
+  const path = [...o.path.split(":"), dirname(o.node)].filter((d, i, all) => d.startsWith("/") && all.indexOf(d) === i).join(":");
   const service = (file: string, more: string[]) => ["[Service]", `ExecStart=${quote(o.node)} ${quote(`${o.app}/${file}`)}`, `Environment=${quote(`DASHBOARD_PORT=${o.port}`)}`, `Environment=${quote(`DASHBOARD_UNIT=${NAME}`)}`, `Environment=${quote(`PATH=${path}`)}`, ...more,
     "# API keys for a profile that uses them. The file does not have to be there.", `EnvironmentFile=-${o.dir.replaceAll("%", "%%")}/env`, "Restart=always", "RestartSec=5", "# One command that runs out of memory must not end every other session.", "OOMPolicy=continue", "# When the whole computer has no memory left, Linux ends sessions (300) before this.", "OOMScoreAdjust=100"];
   return {

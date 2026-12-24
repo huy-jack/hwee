@@ -20,7 +20,7 @@ If `node -v` shows less than 24, or npm says `EACCES: permission denied`, instal
 ## Install on a Mac
 
 ```text
-npm install -g ./hwee-1.2.1.tgz
+npm install -g ./hwee-1.2.2.tgz
 hwee init
 hwee start
 ```
@@ -34,7 +34,7 @@ On a Mac, Hwee does not start by itself with the computer. It also has no memory
 ## Install on Linux or WSL
 
 ```text
-npm install -g ./hwee-1.2.1.tgz
+npm install -g ./hwee-1.2.2.tgz
 hwee init
 ```
 

@@ -83,7 +83,7 @@ test("a running session is in the profile that saves it, also with three profile
 });
 test("the systemd files keep strange characters", () => {
   const all = units({ app: "/home/a b/hwee/current/app", node: "/opt/50%/node", path: "/usr/bin:relative:/usr/bin", dir: "/home/a b/.config/hwee", host: "127.0.0.1", port: 6000 }), page = all["hwee.service"];
-  assert.match(page, /^ExecStart="\/opt\/50%%\/node" "\/home\/a b\/hwee\/current\/app\/server\.js"$/m); assert.match(page, /^Environment="PATH=\/opt\/50%%:\/usr\/bin"$/m);
+  assert.match(page, /^ExecStart="\/opt\/50%%\/node" "\/home\/a b\/hwee\/current\/app\/server\.js"$/m); assert.match(page, /^Environment="PATH=\/usr\/bin:\/opt\/50%%"$/m);
   assert.match(page, /^Environment="DASHBOARD_PORT=6000"$/m); assert.match(page, /^Environment="DASHBOARD_HOST=127\.0\.0\.1"$/m);
   assert.ok(!all["hwee-sessions.service"].includes("DASHBOARD_HOST"));
 });
