@@ -5,7 +5,7 @@ import { Icon } from "./icons.tsx";
 import { ago, joined, plural, shortPath } from "./lib.ts";
 import { toast, useApp } from "./state.ts";
 import type { Health, Leftover, Point, Used, User, Users } from "./types.ts";
-import { closeDialog, ErrorLine, openDialog, panel, Small, Soft } from "./ui.tsx";
+import { closeDialog, ErrorLine, openDialog, panel, Small, Soft, useMedia } from "./ui.tsx";
 
 /* The state of the server: one line under the header, and the panel behind it. */
 const round = (mb: number) => { const n = mb / 1024; return n < 10 ? n.toFixed(1) : String(Math.round(n)); };
@@ -16,8 +16,8 @@ export const serverPanel = () => void panel("Server", <ServerPanel />);
 
 /** Always there, so a full server is no surprise. Never looks fine when the numbers are old. */
 export function Meter() {
-  const h = useApp((s) => s.health);
-  if (!h) return null;
+  const h = useApp((s) => s.health), phone = useMedia("(max-width: 800px)");
+  if (!h || (phone && worst(h) === "ok")) return null;
   const level = worst(h), low = [h.memory !== "ok" && "memory", h.disk !== "ok" && "disk space"].filter(Boolean).join(" and ");
   const text = h.stale !== null ? `Recorder stopped ${span(h.stale)} ago` : low ? `${level === "critical" ? "Almost no" : "Low on"} ${low}${h.waits ? `, ${plural(h.waits, "session")} not open yet` : ""}` : "";
   return <button id="server" className={level} type="button" title="Memory and disk of the server" onClick={serverPanel}>
@@ -26,6 +26,12 @@ export function Meter() {
     {h.stale === null && <><span>{`${round(h.ram.free)} GB memory`}<i>{` of ${round(h.ram.total)} GB`}</i> free</span>
       {h.drive && <span className={text ? "more" : undefined}>{`${gb(h.drive.free)} disk`}<i> free</i></span>}</>}
   </button>;
+}
+
+/** On a phone the line is only there when something is wrong. Else this sign in the header opens the same panel. */
+export function MeterButton() {
+  const h = useApp((s) => s.health), phone = useMedia("(max-width: 800px)");
+  return h && phone && worst(h) === "ok" ? <button id="meter" className="ico" type="button" aria-label="Server: memory and disk are fine" title="Memory and disk of the server" onClick={serverPanel}><Icon name="gauge" /></button> : null;
 }
 
 /* ---------- the panel ---------- */

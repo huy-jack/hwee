@@ -11,6 +11,7 @@ import { lookFolder } from "./src/folders.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
 import { closeUnused, forward, openSessions } from "./src/link.ts";
+import { withAsking } from "./src/asking.ts";
 import { listAll, prLinks, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
 import { pins, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
@@ -106,7 +107,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const profile = (findProfile(url.searchParams.get("profile")) ?? profiles()[0]).id;
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, problem: e.message }));
     const { sessions, errors } = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem);
-    return json(res, 200, { profile, profiles: shown(), sessions: await withBrowsers(sessions), errors, pins: pins(profile), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
+    return json(res, 200, { profile, profiles: shown(), sessions: await withAsking(await withBrowsers(sessions)), errors, pins: pins(profile), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
   }
   if (req.method === "GET" && url.pathname === "/api/folder") { const cwd = parseFolder(url.searchParams.get("cwd")); return json(res, 200, { git: gitTop(cwd) === cwd }); }
   if (req.method === "GET" && url.pathname === "/api/folders") return json(res, 200, await lookFolder(parseProfile(url.searchParams.get("profile")), (url.searchParams.get("path") ?? "").slice(0, 1_000)));

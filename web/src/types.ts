@@ -3,7 +3,8 @@ import type { Session } from "../../src/sessions.ts";
 import type { Item, Todo } from "../../src/transcript.ts";
 
 /** The shapes the server sends. Only types, so no server code comes into the page. */
-export type { Ask, Control, Session } from "../../src/sessions.ts";
+export type { Ask, Control } from "../../src/sessions.ts";
+export type { Listed as Session } from "../../src/asking.ts";
 export type { Holder } from "../../src/holder.ts";
 export type { Item, Todo } from "../../src/transcript.ts";
 export type { Catalog, Halted, McpServer, Meter, Pending, Work } from "../../src/live.ts";

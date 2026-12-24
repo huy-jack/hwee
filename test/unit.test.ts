@@ -20,6 +20,7 @@ import type { Session } from "../src/sessions.ts";
 import { earlierPrompts, fileName, pasted, rankFiles, searchConversation } from "../src/extras.ts";
 import { findImage, imagesBeside, searchAll } from "../src/extras.ts";
 import { foldersIn, parseChanges, prLink, readChanges, readDiff, toPr, toPrFile, trace } from "../src/work.ts";
+import { endsAsking, isAsking } from "../src/asking.ts";
 import { readFrom, readTail, statusLine, toItems, toolDiff } from "../src/transcript.ts";
 
 test("a folder rule sends a project to one profile", () => {
@@ -245,6 +246,16 @@ test("only a name from /rename counts as the name of a session, not one that Cla
   assert.deepEqual([(await describe(path)).title, (await describe(path)).name], ["Made by Claude", ""]);
   add({ type: "custom-title", customTitle: "mine" }); add({ type: "ai-title", aiTitle: "Made by Claude" });
   assert.deepEqual([(await describe(path)).title, (await describe(path)).name], ["mine", "mine"]);
+});
+
+test("a session asks when Claude's last message ends with a question and you did not answer", async () => {
+  for (const yes of ["Done.\n\nShall I merge it?", "**Shall I merge it?**", "Shall I merge it? It takes an hour.", "Shall I run this?\n\n```bash\nnpm test\n```", "Two ways.\n\nWhich one?\n- A\n- B", "Look.\n\nneeds input: your word on #12"]) assert.equal(endsAsking(yes), true, yes);
+  for (const no of ["", "Done.", "Why did it fail?\n\nThe path was wrong. I fixed it.", "See https://x.io/a?b=1 for more.", "Done.\n\n```ts\nconst a = b ? c : d;\n```"]) assert.equal(endsAsking(no), false, no);
+  const path = join(mkdtempSync(join(tmpdir(), "dash-")), "s.jsonl"), add = (l: object) => appendFileSync(path, `${JSON.stringify(l)}\n`), says = (text: string) => add({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  add({ type: "user", cwd: "/work", message: { content: "Go" } }); says("Shall I merge it?"); assert.equal(await isAsking(path), true);
+  add({ type: "user", isMeta: true, message: { content: "hidden" } }); add({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t", content: "out" }] } }); assert.equal(await isAsking(path), true, "not an answer of yours");
+  add({ type: "user", message: { content: "Yes" } }); assert.equal(await isAsking(path), false, "you answered");
+  says("Merged."); assert.equal(await isAsking(path), false);
 });
 
 test("a password is saved as a hash, and wrong tries are limited", () => {

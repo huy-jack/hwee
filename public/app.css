@@ -69,7 +69,7 @@ input.flip { position: relative; appearance: none; width: 36px; height: 22px; mi
 .stats .keys { display: none; margin-left: auto; gap: 14px; } .keys span { display: inline-flex; align-items: center; gap: 5px; } kbd { display: inline-block; min-width: 20px; padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--sunk); color: var(--soft); font: var(--f12)/1.4 var(--sans); text-align: center; } @media (pointer: fine) and (min-width: 801px) { .stats .keys { display: flex; } }
 .row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .row.old .t { color: var(--soft); }
 .p, time { flex: none; font-size: var(--f12); font-weight: 400; color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; } .p { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
-.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; } .dot.need { background: var(--warn); } .dot.new { background: var(--new); }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; } .dot:is(.need, .asks) { background: var(--warn); } .dot.new { background: var(--new); }
 .dot.busy { width: 10px; height: 10px; margin: 0 -1px; border: 1.5px solid var(--line2); border-top-color: var(--text); animation: turn 1s linear infinite; } @keyframes turn { to { rotate: 1turn; } } @media (prefers-reduced-motion: reduce) { .dot.busy { animation: none; border-color: var(--text); } }
 .card { display: flex; flex-direction: column; margin: 0 0 8px; padding: 12px 14px; border: 1px solid var(--line2); border-radius: 12px; background: var(--panel); box-shadow: var(--rest); } .card.on { background: var(--on); }
 .card > a:first-child { display: flex; align-items: baseline; gap: 8px; color: inherit; text-decoration: none; } .card b { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -291,7 +291,7 @@ dialog::backdrop { background: var(--shade, rgb(0 0 0 / .4)); /* an older browse
 @media (max-width: 800px) {
   body { grid-template-columns: minmax(0, 1fr); }
   body.detail #side { display: none; }
-  .row { gap: 0; } .row > a { flex-wrap: wrap; column-gap: 10px; row-gap: 0; padding-block: 8px; } .row .l { order: 1; flex: 0 0 100%; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .row .l:empty { display: none; }
+  .row { gap: 0; }
   .back { display: inline-grid; } .top { padding-inline: 24px 4px; } #log { padding: 8px 16px 24px; } #foot { padding-inline: 16px; } #strip { padding-inline: 16px; }
   .bar { min-height: 56px; padding-right: 4px; } .bar h1 { font-size: var(--f20); } .quiet i { display: none; }
 }
@@ -303,10 +303,10 @@ dialog::backdrop { background: var(--shade, rgb(0 0 0 / .4)); /* an older browse
   .ico { width: 44px; height: 44px; } .btn, .mini { min-height: 44px; } .row > a { min-height: max(48px, calc(48px * var(--sp))); } .p, time { font-size: var(--f13); } #list h2 { font-size: var(--f13); } #list h2 button { min-height: 44px; } #list h2:has(button) { margin-top: 4px; }
   .bar h1, .picks .quiet, .stats button, #strip button { min-height: 44px; } .picks .quiet { padding: 0 4px; } .picks .quiet:has([name="mode"]) { flex: none; /* what Claude may do is never cut off */ } .voice:not([data-step="off"]) { margin-left: auto; } .picks:has(+ .voice:not([data-step="off"])) { display: none; } .send { min-width: 40px; height: 40px; border-radius: 20px; } .steps > summary { min-height: 40px; }
 }
-/* The list on a phone: name, time and one status line. Everything else is behind "⋯" or a tap. */
+/* The list on a phone: one line with the name, a dot and the time. The status line and everything else is behind "⋯" or a tap. */
 @media (max-width: 800px) {
-  .row :is(.p, .pr), .do :is(.mini, small), .card .p, #new { display: none; } .do { padding: 0; } .do .more { width: 44px; height: 44px; margin-right: -13px; } .do .more svg { width: 20px; height: 20px; } .alone { display: none !important; }
-  .row .dot { order: 0; } .row .t { order: -1; } .row .dot:not(.busy, .new) { display: none; } .row time { order: 0; }
+  .row :is(.l, .p, .pr), .do :is(.mini, small), .card .p, #new { display: none; } .do { padding: 0; } .do .more { width: 44px; height: 44px; margin-right: -13px; } .do .more svg { width: 20px; height: 20px; } .alone { display: none !important; }
+  .row .dot { order: 0; } .row .t { order: -1; } .row .dot:not(.busy, .new, .asks) { display: none; } .row time { order: 0; }
   .card { position: relative; margin-inline: 0; } .card > a:first-child::after { content: ""; position: absolute; inset: 0; } .card :is(.btn, code) { position: relative; }
   .card.plain { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding-block: 10px; } .card.plain > a { grid-column: 1 / -1; } .card.plain p, .card.plain .actions > a { display: none; } .card.plain > span { margin-top: 2px; color: var(--soft); -webkit-line-clamp: 2; } .card.plain .actions { margin: 0; } .card.plain .btn { padding: 0 16px; }
   .locked:has(.btn + .btn) { flex-wrap: wrap; padding: 12px; } .locked:has(.btn + .btn) p { flex: 1 0 100%; padding-inline: 4px; } .locked .btn + .btn, .locked .btn:has(+ .btn) { flex: 1 1 0; }
@@ -314,7 +314,7 @@ dialog::backdrop { background: var(--shade, rgb(0 0 0 / .4)); /* an older browse
   /* A window comes from below, where the thumb is. One with a field stays in the middle: at the bottom the keyboard would lie on it. */
   dialog:not(:has(.palette, .doc, .big, textarea, input:not([type="checkbox"], [type="radio"]))) { inset: auto 0 0; width: 100vw; max-width: 100vw; max-height: 85dvh; margin: 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; } dialog:has(.panel):not(:has(.palette, .doc, textarea, input:not([type="checkbox"], [type="radio"]))) { padding-bottom: env(safe-area-inset-bottom); }
   dialog:has(> .big) { inset: 0; width: 100vw; max-width: none; height: 100dvh; margin: 0; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); border-radius: 0; } .big .panelhead { padding-right: 4px; } .big .area { padding: 12px; }
-  .actions .btn { flex: 1 1 0; } .panelhead { padding-left: 20px; } dialog .panel:not(.doc) { padding-inline: 20px; } dialog form.ask .actions { margin-inline: -20px; padding-inline: 20px; } dialog { padding: 20px; } .card .actions .btn:only-child { flex: 0 1 auto; padding: 0 20px; } .palette .keys { display: none; } .row > a:has(> .held) .t { flex-basis: 60%; } .row > a:has(> .held) .l { flex: 1 1 40%; min-width: 0; } .row .held { order: 2; }
+  .actions .btn { flex: 1 1 0; } .panelhead { padding-left: 20px; } dialog .panel:not(.doc) { padding-inline: 20px; } dialog form.ask .actions { margin-inline: -20px; padding-inline: 20px; } dialog { padding: 20px; } .card .actions .btn:only-child { flex: 0 1 auto; padding: 0 20px; } .palette .keys { display: none; } .row .held { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* One left edge for the name of the profile, the headings, the cards and the rows. */
   #list h2 { margin-inline: 0; } body:not(.detail) #list h2 button { padding-left: 0; } body:not(.detail) .row > a { padding-inline: 0 8px; } .row:hover { background: none; } body:not(.detail) .bar { padding-right: 3px; } .empty { padding-inline: 0; }
   body:not(.detail) #search { width: calc(100% - 32px); margin: 0 16px 4px; }

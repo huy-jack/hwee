@@ -9,6 +9,8 @@ const { ID } = data;
 const row = (id: string) => `#s-${id}`;
 const session = (id: string, profile = "acme") => `#/s/${profile}/${id}`;
 const box = "#foot textarea[name=text]", home = "#compose textarea";
+/** The state of the server: a line, or on a phone a sign in the header while all is fine. */
+const METER = "#server, #meter";
 /** A notice can lie over the buttons at the top, for 5 seconds. */
 const quiet = async (t: Test) => { if (await t.page.locator("#toast").isVisible()) await t.settle(5100); };
 /** Opens the menu of a session, and one line of it. */
@@ -823,6 +825,20 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.on.clear(); t.fx.locked = false; await t.click("#main button"); await t.snap("logged-in"); t.check(await t.page.locator("#log .md").count() > 0, "the session opens after the login");
     t.fx.locked = true; await t.settle(5100); await t.snap("logged-out"); await t.settle(5100); await t.snap("asks-nothing");
   },
+  /** A phone shows only the name of a session, and a dot when its last answer ends with a question. The server is a sign in the header until something is wrong. */
+  async short(t) {
+    const visible = (at: string) => t.page.locator(at).isVisible(), dot = (id: string) => t.page.locator(`${row(id)} .dot`).getAttribute("class");
+    t.fx.health = data.health(); Object.assign(t.fx.get(ID.prs), { asks: true, line: "Shall I merge both?" }); Object.assign(t.fx.get(ID.stopped), { asks: true }); await t.go(); await t.snap("list");
+    t.check(await visible(`${row(ID.prs)} .l`) === !t.phone, "the status line is not on a phone"); t.check(await dot(ID.prs) === (t.phone ? "dot asks" : "dot"), `only a phone needs the dot: ${await dot(ID.prs)}`); t.check(await dot(ID.stopped) === "dot", "an old question has no dot");
+    t.check(await visible("#meter") === t.phone && await visible("#server") === !t.phone, "all is fine: a sign on a phone, else the line");
+    if (t.phone) {
+      const high = await t.page.locator(".row").evaluateAll((all) => all.map((n) => Math.round(n.getBoundingClientRect().height))); t.check(high.every((h) => h === 48), `every row is one line: ${high}`);
+      await t.click(`${row(ID.prs)} .more`); t.check((await t.page.locator("#dialog").textContent())!.includes("Shall I merge both?"), "the line is behind the three dots"); await t.snap("more"); await shutAny(t);
+    }
+    const head = t.page.locator('#list h2 button:has-text("Ready")'); await head.click(); await t.settle(); await t.snap("folded"); t.check(await head.locator(".dot.asks").count() === (t.phone ? 1 : 0), "a folded group says that one asks"); await head.click();
+    t.fx.get(ID.prs).status = "busy"; t.fx.health = data.health("warn"); await t.settle(5100); await t.snap("low"); t.check(await dot(ID.prs) === "dot busy", "it works again, so it asks nothing"); t.check(await visible("#server") && !await visible("#meter"), "low memory brings the line back");
+    t.fx.health = data.health("ok", { stale: 720 }); await t.settle(5100); t.check(await visible("#server") && !await visible("#meter"), "old numbers do not look fine");
+  },
   /** The groups of the list fold, and stay so. */
   async folds(t) {
     const head = (name: string) => t.page.locator(`#list h2 button:has-text("${name}")`), rows = () => t.page.locator("#list [data-id]").count(), shows = (id: string) => t.page.locator(row(id)).count();
@@ -939,7 +955,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.limits = false; t.fx.health = data.mac(); t.fx.on.set("GET /api/server/history", { points: data.points("day").map((p) => ({ ...p, windows: null, disk: 120_000 })) }); t.fx.on.set("GET /api/server", { ...data.users, health: t.fx.health, stacks: [], leftovers: [] });
     await t.page.reload(); await t.settle(600); await t.snap("sessions"); const text = (await rows())!;
     t.check(!text.includes("Memory for each session") && text.includes("Protect the server"), `only what works on a Mac: ${text.slice(0, 200)}`);
-    await t.go(); await t.click("#server"); await t.settle(300); await t.snap("panel"); const panel = (await t.page.locator(".server").textContent())!;
+    await t.go(); await t.click(METER); await t.settle(300); await t.snap("panel"); const panel = (await t.page.locator(".server").textContent())!;
     t.check(!/Windows|Ubuntu|Left over|Tests and dev servers/.test(panel) && await t.page.locator(".server .limits").count() === 1, `one limit, that of the disk: ${panel.slice(0, 200)}`); await shutAny(t);
     t.fx.health = data.mac("warn"); await t.settle(5100); await t.snap("low"); await t.click("#server"); await t.settle(300); t.check((await t.page.locator(".server .state").textContent())!.includes("macOS says that memory is low."), "macOS is named as the one who says it"); await t.snap("low-panel"); await shutAny(t);
   },
@@ -968,7 +984,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     if (t.phone) { await t.page.locator("#profile").selectOption("settings"); await t.snap("from-the-profile-list"); await t.click(".setnav a:nth-child(3)"); await t.snap("a-section"); await t.click(".top .back"); await t.snap("back-to-all"); await t.click(".top .back"); await t.snap("back-to-the-list"); } else { await t.click("#gear"); await t.snap("gear"); await t.click(".top .shut"); await t.snap("closed"); }
   },  async server(t) {
     const full = (text: string, status: number) => t.fx.on.set("POST /api/sessions", () => { throw Object.assign(new Error(text), { status, full: true }); }), again = async () => { await t.page.locator("#compose textarea").fill("Go"); await t.settle(); await t.click("#compose [type=submit]"); await t.settle(); };
-    t.fx.health = data.health(); await t.go(); await t.snap("meter"); await t.click("#server"); await t.settle(300); await t.snap("panel");
+    t.fx.health = data.health(); await t.go(); await t.snap("meter"); await t.click(METER); await t.settle(300); await t.snap("panel");
     if (!t.phone) { const b = (await t.page.locator(".chart svg").first().boundingBox())!; await t.page.mouse.move(b.x + b.width / 2, b.y + 30); await t.snap("chart-point"); }
     await t.click(".server .chips label:nth-child(2)"); await t.settle(300); await t.snap("two-weeks"); await t.click('.server summary:text-is("Show as a table")'); await t.snap("table"); await t.click('.server summary:text-is("Swap and Windows memory")'); await t.click('.server summary:text-is("Windows memory over time")'); await t.snap("all-numbers");
     await t.click('.server button:has-text("idle for over")'); await t.snap("close-idle-asks"); await t.click("#dialog .primary"); await t.settle(300); await t.snap("closed-idle"); await quiet(t);
@@ -983,7 +999,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
   },
   /** A Linux without Windows and without swap: nothing on the page speaks of them, or of a distribution. */
   async plain(t) {
-    t.fx.health = data.plain(); t.fx.on.set("GET /api/server/history", { points: data.plainPoints() }); await t.go(); await t.snap("meter"); await t.click("#server"); await t.settle(300); await t.snap("panel");
+    t.fx.health = data.plain(); t.fx.on.set("GET /api/server/history", { points: data.plainPoints() }); await t.go(); await t.snap("meter"); await t.click(METER); await t.settle(300); await t.snap("panel");
     await t.click('.server summary:text-is("Show as a table")'); const text = (await t.page.locator(".server").textContent())!; await t.snap("table");
     t.check(!/Windows|Swap|Ubuntu|Debian/.test(text) && text.includes("Warning under 3.8 GB"), `only what this computer has: ${text.slice(0, 200)}`); await shutAny(t);
     t.fx.limits = false; await t.go("#/settings/sessions"); await t.page.reload(); await t.settle(600); const rows = (await t.page.locator(".setbody").textContent())!; await t.snap("without-systemd");

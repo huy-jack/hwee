@@ -9,7 +9,7 @@ import { $ } from "./lib.ts";
 import { List } from "./list.tsx";
 import { keepPush, pushPanel } from "./push.tsx";
 import { go, openNew, route, start } from "./route.ts";
-import { Meter } from "./server.tsx";
+import { Meter, MeterButton } from "./server.tsx";
 import { UpdateRow } from "./update.tsx";
 import { SessionView } from "./session.tsx";
 import { SettingsPage } from "./settings.tsx";
@@ -52,6 +52,7 @@ function Side() {
     <header className="bar">
       <ProfilePick />
       <a id="home" className="ico" href="#/" aria-label="All sessions" title="All sessions"><Icon name="home" /></a>
+      <MeterButton />
       <FindButton />
       <InstallButton />
       <button id="bell" className="ico" type="button" aria-label="Notifications" title="Notifications" onClick={pushPanel}><Icon name="bell" /></button>
