@@ -4,4 +4,5 @@
  * A new key: add it here in a release that the old one still signs, and take the old one out later.
  */
 export const KEYS: readonly string[] = [
+  "MCowBQYDK2VwAyEA2qpxgpoEkStUW278jXAtkiyu1f+WVV8TXZqbnYmf9EI=",
 ];
