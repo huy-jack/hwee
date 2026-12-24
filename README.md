@@ -29,7 +29,7 @@ hwee start
 
 Use the Terminal of the Mac itself. Over ssh, Claude Code often cannot read its login.
 
-On a Mac, Hwee does not start by itself with the computer. It also has no memory limit for a session, and it does not show memory and disk.
+On a Mac, Hwee does not start by itself with the computer. It also has no memory limit for a session. It shows memory and disk, and it warns when macOS itself says that memory is low.
 
 ## Install on Linux or WSL
 
@@ -38,7 +38,7 @@ npm install -g ./hwee-1.2.2.tgz
 hwee init
 ```
 
-`hwee init` asks for your profiles and a password. Then it starts Hwee as a service, and starts it again with the computer. Only to try it, without a service: `hwee start`. With `python3`, the page also shows memory and disk.
+`hwee init` asks for your profiles and a password. Then it starts Hwee as a service, and starts it again with the computer. Only to try it, without a service: `hwee start`. With `python3`, the page also shows memory and disk. It shows only what your computer has: in WSL also the memory of Windows and the Windows drive that holds your Linux. A memory limit for each session needs systemd.
 
 In WSL, turn systemd on if it is off. Put this in `/etc/wsl.conf`, then run `wsl --shutdown` in Windows:
 

@@ -7,6 +7,7 @@
   devmem reap --apply    TERM, then KILL after 10 s, the orphans listed by `reap`
   devmem reap --apply --pid N[,N]   same, limited to these PIDs (each must still qualify)
   devmem record          loop forever, one sample every 15 s (systemd user service)
+  devmem record --with-parent   the same, but it ends with the program that started it
   devmem history [H]     low-water marks from the recorder for the last H hours (default 24)
 
 Kill rule: only processes in a dev class (MCP server, browser, vite, uvicorn,
@@ -17,10 +18,10 @@ they run the binary inside node_modules/@anthropic-ai/claude-agent-sdk-*.
 
 Lives in scripts/devmem. ~/.local/bin/devmem can be a link to it.
 """
-import json, os, re, signal, subprocess, sys, time
+import fcntl, json, os, re, signal, subprocess, sys, time
 from collections import defaultdict
 
-STATE = os.path.expanduser("~/.local/state/devmem")
+STATE = os.environ.get("DASHBOARD_DEVMEM_DIR") or os.path.expanduser("~/.local/state/devmem")
 CPU_STATE = os.path.join(STATE, "session-cpu.json")
 os.makedirs(STATE, exist_ok=True)
 HZ = os.sysconf("SC_CLK_TCK")
@@ -36,7 +37,7 @@ RECORD_EVERY_S = 15
 GROUPS_EVERY_S = 60
 HOST_EVERY_S = 300  # Windows memory, and both disks
 KEEP_DAYS = 14
-POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 
 
 def read(path):
@@ -366,31 +367,80 @@ def groups(P):
 
 
 def disk():
-    """Free space as Ubuntu sees it. The Windows drive under it can be smaller: see host_disk_free_mb."""
-    v = os.statvfs("/")
+    """The fuller one of the system disk and the disk of your home folder: often the same. In WSL the Windows drive under it can be smaller: see host()."""
+    all = [os.statvfs(p) for p in ("/", os.path.expanduser("~"))]
+    v = min(all, key=lambda v: v.f_bavail * v.f_frsize)
     return dict(disk_free_mb=round(v.f_bavail * v.f_frsize / 1048576), disk_total_mb=round(v.f_blocks * v.f_frsize / 1048576))
 
 
+def wslpath(*args):
+    return subprocess.run(["wslpath", *args], capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+
+
+# Windows keeps for each Linux its name and the folder of its disk file. So the drive is known, also when it is not C:.
+HOST_SCRIPT = r"""
+$o = Get-CimInstance Win32_OperatingSystem
+$r = @{ free = $o.FreePhysicalMemory; total = $o.TotalVisibleMemorySize; vfree = $o.FreeVirtualMemory; vtotal = $o.TotalVirtualMemorySize }
+$l = @(Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss\* -ErrorAction SilentlyContinue | Where-Object { $_.DistributionName -eq '@NAME@' })
+if ($l.Count -eq 1) {
+  $at = $l[0].BasePath -replace '^\\\\\?\\', ''
+  if ($at -match '^[A-Za-z]:') {
+    $d = [IO.DriveInfo]::new($at.Substring(0, 1)); $r.drive = $at.Substring(0, 2).ToUpper(); $r.dfree = $d.AvailableFreeSpace; $r.dtotal = $d.TotalSize
+    $name = if ($l[0].VhdFileName) { $l[0].VhdFileName } else { 'ext4.vhdx' }
+    $f = Get-Item -LiteralPath (Join-Path $at $name) -ErrorAction SilentlyContinue
+    if ($f) { $r.file = $f.Length }
+  }
+}
+$r | ConvertTo-Json -Compress
+"""
+
+
+def is_wsl():
+    return "microsoft" in os.uname().release.lower()
+
+
+def host_row(r):
+    """What Windows said, in MB. Its memory is in KB, its drive in bytes."""
+    out = dict(host_free_mb=round(r["free"] / 1024), host_total_mb=round(r["total"] / 1024),
+               host_commit_mb=round((r["vtotal"] - r["vfree"]) / 1024), host_commit_limit_mb=round(r["vtotal"] / 1024))
+    if r.get("drive"):
+        out.update(host_drive=r["drive"], host_disk_free_mb=round(r["dfree"] / 1048576), host_disk_total_mb=round(r["dtotal"] / 1048576))
+    if r.get("file"):
+        out["host_vhdx_mb"] = round(r["file"] / 1048576)
+    return out
+
+
 def host():
+    """Only in WSL: the memory of Windows, and the drive that holds this Linux."""
+    if not is_wsl():
+        return {}
     try:
-        r = subprocess.run(
-            [POWERSHELL, "-NoProfile", "-Command",
-             "$o=Get-CimInstance Win32_OperatingSystem; $v=@(Get-ChildItem \"$env:LOCALAPPDATA\\wsl\\*\\ext4.vhdx\" -ErrorAction SilentlyContinue);"
-             "$size=if($v.Count -eq 1){$v[0].Length}else{0};"  # with two Linux systems, it is not known which file is this one
-             "\"$($o.FreePhysicalMemory) $($o.TotalVirtualMemorySize) $($o.FreeVirtualMemory) $($o.TotalVisibleMemorySize) $((Get-PSDrive C).Free) $size\""],
-            capture_output=True, text=True, timeout=30,
-        )
-        free, vtot, vfree, ram, cfree, vhdx = (int(x) / 1024 for x in r.stdout.split())
-        out = dict(host_free_mb=round(free), host_commit_mb=round(vtot - vfree), host_commit_limit_mb=round(vtot), host_total_mb=round(ram),
-                   host_disk_free_mb=round(cfree / 1024))
-        return {**out, "host_vhdx_mb": round(vhdx / 1024)} if vhdx else out
+        name = wslpath("-w", "/").strip("\\").split("\\")[-1]  # \\wsl.localhost\Ubuntu\
+        script = HOST_SCRIPT.replace("@NAME@", name.replace("'", "''"))
+        r = subprocess.run([wslpath(POWERSHELL), "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=30)
+        return host_row(json.loads(r.stdout))
     except Exception:
         return {}
 
 
-def record():
+def wait_for_turn(over):
+    """Two recorders would write every line twice. The second one waits here until the first one ends."""
+    lock = open(os.path.join(STATE, "record.lock"), "w")
+    while not over():
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except OSError:
+            time.sleep(RECORD_EVERY_S)
+    return None
+
+
+def record(with_parent=False):
+    parent = os.getppid()
+    over = lambda: with_parent and os.getppid() != parent
+    lock = wait_for_turn(over)  # held until this process ends
     last_groups = last_host = 0
-    while True:
+    while lock and not over():
         now = time.time()
         m, psi = meminfo()
         row = dict(
@@ -414,7 +464,10 @@ def record():
             last_groups = now
         if 100 * m["MemAvailable"] / m["MemTotal"] < WARN_AVAIL_PCT:
             row["warn"] = "low MemAvailable"
-            subprocess.run(["logger", "-t", "devmem", f"WARN MemAvailable {row['avail_mb']} MB"])
+            try:
+                subprocess.run(["logger", "-t", "devmem", f"WARN MemAvailable {row['avail_mb']} MB"])
+            except OSError:
+                pass  # a small Linux can be without logger
         path = os.path.join(STATE, f"record-{time.strftime('%Y-%m-%d')}.jsonl")
         with open(path, "a") as f:
             f.write(json.dumps(row) + "\n")
@@ -462,7 +515,7 @@ if __name__ == "__main__":
         only = {int(n) for n in sys.argv[sys.argv.index("--pid") + 1].split(",")} if "--pid" in sys.argv else None
         reap("--apply" in sys.argv, only)
     elif cmd == "record":
-        record()
+        record("--with-parent" in sys.argv)
     elif cmd == "history":
         history(float(sys.argv[2]) if len(sys.argv) > 2 else 24)
     else:

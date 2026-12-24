@@ -855,12 +855,20 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.click('button[aria-label="Remove Acme"]'); await t.click("#dialog .primary"); await t.snap("removed"); t.check(await names() === "Home,Work Two" && await t.page.locator("#profile-name").textContent() === "Home", "the page goes to a profile that is there");
     t.fx.fail("GET /api/profiles", "No answer."); await t.go("#/settings/look"); await t.go("#/settings/profiles"); await t.snap("fails");
   },
-  /** On a Mac there are no memory limits and no numbers, so nothing on the page speaks of them. */
+  /** A Mac has numbers and a warning of macOS, but no memory limit for a session. */
   async mac(t) {
     const rows = () => t.page.locator(".setbody").textContent();
     await t.go("#/settings/sessions"); t.check((await rows())!.includes("Memory for each session"), "on Linux the limit is there");
-    t.fx.measures = false; t.fx.health = null; await t.go("#/settings/sessions"); await t.page.reload(); await t.settle(600); await t.snap("sessions"); const text = (await rows())!;
-    t.check(!/Memory for each session|Protect the server/.test(text) && text.includes("Open sessions again after a restart"), `only what works on a Mac: ${text.slice(0, 200)}`);
+    t.fx.limits = false; t.fx.health = data.mac(); t.fx.on.set("GET /api/server/history", { points: data.points("day").map((p) => ({ ...p, windows: null, disk: 120_000 })) }); t.fx.on.set("GET /api/server", { ...data.users, health: t.fx.health, stacks: [], leftovers: [] });
+    await t.page.reload(); await t.settle(600); await t.snap("sessions"); const text = (await rows())!;
+    t.check(!text.includes("Memory for each session") && text.includes("Protect the server"), `only what works on a Mac: ${text.slice(0, 200)}`);
+    await t.go(); await t.click("#server"); await t.settle(300); await t.snap("panel"); const panel = (await t.page.locator(".server").textContent())!;
+    t.check(!/Windows|Ubuntu|Left over|Tests and dev servers/.test(panel) && await t.page.locator(".server .limits").count() === 1, `one limit, that of the disk: ${panel.slice(0, 200)}`); await shutAny(t);
+    t.fx.health = data.mac("warn"); await t.settle(5100); await t.snap("low"); await t.click("#server"); await t.settle(300); t.check((await t.page.locator(".server .state").textContent())!.includes("macOS says that memory is low."), "macOS is named as the one who says it"); await t.snap("low-panel"); await shutAny(t);
+  },
+  /** A Linux without python3 and without systemd: no numbers and no limits, so nothing on the page speaks of them. */
+  async unmeasured(t) {
+    t.fx.measures = t.fx.limits = false; t.fx.health = null; await t.go("#/settings/sessions"); await t.page.reload(); await t.settle(600); await t.snap("sessions");
     await t.go("#/server"); await t.settle(300); t.check(!(await t.page.locator("#dialog[open]").count()), "the address of the Server panel opens nothing");
     await t.key("Control+k"); await t.page.keyboard.type("memory"); t.check(!(await t.page.locator("#found").textContent())!.includes("Server"), "no Server in the palette"); await t.snap("palette");
   },
@@ -885,7 +893,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     const full = (text: string, status: number) => t.fx.on.set("POST /api/sessions", () => { throw Object.assign(new Error(text), { status, full: true }); }), again = async () => { await t.page.locator("#compose textarea").fill("Go"); await t.settle(); await t.click("#compose [type=submit]"); await t.settle(); };
     t.fx.health = data.health(); await t.go(); await t.snap("meter"); await t.click("#server"); await t.settle(300); await t.snap("panel");
     if (!t.phone) { const b = (await t.page.locator(".chart svg").first().boundingBox())!; await t.page.mouse.move(b.x + b.width / 2, b.y + 30); await t.snap("chart-point"); }
-    await t.click(".server .chips label:nth-child(2)"); await t.settle(300); await t.snap("two-weeks"); await t.click(".server .numbers >> nth=0"); await t.snap("table");
+    await t.click(".server .chips label:nth-child(2)"); await t.settle(300); await t.snap("two-weeks"); await t.click('.server summary:text-is("Show as a table")'); await t.snap("table"); await t.click('.server summary:text-is("Swap and Windows memory")'); await t.click('.server summary:text-is("Windows memory over time")'); await t.snap("all-numbers");
     await t.click('.server button:has-text("idle for over")'); await t.snap("close-idle-asks"); await t.click("#dialog .primary"); await t.settle(300); await t.snap("closed-idle"); await quiet(t);
     await t.click('.server button:has-text("Show all")'); await t.click(".server details:last-of-type summary >> nth=-1"); await t.page.evaluate(() => { document.querySelector(".panel")!.scrollTop = 9999; }); await t.snap("left-over");
     await t.click('.server button:has-text("End 2")'); await t.snap("end-asks"); await t.click("#dialog .primary"); await t.settle(300); await quiet(t);
@@ -895,6 +903,14 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.health = data.health("critical"); full("The server has almost no memory left, so nothing new starts now.", 503); await t.settle(5100); await again(); await t.snap("refused"); await t.click("#dialog .primary"); await t.settle(300); await t.snap("what-to-close"); await shutAny(t); t.fx.on.clear();
     t.fx.health = data.health("ok", { stale: 720 }); await t.settle(5100); await t.snap("recorder-stopped"); await t.go(session(ID.idle)); await t.snap("in-the-narrow-list");
     t.fx.health = { ...data.health("critical"), waits: 3 }; await t.settle(5100); await t.snap("sessions-wait"); t.fx.health = null; await t.settle(5100); await t.snap("not-measured"); t.fx.health = data.health(); await t.go("#/server"); await t.settle(300); await t.snap("from-a-notification");
+  },
+  /** A Linux without Windows and without swap: nothing on the page speaks of them, or of a distribution. */
+  async plain(t) {
+    t.fx.health = data.plain(); t.fx.on.set("GET /api/server/history", { points: data.plainPoints() }); await t.go(); await t.snap("meter"); await t.click("#server"); await t.settle(300); await t.snap("panel");
+    await t.click('.server summary:text-is("Show as a table")'); const text = (await t.page.locator(".server").textContent())!; await t.snap("table");
+    t.check(!/Windows|Swap|Ubuntu|Debian/.test(text) && text.includes("Warning under 3.8 GB"), `only what this computer has: ${text.slice(0, 200)}`); await shutAny(t);
+    t.fx.limits = false; await t.go("#/settings/sessions"); await t.page.reload(); await t.settle(600); const rows = (await t.page.locator(".setbody").textContent())!; await t.snap("without-systemd");
+    t.check(!rows.includes("Memory for each session") && rows.includes("Protect the server"), "without systemd there is no limit, but there are numbers");
   },
   /** A diagram that Claude wrote is a picture. A worker draws it, in real time and not in the time of the test, so each step waits for it. */
   async diagram(t) {

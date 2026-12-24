@@ -124,12 +124,12 @@ function Notices() {
 
 /* ---------- sessions ---------- */
 function Sessions() {
-  const { reopen, idleHours, days, sessionMemory, guard } = useApp((s) => s.settings), measures = useApp((s) => s.measures);
+  const { reopen, idleHours, days, sessionMemory, guard } = useApp((s) => s.settings), limits = useApp((s) => s.limits);
   return <>
     <Flip sign="reload" label="Open sessions again after a restart" note="They come back by themselves. A session that was working waits for your Continue." on={reopen} pick={(on) => void saveSetting("reopen", on)} />
     <Chips label="Close a session that did nothing for" of={[[0, "Never"], [2, "2 hours"], [6, "6 hours"], [12, "12 hours"], [24, "24 hours"]]} value={idleHours} pick={(v) => void saveSetting("idleHours", v)} note="Only 20 can be open at once. The conversation is saved, and your next message opens it again. A session that waits for its own timer counts as doing nothing." />
-    {measures && <><Chips label="Memory for each session" of={[[4, "4 GB"], [6, "6 GB"], [8, "8 GB"], [12, "12 GB"], [0, "No limit"]]} value={sessionMemory} pick={(v) => void saveSetting("sessionMemory", v)} note="When a session with its tests needs more, its biggest command ends and the session says so. The other sessions go on. For sessions that open from now on." />
-    <Flip sign="gauge" label="Protect the server" note="Asks before a new session when memory or disk is low, and refuses when almost no memory is left." on={guard} pick={(on) => void saveSetting("guard", on)} /></>}
+    {limits && <Chips label="Memory for each session" of={[[4, "4 GB"], [6, "6 GB"], [8, "8 GB"], [12, "12 GB"], [0, "No limit"]]} value={sessionMemory} pick={(v) => void saveSetting("sessionMemory", v)} note="When a session with its tests needs more, its biggest command ends and the session says so. The other sessions go on. For sessions that open from now on." />}
+    <Flip sign="gauge" label="Protect the server" note="Asks before a new session when memory or disk is low, and refuses when almost no memory is left." on={guard} pick={(on) => void saveSetting("guard", on)} />
     <Chips label="Show stopped sessions of the last" of={[[3, "3 days"], [7, "7 days"], [14, "14 days"], [30, "30 days"]]} value={days} pick={(v) => void saveSetting("days", v)} note="Older ones are in the search: “Search all conversations”." />
   </>;
 }

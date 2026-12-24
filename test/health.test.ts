@@ -1,10 +1,12 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { endedText, inGroup, isTight } from "../src/contain.ts";
-import { admission, alerts, diskFree, FIRST_WATCH, judgeDisk, judgeMemory, parseRows, step, toHealth, toPoints, type Row, type Watch } from "../src/health.ts";
+import { admission, alerts, diskOf, FIRST_WATCH, judgeDisk, judgeMemory, parseRows, step, systemOf, toHealth, toPoints, type Row, type Watch } from "../src/health.ts";
 import { change, settings } from "../src/settings.ts";
 
 const at = (s: number) => new Date(1_800_000_000_000 + s * 1000).toISOString(), GB = 1024;
@@ -20,11 +22,33 @@ test("memory is judged by what is free, by waiting programs, and by a full swap 
   assert.equal(judgeMemory(row(0, { swap_used_mb: 7_900, host_commit_mb: 31_000 })), "warn");
 });
 
-test("the disk is the smaller one of Ubuntu and the Windows drive", () => {
-  assert.equal(diskFree(row(0)), 450 * GB);
+test("the disk is the smaller one of Linux and the Windows drive", () => {
+  assert.equal(diskOf(row(0))!.free, 450 * GB);
   assert.equal(judgeDisk(row(0, { host_disk_free_mb: 99 * GB })), "warn");
   assert.equal(judgeDisk(row(0, { disk_free_mb: 39 * GB })), "critical");
   assert.equal(judgeDisk({ ...row(0), disk_free_mb: undefined }), "ok"); // not measured yet
+});
+
+test("the limits of the disk follow its size", () => {
+  const disk = (free: number, total: number) => judgeDisk({ ...row(0), host_disk_free_mb: undefined, disk_free_mb: free * GB, disk_total_mb: total * GB });
+  assert.deepEqual([disk(21, 40), disk(3.9, 40), disk(1.5, 40)], ["ok", "warn", "critical"]); // a small server
+  assert.deepEqual([disk(60, 256), disk(25, 256), disk(10, 256)], ["ok", "warn", "critical"]);
+  assert.deepEqual([disk(101, 4000), disk(99, 4000), disk(39, 4000)], ["ok", "warn", "critical"]); // a big one keeps the GB
+  assert.equal(judgeDisk(row(0, { host_disk_free_mb: 60 * GB, host_disk_total_mb: 256 * GB })), "ok"); // the size of the drive counts, not that of the virtual disk
+  const bad = run({ ...row(0, { disk_free_mb: 1.5 * GB, disk_total_mb: 40 * GB }), host_disk_free_mb: undefined }), told = { memory: false, disk: true };
+  assert.equal(alerts(bad, told, 0).told.disk, true);
+  assert.equal(alerts(run({ ...bad.row!, disk_free_mb: 2 * GB }), told, 0).told.disk, false);
+});
+
+test("each computer shows only what it has, by its own name", () => {
+  const debian = systemOf("6.12.0-amd64", 'PRETTY_NAME="Debian GNU/Linux 13"\nNAME="Debian GNU/Linux"\n'), wsl = systemOf("6.18.58.1-microsoft-standard-WSL2", 'NAME="Ubuntu"'), bare: Row = { t: at(0), avail_mb: 900, total_mb: 4_000, swap_used_mb: 0, swap_total_mb: 0, psi_full: 0, disk_free_mb: 3 * GB, disk_total_mb: 40 * GB };
+  assert.deepEqual([debian, wsl, systemOf("6.9", "NAME=Fedora Linux\n"), systemOf("6.9", "")], [{ wsl: false, name: "Debian GNU/Linux" }, { wsl: true, name: "Ubuntu" }, { wsl: false, name: "Fedora Linux" }, { wsl: false, name: "Linux" }]);
+  const twice = (r: Row, system: typeof wsl) => toHealth(run(r, { ...r, t: at(15) }), Date.parse(at(16)), system)!, h = twice(bare, debian);
+  assert.deepEqual([h.swap, h.windows, h.drive!.name, h.drive!.file], [null, null, "Disk", null]);
+  assert.deepEqual(h.why, ["0.9 GB of 3.9 GB memory is free.", "The disk has 3.0 GB free."]);
+  const w = twice(row(0, { avail_mb: 5_000, host_drive: "D:", host_disk_free_mb: 20 * GB, host_disk_total_mb: 500 * GB }), wsl);
+  assert.deepEqual([w.drive!.name, w.why], ["Windows drive D:", ["Ubuntu has 4.9 GB of 23 GB memory free.", "Windows drive D: has 20 GB free."]]);
+  assert.equal(twice(row(0), wsl).drive!.name, "Windows drive"); // a line of an older recorder does not know which one
 });
 
 test("one bad moment changes nothing, two in a row do, and the disk numbers stay between two measurements", () => {
@@ -94,4 +118,16 @@ test("the memory of a session is one of a few sizes", () => {
 test("devmem gives the report that the dashboard reads", () => {
   const r = JSON.parse(execFileSync(join(import.meta.dirname, "../scripts/devmem"), ["--json"], { encoding: "utf8" }));
   assert.deepEqual(Object.keys(r).sort(), ["orphans", "sessions", "stacks"]);
+});
+
+test("of two recorders only one writes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "devmem-test-")), devmem = join(import.meta.dirname, "../scripts/devmem"), wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const shell = spawn("sh", ["-c", '"$0" record --with-parent & "$0" record --with-parent & wait', devmem], { env: { ...process.env, DASHBOARD_DEVMEM_DIR: dir }, stdio: "ignore", detached: true });
+  try {
+    const lines = () => readdirSync(dir).filter((n) => n.endsWith(".jsonl")).flatMap((n) => parseRows(readFileSync(join(dir, n), "utf8")));
+    for (let n = 0; n < 200 && !lines().length; n++) await wait(100);
+    await wait(1_000);
+    assert.equal(lines().length, 1);
+    assert.ok(lines()[0].disk_total_mb! > 0);
+  } finally { process.kill(-shell.pid!, "SIGKILL"); }
 });

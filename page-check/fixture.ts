@@ -22,7 +22,7 @@ export class Fixture {
     { id: "private", name: "Private", dir: "~/.claude", normal: true, folders: [], colour: "teal", keys: false, exists: true, login: "claude auth login" }], found: ["~/.claude-client"] };
   /** Memory and disk of the server. Null: nothing measures them, so the page shows nothing. */
   health: any = null;
-  /** False: the computer is a Mac. */ measures = true;
+  /** `limits` is false on a Mac. `measures` is false on a Linux without python3. */ measures = true; limits = true;
   /** What a session says when its page opens. */
   snapshot: Record<string, object> = {};
   /** Answers for one address, for example "POST /api/sessions". They win over the normal ones. */
@@ -94,7 +94,7 @@ export class Fixture {
     switch (what) {
       case "GET /api/sessions": { // a new device has no profile yet, and one can be removed: then it is the first one
         const at = this.profiles.some((p) => p.id === profile) ? profile : this.profiles[0].id, own = at === "acme";
-        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], tells: this.tells, settings: this.settings, health: this.health, measures: this.measures };
+        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], tells: this.tells, settings: this.settings, health: this.health, measures: this.measures, limits: this.limits };
       }
       case "GET /api/profiles": return this.details;
       case "GET /api/profiles/check": return profile === "private" ? { ok: false, text: "Not logged in." } : { ok: true, text: "Logged in as me@example.com (max)" };

@@ -9,13 +9,12 @@ import { earlier } from "./src/earlier.ts";
 import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
 import { lookFolder } from "./src/folders.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
-import { withWaits, admission, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
+import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
 import { closeUnused, forward, openSessions } from "./src/link.ts";
 import { listAll, prLinks, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
 import { pins, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
 import { findProfile, gitTop, HOME, profileIds, profiles, wrongFolder } from "./src/profile.ts";
-import { LINUX } from "./src/paths.ts";
 import { checkProfile, details, removeProfile, saveProfile, shown } from "./src/profiles.ts";
 import { addPrompt, removePrompt, savedPrompts } from "./src/prompts.ts";
 import { addDevice, findDevice, keepDevice, parseDevice, publicKey, removeDevice, send, watch } from "./src/push.ts";
@@ -106,7 +105,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const profile = (findProfile(url.searchParams.get("profile")) ?? profiles()[0]).id;
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, problem: e.message }));
     const { sessions, errors } = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem);
-    return json(res, 200, { profile, profiles: shown(), sessions: await withBrowsers(sessions), errors, pins: pins(profile), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), measures: LINUX });
+    return json(res, 200, { profile, profiles: shown(), sessions: await withBrowsers(sessions), errors, pins: pins(profile), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), ...can });
   }
   if (req.method === "GET" && url.pathname === "/api/folder") { const cwd = parseFolder(url.searchParams.get("cwd")); return json(res, 200, { git: gitTop(cwd) === cwd }); }
   if (req.method === "GET" && url.pathname === "/api/folders") return json(res, 200, await lookFolder(parseProfile(url.searchParams.get("profile")), (url.searchParams.get("path") ?? "").slice(0, 1_000)));
@@ -114,7 +113,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
   if (req.method === "GET" && url.pathname === "/api/profiles/check") return json(res, 200, await checkProfile(parseProfile(url.searchParams.get("profile"))));
   if (req.method === "GET" && url.pathname === "/api/version") return json(res, 200, { ...VERSION, started: STARTED });
   if (req.method === "GET" && url.pathname === "/api/usage") return json(res, 200, await tokenUse(parseProfile(url.searchParams.get("profile")), Number(url.searchParams.get("from")) || 0));
-  if (url.pathname.startsWith("/api/server") && !LINUX) throw new HttpError(409, "On a Mac, Hwee does not measure memory and disk. Use Activity Monitor.");
+  if (url.pathname.startsWith("/api/server") && !can.measures) throw new HttpError(409, "Memory and disk are not measured, because python3 is missing on this computer.");
   if (req.method === "GET" && url.pathname === "/api/server") return json(res, 200, { health: health(), ...(await whoUses()) });
   if (req.method === "GET" && url.pathname === "/api/server/history") return json(res, 200, { points: await history(url.searchParams.get("range") === "weeks" ? "weeks" : "day") });
   if (req.method === "GET" && url.pathname === "/api/server/disk") return json(res, 200, { places: await diskUse(url.searchParams.has("fresh")) });

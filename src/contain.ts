@@ -73,12 +73,14 @@ export function isTight(meminfo: string): boolean {
   const kb = (key: string) => Number(meminfo.match(new RegExp(`^${key}:\\s+(\\d+)`, "m"))?.[1] ?? 0), total = kb("MemTotal");
   return total > 0 && kb("MemAvailable") / total < 0.15;
 }
+/** The same for a Mac, as macOS itself judges it: 4 is critical. When it does not answer, nothing waits. */
+const isMacTight = () => run("sysctl", ["-n", "kern.memorystatus_vm_pressure_level"], { env: { ...process.env, PATH: `${process.env.PATH ?? ""}:/usr/sbin` }, timeout: 5_000 }).then((r) => Number(r.stdout) >= 4, () => false);
 let holds = false;
 /** Sessions wait for memory at this moment. */
 export const isWaiting = () => holds;
 /** Waits while the computer has almost no memory. Your own click still opens a session. */
 export async function room(): Promise<void> {
-  const tight = () => LINUX && readState("settings.json", { guard: true }).guard !== false && isTight(readFileSync("/proc/meminfo", "utf8"));
-  if (tight()) console.error("Almost no memory is free, so the other sessions wait before they open again.");
-  while ((holds = tight())) await new Promise((r) => setTimeout(r, 5_000));
+  const tight = async () => readState("settings.json", { guard: true }).guard !== false && (LINUX ? isTight(readFileSync("/proc/meminfo", "utf8")) : await isMacTight());
+  if ((holds = await tight())) console.error("Almost no memory is free, so the other sessions wait before they open again.");
+  while (holds) { await new Promise((r) => setTimeout(r, 5_000)); holds = await tight(); }
 }

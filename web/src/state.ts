@@ -39,7 +39,7 @@ export type State = {
   toast: { text: string; shown: boolean };
   /** By profile. Undefined: not asked yet. */ saved: Partial<Record<Profile, string[]>>;
   installed: boolean;
-  /** Memory and disk of the server. Null: nothing measures them. */ health: Health | null; /** False on a Mac: there are no memory limits and no numbers, so the page shows nothing about them. */ measures: boolean;
+  /** Memory and disk of the server. Null: nothing measures them. */ health: Health | null; /** False on a Linux without python3: there are no numbers, so the page shows nothing about them. */ measures: boolean; /** False on a Mac, and on a Linux without systemd: a session has no memory limit. */ limits: boolean;
 };
 
 const NO_START: StartWith = { folder: "", model: "", effort: "", mode: "", worktree: false };
@@ -48,7 +48,7 @@ try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
   profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], tells: [], listErrors: [], listLoaded: false,
   settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3" },
-  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, toast: { text: "", shown: false }, saved: {}, installed: true, health: null, measures: true,
+  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, toast: { text: "", shown: false }, saved: {}, installed: true, health: null, measures: true, limits: true,
 };
 const listeners = new Set<() => void>();
 export const get = () => state;

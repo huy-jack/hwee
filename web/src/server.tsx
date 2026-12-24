@@ -24,8 +24,6 @@ export function Meter() {
     {level === "ok" ? <Icon name="gauge" /> : <Icon name="alert" />}
     {text && <b>{text}</b>}
     {h.stale === null && <><span>{`${round(h.ram.free)} GB memory`}<i>{` of ${round(h.ram.total)} GB`}</i> free</span>
-      <span className="more">{`Swap ${round(h.swap.used)}${h.swap.total ? ` of ${round(h.swap.total)}` : ""} GB used`}</span>
-      {h.windows && <span className="more">{`Windows ${gb(h.windows.free)} free`}</span>}
       {h.drive && <span className={text ? "more" : undefined}>{`${gb(h.drive.free)} disk`}<i> free</i></span>}</>}
   </button>;
 }
@@ -45,23 +43,26 @@ function ServerPanel() {
   </div>;
 }
 
+/** In WSL there are two memories, so there it says whose it is. */
+const ramName = (h: Health) => (h.system.wsl ? `${h.system.name} memory` : "Memory");
 type TileProps = { name: string; value: string; word: string; /** Percent in use. */ used: number | null; level?: string; note?: string };
 const Tile = ({ name, value, word, used, level = "ok", note }: TileProps) => <div className={`tile ${level}`}>
   <small>{name}</small><p><b>{value}</b> {word}</p>{used !== null && <div className="track"><i style={{ width: `${Math.min(100, Math.max(1, used))}%` }} /></div>}{note && <small>{note}</small>}</div>;
 function State({ h }: { h: Health | null }) {
-  if (!h) return <Soft>There are no measurements yet. The service devmem-record writes them.</Soft>;
-  const { ram, swap, windows: w, drive: d } = h, used = (free: number, total: number | null | undefined) => (total ? 100 * (1 - free / total) : null);
-  const drive = d && d.windows !== null && d.windows <= d.ubuntu;
+  if (!h) return <Soft>There are no measurements yet. The first ones come within a minute. If not, run hwee doctor in a terminal.</Soft>;
+  const { ram, swap, windows: w, drive: d, system } = h, used = (free: number, total: number | null | undefined) => (total ? 100 * (1 - free / total) : null);
   return <>
     {h.stale !== null ? <p className="state warn"><Icon name="alert" />{`The recorder stopped ${span(h.stale)} ago, so these numbers are old and nothing warns you.`}</p>
       : worst(h) === "ok" ? <p className="state"><Icon name="check" />Memory and disk are fine.</p>
       : <p className={`state ${worst(h)}`}><Icon name="alert" /><span>{joined(h.memory === "critical" && "New sessions wait until there is more memory.")} {h.waits > 0 && `${plural(h.waits, "session")} from before the restart ${h.waits === 1 ? "opens" : "open"} again when there is more memory. Open one yourself if you need it now.`} {h.why.join(" ")}</span></p>}
     <div className="tiles4">
-      <Tile name="Ubuntu memory" value={gb(ram.free)} word="free" used={used(ram.free, ram.total)} level={h.memory} note={h.stall > 1 ? `Programs waited ${Math.round(h.stall)}% of the time` : `of ${round(ram.total)} GB`} />
-      <Tile name="Swap" value={gb(swap.used)} word="used" used={swap.total ? (100 * swap.used) / swap.total : null} note={swap.total ? `of ${round(swap.total)} GB` : undefined} />
-      {w && <Tile name="Windows memory" value={gb(w.free)} word="free" used={used(w.free, w.total)} note={joined(w.total && `of ${round(w.total)} GB`, w.limit && `${Math.round((100 * w.commit) / w.limit)}% promised`)} />}
-      {d && <Tile name={drive ? "Windows drive C:" : "Ubuntu disk"} value={gb(d.free)} word="free" used={null} level={h.disk} note={d.file !== null ? `Ubuntu takes ${gb(d.file)}` : undefined} />}
+      <Tile name={ramName(h)} value={gb(ram.free)} word="free" used={used(ram.free, ram.total)} level={h.memory} note={h.stall > 1 ? `Programs waited ${Math.round(h.stall)}% of the time` : `of ${round(ram.total)} GB`} />
+      {d && <Tile name={d.name} value={gb(d.free)} word="free" used={used(d.free, d.total)} level={h.disk} note={joined(d.total && `of ${gb(d.total)}`, d.file !== null && `${system.name} takes ${gb(d.file)}`)} />}
     </div>
+    {(swap || w) && <details className="numbers rest"><summary>{swap && w ? "Swap and Windows memory" : w ? "Windows memory" : "Swap"}</summary><div className="tiles4">
+      {swap && <Tile name="Swap" value={gb(swap.used)} word="used" used={(100 * swap.used) / swap.total} note={`of ${round(swap.total)} GB`} />}
+      {w && <Tile name="Windows memory" value={gb(w.free)} word="free" used={used(w.free, w.total)} note={joined(w.total && `of ${round(w.total)} GB`, w.limit && `${Math.round((100 * w.commit) / w.limit)}% promised`)} />}
+    </div></details>}
   </>;
 }
 
@@ -76,15 +77,16 @@ function History({ h }: { h: Health | null }) {
     void attempt(null, async () => { const r = await call<{ points: Point[] }>(`/api/server/history?range=${range}`); if (on) { setPoints(r.points); setAt(null); } });
     return () => { on = false; };
   }, [range]);
-  const total = h?.ram.total ?? 0, chart = { points: points ?? [], range, at, setAt };
+  const ram = h?.ram, drive = h?.drive, has = (of: (p: Point) => number | null) => Boolean(points?.some((p) => of(p))), chart = { points: points ?? [], range, at, setAt };
+  const columns = ([["Memory", (p) => p.ram], ["Swap used", (p) => p.swap], ["Windows", (p) => p.windows], ["Disk", (p) => p.disk]] as [string, (p: Point) => number | null][]).filter(([name, of]) => name === "Memory" || has(of));
   return <section>
     <div className="line"><h4>Free over time</h4><div className="chips">{RANGES.map(([v, name]) => <label key={v}><input type="radio" name="range" checked={v === range} onChange={() => setRange(v)} /><span>{name}</span></label>)}</div></div>
     {!points ? <Soft>Loading…</Soft> : points.length < 2 ? <Soft>Not enough measurements yet.</Soft> : <>
-      <Chart name="Ubuntu memory" {...chart} of={(p) => p.ram} top={total} marks={total ? [["Warning", total * .25], ["Critical", total * .15]] : []} />
-      <Chart name="Windows memory" {...chart} of={(p) => p.windows} />
-      <Chart name="Disk" {...chart} of={(p) => p.disk} marks={[["Warning", 102_400], ["Critical", 40_960]]} />
-      <details className="numbers"><summary>Show as a table</summary><div className="scroll"><table><thead><tr><th>Time</th><th>Memory</th><th>Swap used</th><th>Windows</th><th>Disk</th></tr></thead>
-        <tbody>{[...points].reverse().map((p) => <tr key={p.t}><td>{clock(p.t, range)}</td>{[p.ram, p.swap, p.windows, p.disk].map((v, i) => <td key={i}>{v === null ? "" : gb(v)}</td>)}</tr>)}</tbody></table></div></details>
+      <Chart name={h ? ramName(h) : "Memory"} {...chart} of={(p) => p.ram} top={ram?.total} marks={ram?.limits ? [["Warning", ram.limits.warn], ["Critical", ram.limits.critical]] : []} />
+      <Chart name={drive?.name ?? "Disk"} {...chart} of={(p) => p.disk} marks={drive ? [["Warning", drive.warn], ["Critical", drive.critical]] : []} />
+      {has((p) => p.windows) && <details className="numbers"><summary>Windows memory over time</summary><Chart name="Windows memory" {...chart} of={(p) => p.windows} /></details>}
+      <details className="numbers"><summary>Show as a table</summary><div className="scroll"><table><thead><tr><th>Time</th>{columns.map(([name]) => <th key={name}>{name}</th>)}</tr></thead>
+        <tbody>{[...points].reverse().map((p) => <tr key={p.t}><td>{clock(p.t, range)}</td>{columns.map(([name, of]) => { const v = of(p); return <td key={name}>{v === null ? "" : gb(v)}</td>; })}</tr>)}</tbody></table></div></details>
       <Soft>{`Each point is the lowest in ${range === "day" ? "10 minutes" : "2 hours"}.`}</Soft></>}
   </section>;
 }

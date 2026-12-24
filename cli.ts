@@ -9,6 +9,8 @@ import { parseArgs, promisify } from "node:util";
 import { hashPassword, writeSecret } from "./src/login.ts";
 import { psNow } from "./src/holder.ts";
 import { BUILD, withNode } from "./src/part.ts";
+import { gb } from "./src/health.ts";
+import { measureMac } from "./src/mac.ts";
 import { DIR, HOME, LINUX, OS } from "./src/paths.ts";
 import { FILE, foundDirs, NORMAL_DIR, profileIds, profiles } from "./src/profile.ts";
 import { checkProfile, loginCommand, saveProfile } from "./src/profiles.ts";
@@ -123,11 +125,14 @@ async function doctor(): Promise<boolean> {
   else {
     // Without this list, a session that is open in a terminal still shows as open, but it cannot be closed from the page.
     check(await psNow().then(() => true, () => false), "The list of programs can be read", "The list of programs cannot be read, so the page cannot close a session that is open in a terminal", false);
+    const m = await measureMac().catch(() => null);
+    check(Boolean(m), `Memory and disk can be measured. macOS says that memory is ${m?.pressure === 4 ? "almost used up" : m?.pressure === 2 ? "low" : "fine"}: ${gb(m?.avail_mb ?? 0)} of ${gb(m?.total_mb ?? 0)} is free, and ${gb(m?.disk_free_mb ?? 0)} of the disk`, "Memory and disk cannot be measured, so they do not show and nothing warns you", false);
     check(await answers(w), `The page answers on ${urlOf(w)}`, `The page does not run now. Start it with: hwee start`, false);
   }
   if (systemd && existsSync(join(UNITS, PAGE))) {
     for (const u of [PAGE, SESSIONS]) check(isActive(u), `${u} runs`, `${u} does not run. Look at: journalctl --user -u ${u} -n 50`);
     check(await answers(w), `The page answers on ${urlOf(w)}`, `The page does not answer on ${urlOf(w)}`);
+    if (works("python3", ["--version"])) check(isActive(RECORDER), "Memory and disk are measured", `Memory and disk are not measured. Run: systemctl --user enable --now ${RECORDER}`, false);
     check(existsSync(`/var/lib/systemd/linger/${userInfo().username}`), "It also runs while you are not logged in", "It stops when you log out of this computer. To change that: sudo loginctl enable-linger $USER", false);
   }
   check(works("git", ["--version"]), "git is there", "git is missing, so the changes of a session do not show", false);

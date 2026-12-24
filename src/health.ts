@@ -1,25 +1,35 @@
-import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
-import { open, readdir, readFile } from "node:fs/promises";
-import { totalmem } from "node:os";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { appendFile, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
+import { release, tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { measureMac, usageMac } from "./mac.ts";
+import { CACHE, LINUX } from "./paths.ts";
 import { dirOf, HOME, profileIds } from "./profile.ts";
 
 /*
- * The state of the server: memory, swap, Windows and disk. `scripts/devmem record` is the only thing that measures;
- * this file reads what it wrote and decides how bad that is. All sizes are in MB of 1024 x 1024 bytes.
+ * The state of the server: memory, swap and disk, and in WSL also Windows. `scripts/devmem record` measures on Linux, and mac.ts on a Mac;
+ * this file reads what was written and decides how bad that is. All sizes are in MB of 1024 x 1024 bytes.
+ * What a computer does not have is not in the numbers, and then the page does not show it.
  */
 const run = promisify(execFile);
 const DIR = process.env.DASHBOARD_DEVMEM_DIR ?? `${HOME}/.local/state/devmem`;
 const DEVMEM = process.env.DASHBOARD_DEVMEM_BIN ?? join(import.meta.dirname, "../scripts/devmem");
 const POLL_MS = Number(process.env.DASHBOARD_HEALTH_POLL_MS ?? 5_000);
 
-/** One line of the recorder. It writes every 15 seconds; Windows and the disks only every 5 minutes. */
+/** WSL is a Linux inside Windows: there are two memories, and its disk is a file on a Windows drive. So there each number says whose it is. */
+export type System = { wsl: boolean; /** "Ubuntu", "Debian GNU/Linux" and so on. */ name: string };
+export const systemOf = (kernel: string, about: string): System => ({ wsl: /microsoft/i.test(kernel), name: about.match(/^NAME=["']?([^"'\n]+)/m)?.[1] ?? "Linux" });
+const SYSTEM = !LINUX ? { wsl: false, name: "macOS" } : systemOf(release(), (() => { try { return readFileSync("/etc/os-release", "utf8"); } catch { return ""; } })());
+/** What this computer can do. `measures`: there can be numbers. `limits`: a session can have a memory limit, for which systemd must run. */
+export const can = { measures: true, limits: LINUX };
+
+/** One line of the recorder. It writes every 15 seconds; Windows and the disks only every 5 minutes. Lines of an older version have no `host_drive` and no `host_disk_total_mb`. */
 export type Row = {
-  t: string; avail_mb: number; total_mb?: number; swap_used_mb: number; swap_total_mb?: number; psi_full: number;
+  t: string; avail_mb: number; total_mb?: number; swap_used_mb: number; swap_total_mb?: number; psi_full: number; /** Only on a Mac, what macOS itself says: 1 is normal, 2 a warning, 4 critical. */ pressure?: number;
   host_free_mb?: number; host_total_mb?: number; host_commit_mb?: number; host_commit_limit_mb?: number;
-  disk_free_mb?: number; disk_total_mb?: number; host_disk_free_mb?: number; host_vhdx_mb?: number;
+  disk_free_mb?: number; disk_total_mb?: number; host_drive?: string; host_disk_free_mb?: number; host_disk_total_mb?: number; host_vhdx_mb?: number;
 };
 export type Level = "ok" | "warn" | "critical";
 const LEVELS: Level[] = ["ok", "warn", "critical"];
@@ -27,21 +37,30 @@ const LEVELS: Level[] = ["ok", "warn", "critical"];
 /*
  * Tried on 14.7 days of samples from this machine (9 to 23 December 2026): 30 warnings and 13 critical alerts.
  * Both came 2 hours before the PC stopped on 22 December.
+ * The limits in GB are for a disk of 1 TB. A smaller disk has the limits in percent, else one of 100 GB would never be fine.
  */
-export const LIMITS = { warnFree: 25, criticalFree: 15, criticalStall: 10, swapFull: 95, commitFull: 90, warnDisk: 100 * 1024, criticalDisk: 40 * 1024 };
+export const LIMITS = { warnFree: 25, criticalFree: 15, criticalStall: 10, swapFull: 95, commitFull: 90, warnDisk: 100 * 1024, criticalDisk: 40 * 1024, warnDiskPart: 10, criticalDiskPart: 4 };
 const part = (n: number | undefined, of: number | undefined) => (n === undefined || !of ? 0 : (100 * n) / of);
-/** The smaller of the two: Ubuntu shows a virtual disk of 1 TB, but it lies on the Windows drive. */
-export const diskFree = (r: Row): number | null => (r.disk_free_mb === undefined ? null : Math.min(r.disk_free_mb, r.host_disk_free_mb ?? Infinity));
+type Disk = { free: number; total: number | null; /** The Windows drive is the smaller one. */ windows: boolean; warn: number; critical: number };
+/** The one with less free of the two: WSL shows a virtual disk of 1 TB, but it lies on the Windows drive. */
+export function diskOf(r: Row): Disk | null {
+  if (r.disk_free_mb === undefined) return null;
+  const windows = r.host_disk_free_mb !== undefined && r.host_disk_free_mb <= r.disk_free_mb, total = (windows ? r.host_disk_total_mb : r.disk_total_mb) ?? null;
+  const limit = (mb: number, percent: number) => Math.round(Math.min(mb, total === null ? Infinity : (total * percent) / 100));
+  return { free: windows ? r.host_disk_free_mb! : r.disk_free_mb, total, windows, warn: limit(LIMITS.warnDisk, LIMITS.warnDiskPart), critical: limit(LIMITS.criticalDisk, LIMITS.criticalDiskPart) };
+}
 
+/** A Mac fills its memory on purpose and compresses it, so there little free memory says nothing, and macOS is asked. */
 export function judgeMemory(r: Row): Level {
+  if (r.pressure !== undefined) return r.pressure >= 4 ? "critical" : r.pressure >= 2 ? "warn" : "ok";
   const free = part(r.avail_mb, r.total_mb ?? totalmem() / 1_048_576);
   if (free < LIMITS.criticalFree || r.psi_full > LIMITS.criticalStall) return "critical";
   if (free < LIMITS.warnFree || (part(r.swap_used_mb, r.swap_total_mb) >= LIMITS.swapFull && part(r.host_commit_mb, r.host_commit_limit_mb) >= LIMITS.commitFull)) return "warn";
   return "ok";
 }
 export function judgeDisk(r: Row): Level {
-  const free = diskFree(r);
-  return free === null || free >= LIMITS.warnDisk ? "ok" : free < LIMITS.criticalDisk ? "critical" : "warn";
+  const d = diskOf(r);
+  return !d || d.free >= d.warn ? "ok" : d.free < d.critical ? "critical" : "warn";
 }
 
 export type Watch = { row: Row | null; /** The last judgement alone. */ raw: Level; memory: Level; disk: Level; /** The end of the last critical sample, to know when an alert is over. */ criticalAt: number; };
@@ -56,8 +75,8 @@ export function step(w: Watch, next: Row): Watch {
 /** What a person is told about once. Memory: over after 10 quiet minutes. Disk: over when 10% more than the limit is free. */
 export type Told = { memory: boolean; disk: boolean };
 export function alerts(w: Watch, told: Told, now: number): { told: Told; tell: ("memory" | "disk")[] } {
-  const free = w.row && diskFree(w.row);
-  const before: Told = { memory: told.memory && now - w.criticalAt < 600_000, disk: told.disk && free != null && free < LIMITS.criticalDisk * 1.1 };
+  const d = w.row && diskOf(w.row);
+  const before: Told = { memory: told.memory && now - w.criticalAt < 600_000, disk: told.disk && d !== null && d.free < d.critical * 1.1 };
   const tell = (["memory", "disk"] as const).filter((k) => w[k] === "critical" && !before[k]);
   return { told: { memory: before.memory || tell.includes("memory"), disk: before.disk || tell.includes("disk") }, tell };
 }
@@ -65,27 +84,29 @@ export function alerts(w: Watch, told: Told, now: number): { told: Told; tell: (
 export const gb = (mb: number) => { const n = mb / 1024; return `${n < 10 ? n.toFixed(1) : Math.round(n)} GB`; };
 export type Health = {
   memory: Level; disk: Level; /** Seconds since the last sample, when that is too long ago to trust. */ stale: number | null; /** Why, in words. */ why: string[]; /** Sessions that open again only when there is more memory. */ waits: number;
-  ram: { free: number; total: number }; swap: { used: number; total: number }; stall: number;
+  system: System; ram: { free: number; total: number; /** Under these it is a warning, and critical. Null on a Mac: macOS decides. */ limits: { warn: number; critical: number } | null }; /** Null: this computer has no swap. */ swap: { used: number; total: number } | null; stall: number;
   windows: { free: number; total: number | null; commit: number; limit: number } | null;
-  drive: { free: number; ubuntu: number; total: number; windows: number | null; /** The size of the Windows file that holds this Ubuntu. */ file: number | null } | null;
+  drive: { /** "Disk", or "Windows drive C:". */ name: string; free: number; total: number | null; warn: number; critical: number; /** The size of the Windows file that holds this Linux. */ file: number | null } | null;
 };
-export function toHealth(w: Watch, now = Date.now()): Health | null {
+export function toHealth(w: Watch, now = Date.now(), system = SYSTEM): Health | null {
   const r = w.row;
   if (!r) return null;
-  const age = Math.round((now - Date.parse(r.t)) / 1000), total = r.total_mb ?? Math.round(totalmem() / 1_048_576), free = diskFree(r), why: string[] = [];
-  if (w.memory !== "ok") {
-    if (part(r.avail_mb, total) < LIMITS.warnFree) why.push(`Ubuntu has ${gb(r.avail_mb)} of ${gb(total)} memory free.`);
+  const age = Math.round((now - Date.parse(r.t)) / 1000), total = r.total_mb ?? Math.round(totalmem() / 1_048_576), d = diskOf(r), why: string[] = [];
+  const name = d?.windows ? `Windows drive ${r.host_drive ?? ""}`.trim() : "Disk";
+  if (w.memory !== "ok" && r.pressure !== undefined) why.push(r.pressure >= 2 ? `macOS says that memory is ${r.pressure >= 4 ? "almost used up" : "low"}.` : "Memory was low a moment ago.");
+  else if (w.memory !== "ok") {
+    if (part(r.avail_mb, total) < LIMITS.warnFree) why.push(system.wsl ? `${system.name} has ${gb(r.avail_mb)} of ${gb(total)} memory free.` : `${gb(r.avail_mb)} of ${gb(total)} memory is free.`);
     if (r.psi_full > LIMITS.criticalStall) why.push(`Programs waited for memory ${Math.round(r.psi_full)}% of the last 10 seconds.`);
     if (part(r.swap_used_mb, r.swap_total_mb) >= LIMITS.swapFull) why.push("Swap is full.");
     if (part(r.host_commit_mb, r.host_commit_limit_mb) >= LIMITS.commitFull) why.push(`Windows has promised ${Math.round(part(r.host_commit_mb, r.host_commit_limit_mb))}% of its memory.`);
     if (!why.length) why.push("Memory was low a moment ago.");
   }
-  if (w.disk !== "ok" && free !== null) why.push(`The disk has ${gb(free)} free.`);
+  if (w.disk !== "ok" && d) why.push(`${d.windows ? name : "The disk"} has ${gb(d.free)} free.`);
   return {
     memory: w.memory, disk: w.disk, stale: age > 60 ? age : null, why, waits: 0,
-    ram: { free: r.avail_mb, total }, swap: { used: r.swap_used_mb, total: r.swap_total_mb ?? 0 }, stall: r.psi_full,
+    system, ram: { free: r.avail_mb, total, limits: r.pressure !== undefined ? null : { warn: Math.round((total * LIMITS.warnFree) / 100), critical: Math.round((total * LIMITS.criticalFree) / 100) } }, swap: r.swap_total_mb ? { used: r.swap_used_mb, total: r.swap_total_mb } : null, stall: r.psi_full,
     windows: r.host_free_mb === undefined ? null : { free: r.host_free_mb, total: r.host_total_mb ?? null, commit: r.host_commit_mb ?? 0, limit: r.host_commit_limit_mb ?? 0 },
-    drive: free === null ? null : { free, ubuntu: r.disk_free_mb!, total: r.disk_total_mb ?? 0, windows: r.host_disk_free_mb ?? null, file: r.host_vhdx_mb ?? null },
+    drive: d && { name, free: d.free, total: d.total, warn: d.warn, critical: d.critical, file: r.host_vhdx_mb ?? null },
   };
 }
 
@@ -121,9 +142,39 @@ async function look(first = false): Promise<void> {
 export const health = () => toHealth(watched);
 export const withWaits = (h: Health | null, waits = 0): Health | null => h && { ...h, waits };
 export const watchNow = () => watched;
+/** On a Mac the page measures by itself, into the same files. Two pages take turns: a fresh line of the other one is enough. */
+let macProblem = "";
+async function recordMac(): Promise<void> {
+  if (LINUX || (watched.row && Date.now() - Date.parse(watched.row.t) < 14_000)) return;
+  try {
+    const now = new Date(), t = `${dayName(now)}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`, file = fileOf(dayName(now)), row = { t, ...(await measureMac()) };
+    if (!existsSync(file)) {
+      await mkdir(DIR, { recursive: true });
+      const oldest = `record-${dayName(new Date(now.getTime() - 14 * 86_400_000))}.jsonl`;
+      for (const name of await readdir(DIR)) if (/^record-[\d-]+\.jsonl$/.test(name) && name < oldest) await rm(join(DIR, name), { force: true });
+    }
+    await appendFile(file, `${JSON.stringify(row)}\n`);
+    macProblem = "";
+  } catch (e) { const say = (e as Error).message.split("\n")[0]; if (say !== macProblem) console.error(`Memory and disk are not measured now: ${(macProblem = say)}`); }
+}
+/** `hwee start` has no service that records, so the page runs the recorder itself, and the recorder ends with the page. Asked again at each look: the one of an earlier page can end after this page started. */
+let recorder: ChildProcess | null = null, startedAt = 0;
+function recordHere(): void {
+  const now = Date.now(), fresh = watched.row && now - Date.parse(watched.row.t) < 60_000;
+  if (!LINUX || process.env.DASHBOARD_SPLIT === "1" || !can.measures || recorder || fresh || now - startedAt < 60_000) return;
+  startedAt = now;
+  const over = (what: string) => { recorder = null; console.error(`Memory and disk are not measured now: ${what}`); };
+  recorder = spawn(DEVMEM, ["record", "--with-parent"], { stdio: "ignore" }).on("error", (e) => over(e.message)).on("exit", (code, signal) => over(`the recorder ended with ${code ?? signal}`));
+}
 export async function startHealth(): Promise<void> {
+  await recordMac();
   await look(true).catch((e) => console.error(`Server state: ${(e as Error).message}`));
-  const again = () => setTimeout(async () => { await look().catch((e) => console.error(`Server state: ${(e as Error).message}`)); again(); }, POLL_MS);
+  if (LINUX) {
+    const works = (command: string, ...args: string[]) => run(command, args, { timeout: 10_000 }).then(() => true, () => false);
+    [can.measures, can.limits] = await Promise.all([works("python3", "--version"), process.env.DASHBOARD_NO_GROUPS ? false : works("systemctl", "--user", "show", "-p", "Version")]);
+    recordHere();
+  }
+  const again = () => setTimeout(async () => { await recordMac(); await look().catch((e) => console.error(`Server state: ${(e as Error).message}`)); recordHere(); again(); }, POLL_MS);
   again();
 }
 
@@ -145,7 +196,7 @@ async function day(name: string, today: boolean): Promise<Point[]> {
   const hit = days.get(name);
   if (hit) return hit;
   const text = await readFile(fileOf(name), "utf8").catch(() => "");
-  const points = toPoints(parseRows(text).map((r) => ({ t: Date.parse(r.t), ram: r.avail_mb, swap: r.swap_used_mb, windows: r.host_free_mb ?? null, disk: diskFree(r) })), TEN_MIN);
+  const points = toPoints(parseRows(text).map((r) => ({ t: Date.parse(r.t), ram: r.avail_mb, swap: r.swap_used_mb, windows: r.host_free_mb ?? null, disk: diskOf(r)?.free ?? null })), TEN_MIN);
   if (!today) days.set(name, points);
   return points;
 }
@@ -159,19 +210,19 @@ export async function history(range: "day" | "weeks"): Promise<Point[]> {
 export type Leftover = { pid: number; cls: string; where: string; mb: number; age: number; args: string; /** A session in the same folder may still use it. */ near: boolean };
 export type Stack = { where: string; cls: string; owner: string; mb: number; count: number; ports: string[] };
 export type Usage = { sessions: { pid: number; kind: string; where: string; mb: number; age: number; spare: boolean; idle: number | null }[]; stacks: Stack[]; orphans: Leftover[] };
-export async function usage(): Promise<Usage> { return JSON.parse((await run(DEVMEM, ["--json"], { timeout: 15_000, maxBuffer: 4_000_000 })).stdout); }
+export async function usage(): Promise<Usage> { if (!LINUX) return usageMac(); return JSON.parse((await run(DEVMEM, ["--json"], { timeout: 15_000, maxBuffer: 4_000_000 })).stdout); }
 /** devmem looks again before it ends one: a number that now belongs to another program is left alone. */
-export async function endLeftovers(pids: number[]): Promise<void> { await run(DEVMEM, ["reap", "--apply", "--pid", pids.join(",")], { timeout: 40_000 }); }
+export async function endLeftovers(pids: number[]): Promise<void> { if (!LINUX) throw new Error("On a Mac, Hwee ends only sessions."); await run(DEVMEM, ["reap", "--apply", "--pid", pids.join(",")], { timeout: 40_000 }); }
 
 /* ---------- what fills the disk ---------- */
 type Place = { name: string; note: string; paths: string[] | (() => string[]); /** The tool's own way to empty it. Without one, it is only shown. */ clean?: [command: string, ...args: string[]] };
 export const PLACES: Record<string, Place> = {
   npm: { name: "npm downloads", note: "npm downloads again what it needs", paths: [`${HOME}/.npm/_cacache`], clean: ["npm", "cache", "clean", "--force"] },
   uv: { name: "uv packages", note: "Removes only what no project uses", paths: [`${HOME}/.cache/uv`], clean: ["uv", "cache", "prune"] },
-  browsers: { name: "Test browsers", note: "Playwright's Chrome versions", paths: [`${HOME}/.cache/ms-playwright`] },
-  profiles: { name: "Browser profiles of Playwright", note: "Can hold logins, so look before you delete", paths: [`${HOME}/.cache/ms-playwright-mcp`] },
+  browsers: { name: "Test browsers", note: "Playwright's Chrome versions", paths: [`${CACHE}/ms-playwright`] },
+  profiles: { name: "Browser profiles of Playwright", note: "Can hold logins, so look before you delete", paths: [`${CACHE}/ms-playwright-mcp`] },
   talks: { name: "Saved conversations", note: "All profiles. Never deleted here", paths: () => profileIds().map(dirOf) },
-  temp: { name: "Temporary files", note: "/tmp", paths: ["/tmp"] },
+  temp: { name: "Temporary files", ...(LINUX ? { note: "/tmp", paths: ["/tmp"] } : { note: "/tmp, and the temporary folder of your user", paths: ["/private/tmp", tmpdir()] }) },
 };
 export type Used = { id: string; name: string; note: string; mb: number | null; clean: boolean };
 let measured: { at: number; value: Promise<Used[]> } | null = null;
@@ -182,8 +233,9 @@ export function diskUse(fresh = false): Promise<Used[]> {
   const work = async () => {
     for (let next = waiting.shift(); next; next = waiting.shift()) {
       const [id, p] = next, paths = (typeof p.paths === "function" ? p.paths() : p.paths).filter((x) => existsSync(x));
+      if (!paths.length) continue; // this computer does not use it
       // du ends with an error when one file may not be read; its sum is still good.
-      const text = paths.length ? await run("nice", ["-n", "15", "ionice", "-c", "3", "du", "-xsmc", ...paths], { timeout: 240_000 }).then((r) => r.stdout, (e) => (e.killed ? "" : String(e.stdout ?? ""))) : "0\ttotal";
+      const text = await run("nice", ["-n", "15", ...(LINUX ? ["ionice", "-c", "3"] : []), "du", "-xsmc", ...paths], { timeout: 240_000 }).then((r) => r.stdout, (e) => (e.killed ? "" : String(e.stdout ?? "")));
       const mb = Number(text.match(/^(\d+)\ttotal$/m)?.[1] ?? NaN);
       out.push({ id, name: p.name, note: p.note, mb: Number.isNaN(mb) ? null : mb, clean: Boolean(p.clean) });
     }
