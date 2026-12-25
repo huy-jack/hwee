@@ -1,10 +1,10 @@
-import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import { browserSupportsWebAuthn, platformAuthenticatorIsAvailable, startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { useEffect, useRef, useState } from "react";
 import { attempt, call, refreshList } from "./api.ts";
-import { ago, plural } from "./lib.ts";
+import { ago, plural, store } from "./lib.ts";
 import { endpointHere, keepPush } from "./push.tsx";
 import { route } from "./route.ts";
-import { hideToast, set, toast } from "./state.ts";
+import { hideToast, set, toast, useApp } from "./state.ts";
 import { confirmDialog, Soft } from "./ui.tsx";
 
 /* The login screen, and the devices and passkeys in Settings, Security. */
@@ -22,15 +22,42 @@ function useLook(look: () => void) {
 /** The browser throws the same error when you close its window and when it has no passkey for this address. */
 const orSay = (text: string) => (e: Error) => { throw e.name === "NotAllowedError" || e.name === "AbortError" ? new Error(text) : e; };
 
+/** Saved on this device: "ask" after a login with the password, and "no" for ever after your answer. */
+const OFFER = "passkeyoffer";
+const endOffer = () => { store.set(OFFER, "no"); set({ offer: false }); };
+async function makePasskey(): Promise<void> {
+  const answer = await startRegistration({ optionsJSON: await call("/api/passkeys/new", {}) }).catch((e: Error) => {
+    if (e.name !== "InvalidStateError") throw e;
+    endOffer(); throw new Error("This device has a passkey for Hwee already.");
+  }).catch(orSay("No passkey was made. Try again."));
+  await call("/api/passkeys/add", { answer }); endOffer(); toast("The passkey is added.");
+}
+/**
+ * Right after a login with the password you think about logging in, so that is the moment to offer it. It is in the way of nothing.
+ * Only where it works: the device can look at your face, finger or PIN, and the address is https and not public.
+ */
+export function PasskeyOffer() {
+  const button = useRef<HTMLButtonElement>(null), login = useApp((s) => s.login), shown = useApp((s) => s.offer);
+  useEffect(() => {
+    if (login || store.get(OFFER, "") !== "ask") return;
+    let here = true;
+    void (async () => { if (browserSupportsWebAuthn() && await platformAuthenticatorIsAvailable() && (await call<Seen>("/api/logins")).can && here && store.get(OFFER, "") === "ask") set({ offer: true }); })().catch(() => {});
+    return () => { here = false; };
+  }, [login]);
+  return shown && !login && <section id="offer" className="newer" aria-labelledby="offer-title"><h4 id="offer-title">Log in with your face, finger or PIN next time?</h4>
+    <p>Add a passkey. Without a VPN, it is the only way to log in. You also find it in Settings, Security.</p>
+    <div className="actions"><button className="btn" type="button" onClick={endOffer}>Not now</button><button ref={button} className="btn primary" type="button" onClick={() => void attempt(button.current, makePasskey)}>Add a passkey</button></div></section>;
+}
+
 export function Login() {
   const button = useRef<HTMLButtonElement>(null), other = useRef<HTMLButtonElement>(null), [ways, setWays] = useState<Ways | null>(null);
   // Without an answer the password is the way: that is how it is at home.
   useLook(() => void call<Ways>("/api/login").then(setWays, () => setWays((now) => now ?? { password: true, passkey: false })));
   const enter = async () => { document.body.classList.remove("login"); hideToast(); await refreshList(); set({ login: false }); route(); void keepPush().catch(() => {}); };
-  const byPassword = (password: string) => attempt(button.current, async () => { await call("/api/login", { password }); await enter(); });
+  const byPassword = (password: string) => attempt(button.current, async () => { await call("/api/login", { password }); if (store.get(OFFER, "") !== "no") store.set(OFFER, "ask"); await enter(); });
   const byPasskey = () => attempt(other.current, async () => {
     const answer = await startAuthentication({ optionsJSON: await call("/api/passkey/ask", {}) }).catch(orSay("No passkey was used. Try again."));
-    await call("/api/passkey/login", { answer }); await enter();
+    await call("/api/passkey/login", { answer }); endOffer(); await enter();
   });
   const passkey = ways?.passkey && browserSupportsWebAuthn();
   return <form className="form enter" onSubmit={(e) => { e.preventDefault(); if (ways?.password) void byPassword(e.currentTarget.querySelector("input")!.value); }}>
@@ -59,10 +86,7 @@ export function Security() {
     const form = e.currentTarget, [now, next] = [...form.querySelectorAll("input")].map((i) => i.value);
     void attempt(send.current, async () => { await call("/api/password", { now, next }); form.reset(); toast("The password is changed. Devices that are logged in stay logged in."); });
   };
-  const add = () => attempt(more.current, async () => {
-    const answer = await startRegistration({ optionsJSON: await call("/api/passkeys/new", {}) }).catch((e: Error) => { throw e.name === "InvalidStateError" ? new Error("This device has a passkey for Hwee already.") : e; }).catch(orSay("No passkey was made. Try again."));
-    await call("/api/passkeys/add", { answer }); await load(); toast("The passkey is added.");
-  });
+  const add = () => attempt(more.current, async () => { await makePasskey(); await load(); });
   const ask = (title: string, text: string, yes: string, path: string, body: object, done: string) => confirmDialog(title, text, yes, () => attempt(null, async () => { await call(path, body); await load(); toast(done); }));
   const logOut = () => confirmDialog("Log out all other devices?", "They have to log in again, and their notifications stop. Their passkeys still work. This device stays logged in.", "Log out the others", () => attempt(out.current, async () => {
     await call("/api/logout-others", { endpoint: await endpointHere() }); await load(); toast("All other devices are logged out.");

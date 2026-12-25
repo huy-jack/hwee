@@ -149,40 +149,76 @@ When open sessions have to stop for it, `hwee update` says so and changes nothin
 
 You do not need this on one computer. Hwee listens only on the computer it runs on. The other device needs only a browser, and one of these ways to reach it.
 
+| | You need | Who can open the login page |
+|---|---|---|
+| **With Tailscale** | The Tailscale app on each device, turned on | Only your own devices. This is the safest |
+| **Without a VPN on the phone** | A passkey on the phone | Everybody on the internet, but only a passkey logs in |
+| **With SSH** | `ssh` on a laptop | Only who can log in with `ssh` |
+
 <details>
 <summary><b>With Tailscale: phone and laptop</b></summary>
 
-Install [Tailscale](https://tailscale.com) on both devices, with the same account. Then run this on the computer with Hwee:
+1. Install [Tailscale](https://tailscale.com) on both devices, with the same account.
+2. On the computer where Hwee runs, run this:
 
-```sh
-tailscale serve --bg 5197
-```
+   ```sh
+   tailscale serve --bg 5197
+   ```
 
-It prints an `https://` address that only your own devices can open. Notifications on the phone and "Install as an app" need this address.
+3. It prints an `https://` address. Open it on the phone and log in with your password.
+
+Only your own devices can open that address. Notifications on the phone, "Install as an app" and passkeys need it.
 </details>
 
 <details>
 <summary><b>Without a VPN on the phone: Tailscale Funnel and a passkey</b></summary>
 
-[Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) puts the page on the open internet, at the same `https://` address. The password does not work there. Only a **passkey** does: your face, your finger or the PIN of your device.
+[Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) puts the page on the open internet, at the same `https://` address. The password does not work there. Only a **passkey** does: your face, your finger or the PIN of your device. You need Tailscale on the phone only for the first two steps, and later to use the password.
 
-1. Set up Tailscale as above, and open the `https://` address on your phone with Tailscale on. If you use Hwee as an app there, do it in the app.
-2. Log in with your password. In **Settings, Security**, press **Add a passkey**.
-3. On the computer with Hwee, run this. The first time, Tailscale shows a link to allow it:
+1. **Set up Tailscale** as above, and open the `https://` address on the phone with Tailscale on. If you use Hwee as an app there, do it in the app.
+2. **Add a passkey.** Log in with your password. Hwee then offers a passkey. The button is also in **Settings, Security**.
+3. **Turn Funnel on.** Run this on the computer where Hwee runs, not on the phone or on another laptop:
 
    ```sh
    tailscale funnel --bg 5197
    ```
 
-4. Run `hwee doctor`. It says if the page is on the internet, and how many passkeys you have.
-5. Turn Tailscale off on the phone. Hwee still opens.
+   The first time, it shows a link and waits. Open the link and allow Funnel for this computer.
+4. **Look if it is on.** This must say `Funnel on`, and `hwee doctor` says how many passkeys you have:
+
+   ```sh
+   tailscale funnel status
+   ```
+
+5. **Test the passkey.** On another device, open **Settings, Security** and log out the phone. Turn Tailscale and Wi-Fi off on the phone, open the same address, and press **Log in with a passkey**. There is no field for a password now.
+
+When something does not work:
+
+| You see | Do this |
+|---|---|
+| The command does not end | It waits for you: open the link that it shows, and allow Funnel |
+| `Access denied: serve config denied` | On Linux, put `sudo` before the command |
+| `tailnet only` | Funnel is off. Do step 3 again, on the computer where Hwee runs |
+| The address does not open without Tailscale | The first time it can take some minutes. Then try again |
+| A password field on the phone | Tailscale is still on, so this is the private way |
+| No **Add a passkey** button | Open the `https://` address, with Tailscale on |
+
+Good to know:
 
 - To make the page private again: `tailscale serve --bg 5197`
 - On a new device without your passkey, turn Tailscale on once and log in with the password.
+- Is a phone lost? In **Settings, Security**, log it out and remove its passkey too.
+- Everybody with a passkey has full access. Hwee has no users with fewer rights.
 - A passkey belongs to one address. After you rename the computer in Tailscale, add your passkeys again.
 - Never use `tailscale funnel --tcp` or `--tls-terminated-tcp` for Hwee. It cannot see then who comes from the internet, and the password would work there.
-- Before you go back to a version older than this feature, make the page private. Those versions take the password from everybody.
+- Before you go back to a version older than 1.19.0, make the page private. Those versions take the password from everybody.
 - Did you set Hwee up with `--host`? Put `http://<address>:5197` in the place of `5197`.
+</details>
+
+<details>
+<summary><b>With another VPN, such as WireGuard</b></summary>
+
+Hwee works over it, but this guide does not cover it. Set Hwee up with `hwee init --host <address of this computer in the VPN>`. Without an `https://` address, passkeys, the microphone and notifications do not work.
 </details>
 
 <details>

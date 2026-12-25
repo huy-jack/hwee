@@ -1030,6 +1030,16 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await again({ password: false, passkey: true }); await t.snap("public"); t.check(!(await t.page.locator("#main input").count()) && (await text()).includes("Log in with a passkey"), "a public address has no field for the password");
     await again({ password: false, passkey: false }); await t.snap("public-without-a-passkey"); t.check(!(await t.page.locator("#main button").count()) && (await text()).includes("Turn on Tailscale"), "it says how to get in");
     t.fx.ways = { password: true, passkey: false }; await t.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await t.settle(); t.check(await t.page.locator("#main input").count() === 1, "back from Tailscale, the password is there without a new load");
+    // The offer of a passkey: only after a login with the password, only on a device that can, and never again after your answer
+    const offer = t.page.locator("#offer"), can = (yes: boolean) => t.page.evaluate((yes) => { PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(yes); }, yes);
+    const enter = async (yes: boolean) => { t.fx.locked = true; await t.page.reload(); await t.settle(); await can(yes); t.fx.locked = false; await t.page.locator("#main input").fill("x"); await t.click("#main button"); await t.go("#/"); await t.settle(); };
+    const news = () => t.fx.log.filter((l: string) => l.includes("/api/passkeys/new")).length;
+    await enter(false); t.check(!(await offer.count()), "no offer on a device that cannot make one");
+    t.fx.access = { ...t.fx.access, can: false }; await enter(true); t.check(!(await offer.count()), "no offer at an address where it cannot be added"); t.fx.access = { ...t.fx.access, can: true };
+    await enter(true); t.check(await offer.count() === 1, "the offer after a login with the password"); await t.snap("offer");
+    t.fx.fail("POST /api/passkeys/new", "The disk is full."); await t.click("#offer .primary"); await t.settle(); await t.snap("offer-fails"); t.check(await offer.count() === 1 && news() === 1, "an error keeps the offer"); t.fx.on.clear();
+    await t.click("#offer .btn:not(.primary)"); await t.settle(); await t.snap("offer-ended"); t.check(!(await offer.count()), "Not now ends it");
+    await enter(true); t.check(!(await offer.count()), "it does not ask again on this device");
   },
   /** A phone shows only the name of a session, and a dot when its last answer ends with a question. The server is a sign in the header until something is wrong. */
   async short(t) {

@@ -38,7 +38,7 @@ export type State = {
   /** The row chosen with the arrow keys. */ picked: string;
   search: string; searchOpen: boolean;
   /** The session you answer from the list. */ reply: Session | null;
-  login: boolean; view: View | null;
+  login: boolean; /** The card that offers a passkey. */ offer: boolean; view: View | null;
   /** The box for a new session. It stays while you look at a session, with its text and files. */ home: { id: number; key: string; profile: Profile; start: StartWith; known: string[] } | null; homeVisit: number; homeOpen: boolean; /** On a phone: a button to hold in the place of an empty message box. */ talks: boolean;
   /** The settings page. `key` is "" on the list of its sections, which only a phone shows alone. */ setPage: { key: string; profile: Profile } | null;
   dialog: Shown | null; /** Beside the conversation. `kind` "side" is the narrow right sidebar. `back`: this view came from there and goes back there; its value is the row that opened it. `still`: it came by itself, so nothing slides. */ review: (Shown & { kind: string; back?: string; still?: boolean }) | null;
@@ -55,7 +55,7 @@ try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
   profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], done: [], cleared: {}, tells: [], listErrors: [], listLoaded: false,
   settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", updates: "tell" },
-  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, toast: { text: "", shown: false }, speaking: null, saved: {}, installed: true, health: null, update: null, measures: true, limits: true,
+  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, toast: { text: "", shown: false }, speaking: null, saved: {}, installed: true, health: null, update: null, measures: true, limits: true,
 };
 const listeners = new Set<() => void>();
 export const get = () => state;

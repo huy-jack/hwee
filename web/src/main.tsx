@@ -7,7 +7,7 @@ import { Icon } from "./icons.tsx";
 import { Review, setSize, showList, Splitter } from "./layout.tsx";
 import { $ } from "./lib.ts";
 import { List } from "./list.tsx";
-import { Login } from "./login.tsx";
+import { Login, PasskeyOffer } from "./login.tsx";
 import { keepPush, pushPanel } from "./push.tsx";
 import { go, openNew, route, start } from "./route.ts";
 import { Meter, MeterButton } from "./server.tsx";
@@ -53,6 +53,7 @@ function Side() {
       <button id="hide" className="ico" type="button" aria-label="Hide the session list" title="Hide the session list" onClick={() => showList(false)}><Icon name="side" /></button>
     </header>
     <UpdateRow />
+    <PasskeyOffer />
     <Meter />
     <SearchBox />
     <List />
