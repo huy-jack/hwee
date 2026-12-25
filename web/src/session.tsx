@@ -48,7 +48,7 @@ function Top() {
 /** Above the message box. The way to the browser is always there. */
 function Strip() {
   const line = useWorkLine(), some = useView((v) => Boolean(v.session));
-  return <div id="strip" hidden={!line && !some}><Onward />{some && <ViewButtons place="strip" /> /* shown on a phone only */}{line && <button type="button" onClick={() => sidePanel()}>{line}</button>}</div>;
+  return <div id="strip" hidden={!line && !some} onMouseDown={(e) => e.preventDefault() /* the box keeps the focus. Without it an empty one closes on a phone, and what you tap moves away */}><Onward />{some && <ViewButtons place="strip" /> /* shown on a phone only */}{line && <button type="button" onClick={() => sidePanel()}>{line}</button>}</div>;
 }
 
 /* ---------- the conversation ---------- */

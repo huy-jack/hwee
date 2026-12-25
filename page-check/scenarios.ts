@@ -1568,6 +1568,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     // A message is an answer too. A long name is cut off, and the way goes when nobody waits any more.
     for (const s of t.fx.sessions) if (s.status === "needs-you" && s.id !== ID.plan) s.status = "idle";
     await t.go(session(ID.idle)); await t.page.locator(box).fill("Go on."); await t.page.locator(box).evaluate((b: HTMLTextAreaElement) => b.form!.requestSubmit()); await t.settle(900); t.check(await there() && (await link.innerText()).includes("Plan the search page"), "after a message"); t.check(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page is not wider than the screen"); await t.snap("long-name");
+    await t.page.locator(box).focus(); await t.click("#strip .onward"); t.check(at().includes(ID.plan), `a tap while the message box is open: ${at()}`); await t.go(session(ID.idle)); await t.page.locator(box).fill("And this."); await t.page.locator(box).evaluate((b: HTMLTextAreaElement) => b.form!.requestSubmit()); await t.settle(900); t.check(await there(), "again after a message");
     t.fx.get(ID.plan).status = "busy"; await t.settle(5100); t.check(!(await there()), "nobody waits: no button"); await t.snap("nobody");
     t.fx.get(ID.plan).status = "needs-you"; await t.settle(5100); if (!t.phone) { await t.key("Control+k"); await type(t, "#dialog .find input", "next session"); await t.snap("palette"); await t.key("Enter"); await t.settle(300); t.check(at().includes(ID.plan), "also in the window of Ctrl K"); }
   },
