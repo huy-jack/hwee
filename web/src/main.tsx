@@ -5,6 +5,7 @@ import { refreshList, switchProfile } from "./api.ts";
 import { Home } from "./home.tsx";
 import { Icon } from "./icons.tsx";
 import { Review, setSize, showList, Splitter } from "./layout.tsx";
+import { InvitePage } from "./invite.tsx";
 import { $ } from "./lib.ts";
 import { List } from "./list.tsx";
 import { Login, PasskeyOffer } from "./login.tsx";
@@ -28,8 +29,8 @@ function App() {
   return <><Side /><main id="main"><Main /></main><Review /><Dialog /><Toast /></>;
 }
 function Main() {
-  const login = useApp((s) => s.login), setPage = useApp((s) => s.setPage), view = useApp((s) => s.view?.key);
-  if (login) return <Login />;
+  const login = useApp((s) => s.login), invite = useApp((s) => s.invite), setPage = useApp((s) => s.setPage), view = useApp((s) => s.view?.key);
+  if (login) return invite ? <InvitePage key={invite} token={invite} /> : <Login />;
   if (setPage) return <SettingsPage key={setPage.key} at={setPage.key} />;
   return view !== undefined && <SessionView key={view} />;
 }

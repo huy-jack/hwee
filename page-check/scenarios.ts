@@ -1,6 +1,7 @@
 /** What a person does on the page. Each `snap` is one moment that must be the same on the old and the new page. */
 import { readFileSync } from "node:fs";
 import { PNG } from "pngjs";
+import decodeQR from "qr/decode.js";
 import * as data from "./data.ts";
 import type { Item } from "../src/transcript.ts";
 import type { Test } from "./run.ts";
@@ -1040,6 +1041,38 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.fail("POST /api/passkeys/new", "The disk is full."); await t.click("#offer .primary"); await t.settle(); await t.snap("offer-fails"); t.check(await offer.count() === 1 && news() === 1, "an error keeps the offer"); t.fx.on.clear();
     await t.click("#offer .btn:not(.primary)"); await t.settle(); await t.snap("offer-ended"); t.check(!(await offer.count()), "Not now ends it");
     await enter(true); t.check(!(await offer.count()), "it does not ask again on this device");
+  },
+  /** The link in Settings, and the page of the person who opens it. */
+  async invite(t) {
+    const body = t.page.locator(".setbody"), card = t.page.locator(".invite"), main = t.page.locator("#main"), asked = (what: string) => t.fx.log.filter((l) => l.startsWith(`POST /api/invite/${what}`));
+    const ask = async (name: string) => { await t.click('.setbody button:text-matches("^(Invite a person|Make a new link)$")'); await t.page.locator("#dialog input").fill(name); };
+    await t.go("#/settings/security"); await t.click('.setbody button:text-is("Invite a person")'); await t.snap("asks");
+    t.check((await t.page.locator("#dialog").innerText()).includes("This person can run commands on this computer as you."), "the warning comes before the link"); t.check(!asked("new").length, "and no link is made yet");
+    await t.page.locator("#dialog input").fill("Anna"); await t.click("#dialog .primary"); await t.page.waitForSelector(".qr"); await t.settle(300); await card.scrollIntoViewIfNeeded(); await t.snap("link");
+    const link = await card.locator("code").innerText(), png = PNG.sync.read(await card.locator(".qr").screenshot());
+    t.check(link.startsWith("https://box.example.ts.net/#/invite/"), "the link is there"); let read = ""; try { read = decodeQR(png); } catch (e) { read = (e as Error).message; } t.check(read === link, `a camera reads the same link: ${read}`);
+    await t.click(".invite .command button"); t.check((await t.page.evaluate(() => navigator.clipboard.readText())) === link, "Copy gives the link"); t.check((await card.innerText()).includes("10 minutes left"), "the time that is left");
+    t.fx.access.invite.left = 45_000; await t.settle(3100); t.check((await card.innerText()).includes("1 minute left"), "the time goes down by itself");
+    await t.go("#/settings/look"); await t.go("#/settings/security"); await card.scrollIntoViewIfNeeded(); await t.snap("shown-once"); t.check(!await card.locator("code, .qr").count() && await card.count() === 1, "the link is shown only once, and you can still cancel it");
+    await t.click('.invite button:text-is("Cancel the link")'); await t.snap("cancel-asks"); await t.click("#dialog .primary"); await t.settle(300); t.check(asked("cancel").length === 1 && !await card.count(), "cancelled"); await quiet(t);
+    // Used: the card goes, and the passkey is in the list.
+    t.fx.funnel = false; await ask("Anna"); await t.click("#dialog .primary"); await t.page.waitForSelector(".qr"); await t.settle(300); await card.scrollIntoViewIfNeeded(); await t.snap("funnel-is-off"); t.check((await card.innerText()).includes("Tailscale Funnel is off"), "it says that the link does not open from the internet");
+    t.fx.access = { ...t.fx.access, invite: null, passkeys: [...t.fx.access.passkeys, { id: "k3", name: "Anna", invited: true, made: data.NOW, used: null, site: "" }], logins: [...t.fx.access.logins, { id: "l3", name: "Android, Chrome", passkey: true, key: "Anna", made: data.NOW, seen: data.NOW, here: false }] };
+    await t.settle(3100); await t.snap("used"); t.check(!await card.count() && (await t.page.locator("#toast").innerText()) === "Anna added a passkey.", "you see at once that it is used"); t.check((await body.innerText()).includes('with the passkey "Anna"'), "the list of devices says whose passkey it was"); await quiet(t);
+    t.fx.funnel = null; await ask("Bo"); t.fx.fail("POST /api/invite/new", "You have 20 passkeys. Remove one first."); await t.click("#dialog .primary"); await t.settle(300); await t.snap("no-room"); t.check(!await card.count(), "no link without room"); t.fx.on.clear(); await quiet(t);
+    for (const [name, more] of [["on-the-internet", { open: true, can: false }], ["without-https", { open: false, can: false }]] as const) { t.fx.access = { ...t.fx.access, ...more }; await t.go("#/settings/look"); await t.go("#/settings/security"); await body.locator('h3:text-is("Invite a person")').scrollIntoViewIfNeeded(); await t.snap(name); t.check(!await body.locator('button:text-is("Invite a person")').count(), `${name}: no button`); }
+    t.check((await body.innerText()).includes("a passkey works only with a name and https://"), "it says why");
+    // The person. Nothing of Hwee is asked, and the address does not keep the secret.
+    const token = "ab12".repeat(16), open = async (can = true) => { t.fx.locked = true; t.fx.log.length = 0; await t.page.goto("about:blank"); await t.page.addInitScript(`globalThis.PublicKeyCredential = ${can ? "class { static isUserVerifyingPlatformAuthenticatorAvailable() { return Promise.resolve(true); } }" : "undefined"}`); await t.go(`#/invite/${token}`); await t.settle(300); };
+    const device = (does: string) => t.page.evaluate((does) => { const bytes = new Uint8Array([1, 2, 3]).buffer; navigator.credentials.create = () => (does === "cancels" ? Promise.reject(new DOMException("no", "NotAllowedError")) : Promise.resolve({ id: "AQID", rawId: bytes, type: "public-key", response: { clientDataJSON: bytes, attestationObject: bytes }, getClientExtensionResults: () => ({}) } as any)); }, does);
+    await open(); await t.snap("page"); t.check(await t.page.evaluate(() => location.hash) === "#/", "the secret is not in the address"); t.check(t.fx.log.every((l) => l.startsWith("POST /api/invite/ask")), `nothing else is asked: ${t.fx.log.join(", ").slice(0, 200)}`); t.check(!t.fx.log.some((l) => l.split(" ")[1].includes(token)), "and it is in no address of a request");
+    await device("cancels"); await t.click("#main .primary"); await t.settle(300); await t.snap("page-again"); t.check(!asked("add").length && await main.locator('button:text-is("Copy the link")').count() === 1, "after Cancel you can try again, or take the link to another browser"); await quiet(t);
+    await t.click('#main button:text-is("Copy the link")'); t.check((await t.page.evaluate(() => navigator.clipboard.readText())).endsWith(`/#/invite/${token}`), "the copy has the whole link"); await quiet(t);
+    await device("works"); t.fx.fail("POST /api/invite/add", "This passkey was not accepted. Try again.", 400); await t.click("#main .primary"); await t.settle(300); await t.snap("page-refused"); t.check(await main.locator('button:text-is("Add a passkey")').count() === 1, "an error keeps the button"); t.fx.on.clear(); await quiet(t);
+    await t.click("#main .primary"); await t.settle(300); await t.snap("page-saved"); t.check(asked("add").length === 2 && (await main.innerText()).includes("Your passkey is saved"), "saved"); t.check(await main.locator('button:text-is("Log in with a passkey")').count() === 1, "then the normal login");
+    // Opened in a tab where Hwee is open already.
+    t.fx.fail("POST /api/invite/ask", "This link does not work.", 403); await t.page.evaluate((token) => { location.hash = `#/invite/${token}0`; }, token); await t.settle(300); await t.snap("page-dead"); t.check((await main.innerText()).includes("This link does not work") && !await main.locator('button:text-is("Add a passkey")').count(), "a dead link says so at once"); t.fx.on.clear();
+    await open(false); await t.snap("page-no-passkeys"); t.check((await main.innerText()).includes("open it in Safari or Chrome") && !await main.locator('button:text-is("Add a passkey")').count(), "a browser without passkeys says where to go");
   },
   /** A phone shows only the name of a session, and a dot when its last answer ends with a question. The server is a sign in the header until something is wrong. */
   async short(t) {

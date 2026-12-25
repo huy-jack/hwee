@@ -10,6 +10,7 @@ import * as data from "./data.ts";
 import type { Link, TicketLook } from "../src/tickets.ts";
 export type Files = (path: string, req: IncomingMessage, res: ServerResponse) => boolean;
 /** Real files, sent by the real code: a browser plays them in parts. */
+const INVITE = "https://box.example.ts.net/#/invite/";
 const PLAYED = mkdtempSync(join(tmpdir(), "page-media-"));
 for (const [name, bytes] of Object.entries({ "voice.wav": data.WAV, "demo.webm": data.WEBM, "broken.mp4": Buffer.from("no video") })) writeFileSync(join(PLAYED, name), bytes);
 type Answer = unknown | ((body: any, url: URL) => unknown);
@@ -21,10 +22,12 @@ export class Fixture {
   tells: string[] = [];
   errors: string[] = [];
   locked = false;
+  /** Whether an invite link opens from the internet. */
+  funnel: boolean | null = true;
   /** What the login screen offers, and what Settings, Security shows. */
   ways = { password: true, passkey: false };
-  access: any = { open: false, can: true, passkeys: [{ id: "k1", name: "iPhone, Safari", made: data.NOW - 3 * 86_400_000, used: data.NOW - 7_200_000, site: "" }, { id: "k2", name: "Mac, Chrome", made: data.NOW - 40 * 86_400_000, used: null, site: "old-name.example.ts.net" }],
-    logins: [{ id: "l1", name: "Linux, Chrome", passkey: false, made: data.NOW - 86_400_000, seen: data.NOW, here: true }, { id: "l2", name: "iPhone, app", passkey: true, made: data.NOW - 3 * 86_400_000, seen: data.NOW - 7_200_000, here: false }] };
+  access: any = { open: false, can: true, invite: null, passkeys: [{ id: "k1", name: "iPhone, Safari", made: data.NOW - 3 * 86_400_000, used: data.NOW - 7_200_000, site: "" }, { id: "k2", name: "Mac, Chrome", made: data.NOW - 40 * 86_400_000, used: null, site: "old-name.example.ts.net" }],
+    logins: [{ id: "l1", name: "Linux, Chrome", passkey: false, key: "", made: data.NOW - 86_400_000, seen: data.NOW, here: true }, { id: "l2", name: "iPhone, app", passkey: true, key: "iPhone, Safari", made: data.NOW - 3 * 86_400_000, seen: data.NOW - 7_200_000, here: false }] };
   /** What the server keeps from the settings page. */
   settings: any = { start: { acme: { folder: "", model: "", effort: "", mode: "", worktree: false }, "private": { folder: "", model: "", effort: "", mode: "", worktree: false } }, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, voice: "v3", updates: "tell" };
   prompts: Record<string, string[]> = { acme: ["Run the tests and fix what fails", "merge", "Explain this in simple words, with one example for each part"], "private": [] };
@@ -83,7 +86,7 @@ export class Fixture {
     if (req.headers["idempotency-key"]) this.keys.push(String(req.headers["idempotency-key"]));
     this.log.push(`${req.method} ${req.url}${raw ? ` ${JSON.stringify(body)}` : ""}`);
     const json = (status: number, value: unknown) => res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
-    if (this.locked && url.pathname !== "/api/login") return json(401, { error: "Log in first." });
+    if (this.locked && url.pathname !== "/api/login" && !/^\/api\/invite\/(ask|add)$/.test(url.pathname)) return json(401, { error: "Log in first." });
     const stream = url.pathname.match(/^\/api\/sessions\/([^/]+)\/stream$/);
     if (stream) {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
@@ -125,6 +128,10 @@ export class Fixture {
       }
       case "GET /api/login": return this.ways;
       case "GET /api/logins": return this.access;
+      case "POST /api/invite/new": this.access = { ...this.access, invite: { name: body.name, made: data.NOW, left: 600_000 } }; return { link: `${INVITE}${"0123456789abcdef".repeat(4)}`, made: data.NOW, open: this.funnel };
+      case "POST /api/invite/cancel": this.access = { ...this.access, invite: null }; return {};
+      case "POST /api/invite/ask": return { challenge: "AAAA", rp: { name: "Hwee", id: "127.0.0.1" }, user: { id: "AAAA", name: "Anna", displayName: "Anna" }, pubKeyCredParams: [{ alg: -7, type: "public-key" }] };
+      case "POST /api/invite/add": return {};
       case "POST /api/logins/end": this.access = { ...this.access, logins: this.access.logins.filter((l: any) => l.id !== body.id) }; return {};
       case "POST /api/passkeys/remove": this.access = { ...this.access, passkeys: this.access.passkeys.filter((k: any) => k.id !== body.id) }; return {};
       case "GET /api/profiles": return this.details;

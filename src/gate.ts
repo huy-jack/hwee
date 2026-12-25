@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import type { IncomingHttpHeaders } from "node:http";
 import { BlockList, isIP } from "node:net";
 
@@ -38,3 +39,7 @@ export function funnelOf(config: Serve, port: number): "off" | "web" | "raw" {
   for (const one of Object.values(config.Foreground ?? {})) all.push(funnelOf(one, port));
   return all.includes("raw") ? "raw" : all.includes("web") ? "web" : "off";
 }
+/** Null: no Tailscale here, or it does not answer. */
+export const funnelNow = (port: number, wait = 3_000): Promise<ReturnType<typeof funnelOf> | null> => new Promise((done) => {
+  execFile("tailscale", ["serve", "status", "--json"], { timeout: wait }, (e, text) => { try { done(e ? null : funnelOf(JSON.parse(text), port)); } catch { done(null); } });
+});

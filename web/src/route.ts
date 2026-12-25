@@ -15,8 +15,15 @@ function closeView() {
   dialog().close(); closeReview(); disconnect();
   return { dialog: null, view: null };
 }
+/** An invite link. The person has no login, so nothing is asked from the server. The secret leaves the address at once: it must not stay in the history. */
+function takeInvite(): boolean {
+  const invite = location.hash.match(/^#\/invite\/(\w+)/)?.[1];
+  if (!invite) return false;
+  history.replaceState(null, "", "#/"); set({ invite }); showLogin();
+  return true;
+}
 export function route() {
-  if (isLogin()) return;
+  if (takeInvite() || isLogin()) return;
   const [, page, ...rest] = location.hash.split("/"), id = rest.pop() ?? "", inSession = page === "s", inSettings = page === "settings";
   if (inSession && isProfile(rest[0])) switchProfile(rest[0]); // a link opens in its own profile
   hideToast(); arrived();
@@ -58,4 +65,4 @@ export function openNew() {
   if (location.hash !== "#/") { history.pushState(null, "", "#/"); route(); }
   boxes.home?.text.focus();
 }
-export const start = () => Promise.all([refreshList(), Promise.race([loadFiles(), new Promise((r) => setTimeout(r, 1_000))])]).then(route);
+export const start = async () => void (takeInvite() || await Promise.all([refreshList(), Promise.race([loadFiles(), new Promise((r) => setTimeout(r, 1_000))])]).then(route));

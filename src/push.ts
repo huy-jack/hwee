@@ -79,6 +79,12 @@ export async function send(device: Device, note: Note): Promise<string> {
   }
 }
 
+/** Somebody can come in now, so every device hears it, also in quiet hours and also with everything else off. */
+export async function tellInvited(name: string): Promise<void> {
+  const note = { title: `${name} added a passkey`, body: "They used your invite link and can log in now. Is that not right? Remove the passkey in Settings, Security.", tag: "invite", url: "/#/settings/security" };
+  await Promise.all((saved?.devices ?? []).map((d) => send(d, note)));
+}
+
 const ASKS: Record<string, string> = { Bash: "Asks to run a command", Edit: "Asks to edit a file", Write: "Asks to write a file", ExitPlanMode: "Has a plan for you to approve", AskUserQuestion: "Has a question" };
 export type News = { kind: "need" | "done"; note: Note };
 /** What a device hears of one profile. `asked`: you turned on "Tell me when Claude finishes" in that session, so it also counts in a profile that is off. */

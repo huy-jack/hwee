@@ -10,10 +10,11 @@ import { endHelpers } from "./src/connect.ts";
 import { earlier, promptAt } from "./src/earlier.ts";
 import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
 import { lookFolder } from "./src/folders.ts";
-import { isHttps, isPublic } from "./src/gate.ts";
+import { funnelNow, isHttps, isPublic } from "./src/gate.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
 import { closeUnused, forward, openSessions, relay, wholeBody } from "./src/link.ts";
+import { askInvite, cancelInvite, newInvite, shownInvite, useInvite } from "./src/invites.ts";
 import { isKey, once } from "./src/once.ts";
 import { withAsking } from "./src/asking.ts";
 import { listAll, transcripts } from "./src/list.ts";
@@ -26,7 +27,7 @@ import { checkProfile, details, removeProfile, saveProfile, shown } from "./src/
 import { prLink } from "./src/prlinks.ts";
 import { addPrompt, removePrompt, savedPrompts } from "./src/prompts.ts";
 import { readPullFiles, readPulls, withPulls } from "./src/pulls.ts";
-import { addDevice, findDevice, keepDevicesOf, parseDevice, publicKey, removeDevice, removeDevicesOf, send, watch } from "./src/push.ts";
+import { addDevice, findDevice, keepDevicesOf, parseDevice, publicKey, removeDevice, removeDevicesOf, send, tellInvited, watch } from "./src/push.ts";
 import { describe } from "./src/sessions.ts";
 import { change, settings } from "./src/settings.ts";
 import { BUILD } from "./src/part.ts";
@@ -81,7 +82,7 @@ function logIn(req: IncomingMessage, res: ServerResponse, key?: string): void {
   res.setHeader("set-cookie", cookieOf(secret, https));
 }
 /** The password works only here and through Tailscale. On the open internet everybody could try it. */
-const NOT_PUBLIC: Record<string, string> = { "/api/login": "log in with the password", "/api/password": "change the password", "/api/passkeys/new": "add a passkey", "/api/passkeys/add": "add a passkey" };
+const NOT_PUBLIC: Record<string, string> = { "/api/login": "log in with the password", "/api/password": "change the password", "/api/passkeys/new": "add a passkey", "/api/passkeys/add": "add a passkey", "/api/invite/new": "invite a person" };
 /** The address that a passkey is for. */
 function siteFor(req: IncomingMessage) {
   const site = siteOf(req.headers);
@@ -359,6 +360,13 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     case "/api/passkeys/add": await addPasskey(siteFor(req), body.answer, deviceName(req.headers["user-agent"])); return json(res, 200, {});
     // Who has the lost phone can be logged in with its passkey, so that ends too. Not on this device: you are the one who removes it.
     case "/api/passkeys/remove": removePasskey(body.id); logOut((l) => l.key === body.id && l.id !== me.id); return json(res, 200, {});
+    case "/api/invite/new": {
+      const site = siteFor(req), funnel = await funnelNow(PORT), { token, made } = newInvite(site, body.name, me.id);
+      // After the #, so it is in no request and in no log. Null: Tailscale did not say if the open internet can come in.
+      return json(res, 200, { link: `${site.origin}/#/invite/${token}`, made, open: funnel && funnel === "web" });
+    }
+    // Also at the public address: it only takes something away, and you can be out when you see that the link went to the wrong person.
+    case "/api/invite/cancel": cancelInvite(); return json(res, 200, {});
     case "/api/push/on": {
       const device = parseDevice(body);
       if (!device) throw new HttpError(400, "This browser sent a bad subscription.");
@@ -438,14 +446,21 @@ const server = createServer(async (req, res) => {
       logIn(req, res, key);
       return json(res, 200, {});
     }
+    // The two that a person with an invite link can use, without a login.
+    if (at === "POST /api/invite/ask") { const site = siteFor(req); return json(res, 200, await askInvite(site, (await readBody(req, 20_000))?.token)); }
+    if (at === "POST /api/invite/add") {
+      const site = siteFor(req), body = await readBody(req, 20_000);
+      void tellInvited(await useInvite(site, body?.token, body?.answer)); // the passkey is saved: a slow push service must not hold the answer
+      return json(res, 200, {});
+    }
     const me = whoIs(req.headers);
     if (!me) throw new HttpError(401, "Log in first.");
     asked.set(res, me.id); res.on("close", () => asked.delete(res));
     if (at === "GET /api/logins") {
-      const site = siteOf(req.headers);
+      const site = siteOf(req.headers), keys = passkeys();
       return json(res, 200, {
-        logins: logins().map(({ id, name, key, made, seen }) => ({ id, name, passkey: Boolean(key), made, seen, here: id === me.id })),
-        passkeys: passkeys().map(({ id, name, made, used, site: at }) => ({ id, name, made, used, site: at === site?.name ? "" : at })), open, can: Boolean(site) && !open,
+        logins: logins().map(({ id, name, key, made, seen }) => ({ id, name, passkey: Boolean(key), key: keys.find((k) => k.id === key)?.name ?? "", made, seen, here: id === me.id })),
+        passkeys: keys.map(({ id, name, invited = false, made, used, site: at }) => ({ id, name, invited, made, used, site: at === site?.name ? "" : at })), open, can: Boolean(site) && !open, invite: shownInvite(),
       });
     }
     await api(req, res, url, me);
