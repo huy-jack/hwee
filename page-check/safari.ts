@@ -31,6 +31,7 @@ assert.ok(await page.evaluate(() => { const l = document.querySelector("#log")!;
 // A long file, so the bar has to stick.
 fx.on.set("GET /api/diff", { text: `@@ -1,90 +1,90 @@\n${Array.from({ length: 90 }, (_, n) => `+const line${n} = ${n};`).join("\n")}`, cut: false });
 await page.locator("#topaction button").first().tap(); await page.locator(".tiles [data-kind=diff]").tap(); await sleep(400); await page.locator('.tree button:has(span:text-is("total.ts"))').tap(); await sleep(400);
+await page.waitForSelector(".lines .c-word"); // the worker of the colours runs here, with the real rule
 await page.locator(".lines > div > button").nth(4).tap(); assert.ok(await page.locator(".remark textarea").evaluate((x) => x === document.activeElement), "the box has the cursor"); await page.keyboard.type("Why?"); await page.locator('.remark button:text-is("Add comment")').tap(); await sleep(300);
 const gap = () => page.evaluate(() => { const b = document.querySelector(".remarkbar")!.getBoundingClientRect(), p = document.querySelector(".remarkbar")!.closest(".panel")!.getBoundingClientRect(); return Math.round(p.bottom - b.bottom); });
 if (out) await page.screenshot({ path: `${out}-start.png` });
