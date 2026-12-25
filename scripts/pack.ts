@@ -20,7 +20,7 @@ const SERVER = ["@anthropic-ai/claude-agent-sdk", "web-push", "sherpa-onnx-node"
 rmSync(OUT, { recursive: true, force: true }); mkdirSync(APP, { recursive: true });
 tool("vite/bin/vite.js", "build", "--logLevel", "error");
 const config = join(OUT, "tsconfig.json");
-writeFileSync(config, JSON.stringify({ extends: "../tsconfig.json", compilerOptions: { noEmit: false, rewriteRelativeImportExtensions: true, rootDir: "..", outDir: APP, typeRoots: ["../node_modules/@types"] }, include: [], files: ["server.ts", "host.ts", "cli.ts", "src/browser-view.ts", "src/voice-worker.ts"].map((f) => `../${f}`) }));
+writeFileSync(config, JSON.stringify({ extends: "../tsconfig.json", compilerOptions: { noEmit: false, rewriteRelativeImportExtensions: true, rootDir: "..", outDir: APP, typeRoots: ["../node_modules/@types"] }, include: [], files: ["server.ts", "host.ts", "cli.ts", "src/browser-view.ts", "src/voice-worker.ts", "src/speak-worker.ts"].map((f) => `../${f}`) }));
 tool("typescript/bin/tsc", "-p", config);
 // The first file has no imports, so an old Node still says what is wrong. npm only warns about that.
 const first = join(APP, "hwee.js");

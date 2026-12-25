@@ -7,6 +7,7 @@ import { addItem, delivered, emptyLog, endSteps, joinEarlier, shellEnded, withou
 import { isOpen, savedRemarks } from "./remarks.tsx";
 import { get, isCurrent, lastSeen, newKey, sawUntil, setNow, setView, toast, withView, type View } from "./state.ts";
 import { offerSide } from "./side.tsx";
+import { speakNewest } from "./speak.tsx";
 import { firstNew } from "./text.ts";
 import { loadTicket } from "./ticket.tsx";
 import type { Item, StreamEvent, Pr, Results } from "./types.ts";
@@ -71,6 +72,7 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
       offerSide(v); // before the place in the conversation is set, because it makes the lines shorter
       if (!goesOn) { if (fresh) toFirstNew(); else toBottom(true); void findPast(e.items); }
       saw(e.items);
+      if (v.session?.status === "busy" && e.session.status === "idle") speakNewest(v, next); // it finished while the connection was away
       void loadSums(); warnUsage(); return;
     }
     case "item": known.push(e.item); saw([e.item]); return follow({ log: addItem(log, e.item), ...(e.item.kind === "user" ? { firstNew: 0 } : {}), ...(e.item.kind === "text" ? { partial: "" } : {}) });
@@ -83,7 +85,9 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
     case "status": {
       if (e.status === "idle" && v.session!.status === "busy") void loadSums();
       const session = { ...v.session!, status: e.status, title: e.title || v.session!.title, cwd: e.cwd || v.session!.cwd };
-      setView({ session, halted: e.halted ?? null, log: settle(log, e.status), ...(e.mode ? { mode: e.mode, model: e.model, effort: e.effort } : {}) });
+      const next = settle(log, e.status);
+      setView({ session, halted: e.halted ?? null, log: next, ...(e.mode ? { mode: e.mode, model: e.model, effort: e.effort } : {}) });
+      if (e.status === "idle" && v.session!.status === "busy") speakNewest(v, next);
       return void refreshList();
     }
     case "delivered": return setView({ log: delivered(log, e.uuid, e.mid) });

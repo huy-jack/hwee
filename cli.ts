@@ -22,7 +22,8 @@ import { settings } from "./src/settings.ts";
 import { LINK, socketAt } from "./src/socket.ts";
 import { readState, writeState } from "./src/state.ts";
 import { NAME, PAGE, RECORDER, SESSIONS, SLICE, units } from "./src/units.ts";
-import { askedVoices, getVoices } from "./src/voice-get.ts";
+import { speakerFiles } from "./src/speaker.ts";
+import { askedVoices, getVoices, MODEL_KEYS } from "./src/voice-get.ts";
 import { VOICE_KEYS, voiceFiles } from "./src/voices.ts";
 
 /* The command `hwee`. The two services do the work; this sets them up, checks them and updates them. */
@@ -34,14 +35,14 @@ const HELP = `hwee: your Claude Code sessions on one page
   hwee status      Say if it runs, and where
   hwee doctor      Check everything it needs
   hwee password    Set a new password
-  hwee voice       Load the speech models for the microphone button (0.6 GB)
+  hwee voice       Load the speech models: to talk, and to hear a summary (0.7 GB)
 ${LINUX ? `  hwee update      Put the version of this command live
   hwee uninstall   Remove the services. Your settings and conversations stay
 ` : ""}
   init and start:  --host <address>  --port <number>
   init:            --yes   use the normal answers; the password comes from standard input
   start:           --older   also when your last update from the page is newer than this command
-  voice:           v3 or small, for one of the two models${LINUX ? `
+  voice:           v3 or small (to talk) or speak (to hear), for one of the models${LINUX ? `
   update:          --sessions   also when open sessions stop for a moment
                    --older      also to an older version than the one that runs` : ""}`;
 
@@ -156,6 +157,7 @@ async function doctor(): Promise<boolean> {
   check(spawnSync(process.execPath, ["-e", 'require("sherpa-onnx-node")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "The speech library loads", "The speech library does not load on this computer, so the microphone button does not work", false);
   const voices = VOICE_KEYS.filter(voiceFiles);
   check(voices.includes(settings().voice), `Speech models: ${voices.join(", ")}`, `The speech model "${settings().voice}" is not here. For the microphone button, run: hwee voice`, false);
+  check(speakerFiles() !== null, "The voice for spoken summaries is here", "The voice for spoken summaries is not here. For the Speak button, run: hwee voice speak", false);
   return fine;
 }
 
@@ -385,7 +387,7 @@ async function status(): Promise<void> {
 
 async function voice(): Promise<void> {
   const voices = askedVoices(rest);
-  if (!voices) throw new Stop(`Choose from: ${VOICE_KEYS.join(", ")}. Without a name you get both.`);
+  if (!voices) throw new Stop(`Choose from: ${MODEL_KEYS.join(", ")}. Without a name you get all of them.`);
   if (!(await getVoices(voices))) process.exitCode = 1;
 }
 

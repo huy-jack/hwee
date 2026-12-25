@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { attempt, call } from "./api.ts";
 import { Icon } from "./icons.tsx";
 import { fine } from "./lib.ts";
+import { hushSpeech } from "./speak.tsx";
 import { toast } from "./state.ts";
 import { talkKeyName } from "./talk.ts";
 
@@ -61,6 +62,7 @@ export function useVoice(put: (words: string, sends: boolean) => void, opens?: (
   };
   const begin = () => attempt(null, async () => {
     mustBeSecure();
+    hushSpeech(); // else the microphone hears it
     const t: Talk = now.current = { gone: false };
     setStep("asks"); setSeconds(0); opens?.();
     // The model loads while you speak. When it cannot, you know it before you said everything.

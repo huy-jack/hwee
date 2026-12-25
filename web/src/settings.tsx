@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
-import { loadSaved, saveSetting } from "./api.ts";
+import { attempt, call, loadSaved, saveSetting } from "./api.ts";
 import { useModels } from "./compose.tsx";
 import { GitDiff } from "./files.tsx";
 import { folderDialog } from "./folder.tsx";
@@ -11,6 +11,7 @@ import { Profiles } from "./profiles.tsx";
 import { Push } from "./push.tsx";
 import { firstFolder, knownFolders, lastPage } from "./route.ts";
 import { savedPanel } from "./saved.tsx";
+import { hushSpeech, speakLang, speaksAlone } from "./speak.tsx";
 import { get, set, startWith, toast, useApp } from "./state.ts";
 import { Links } from "./ticket.tsx";
 import { canTalk, listen, PHONE, talkKey, talkKeyName, talkSends } from "./talk.ts";
@@ -98,12 +99,22 @@ function TalkEnd({ what }: { what: "key" | "button" }) {
   const [sends, setSends] = useState(talkSends);
   return <Chips label={`When you release the ${what}`} of={[["yes", "Send the message"], ["no", "Only write it down"]]} value={sends ? "yes" : "no"} pick={(v) => { store.set("talksends", v); setSends(v === "yes"); }} note={`For this device only. On the page with all sessions, sending starts a new session.${what === "key" ? " The microphone button never sends." : ""}`} />;
 }
+/** Turning it on also looks if the voice is there: else each answer would bring the same notice. */
+function Hear() {
+  const [lang, setLang] = useState(speakLang), [alone, setAlone] = useState(speaksAlone);
+  const flip = (on: boolean) => void attempt(null, async () => { if (on) await call("/api/speak/wake", {}); else hushSpeech(); store.set("speakalone", on ? "yes" : "no"); setAlone(on); });
+  return <>
+    <Chips label="Spoken summary" of={[["en", "English"], ["vi", "Tiếng Việt"]]} value={lang} pick={(v) => { store.set("speaklang", v); setLang(v); }} note="The language of the Speak button under an answer. For this device only. Claude Haiku writes the summary, which counts toward your usage limit, and an AI voice on your computer reads it." />
+    <Flip sign="speak" label="Speak by itself" note="When Claude finishes in the session that is on the screen. For this device only." on={alone} pick={flip} />
+  </>;
+}
 function Messages() {
   const phone = useMedia(PHONE), { steps, run, voice } = useApp((s) => s.settings), profiles = useApp((s) => s.profiles), [enter, setEnter] = useState(() => store.get("enter", "send"));
   return <>
     {fine() && <Chips label="Enter key" of={[["send", "Sends the message"], ["line", "Makes a new line"]]} value={enter} pick={(v) => { store.set("enter", v); setEnter(v); }} note={`For this device only. ${enter === "line" ? `${KEY}Enter sends.` : "Shift+Enter makes a new line."}`} />}
     <Chips label="Speech to text" of={[["v3", "Precise"], ["small", "Fast"]]} value={voice} pick={(v) => void saveSetting("voice", v)} note="The model behind the microphone button. English only, and your voice stays on your computer. Fast is about 3 times faster, but can make more mistakes." />
     {fine() ? <><TalkKey /><TalkEnd what="key" /></> : phone && canTalk() && <TalkEnd what="button" />}
+    <Hear />
     <Chips label="Tool steps" of={[["folded", "Folded"], ["open", "Open"]]} value={steps} pick={(v) => void saveSetting("steps", v)} note="The files Claude read and the commands it ran." />
     <Chips label="The Run button asks first" of={[["risky", "For risky commands"], ["always", "Always"]]} value={run} pick={(v) => void saveSetting("run", v)} note="Risky: it deletes, stops or publishes something. This is a word list, so it can miss one." />
     <div className="set"><span>Saved prompts</span><small>The buttons above an empty message box.</small><div className="chips">{profiles.map(({ id: p, name }) => <button key={p} className="btn" type="button" onClick={async () => { await loadSaved(p); savedPanel(p); }}>{`Edit for ${name}`}</button>)}</div></div>

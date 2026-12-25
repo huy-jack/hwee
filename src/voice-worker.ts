@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import type { FromVoice, ToVoice } from "./voice.ts";
+import type { FromModel, ToModel } from "./model.ts";
 import { RATE, voiceFiles, type Voice } from "./voices.ts";
 
 /*
@@ -13,10 +13,10 @@ try { writeFileSync("/proc/self/oom_score_adj", "600"); } catch { /* not on Linu
 const { OfflineRecognizer } = createRequire(import.meta.url)("sherpa-onnx-node"), [encoder, decoder, joiner, tokens] = voiceFiles(process.argv[2] as Voice)!;
 // More than 4 threads made it slower on the 12 cores here (measured with 8).
 const model = new OfflineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { transducer: { encoder, decoder, joiner }, tokens, modelType: "nemo_transducer", numThreads: 4, provider: "cpu", debug: 0 } });
-process.on("message", ({ id, sound }: ToVoice) => {
+process.on("message", ({ id, data: sound }: ToModel<ArrayBuffer>) => {
   const stream = model.createStream();
   stream.acceptWaveform({ sampleRate: RATE, samples: Float32Array.from(new Int16Array(sound), (n) => n / 32_768) });
   model.decode(stream);
-  process.send!({ id, text: String(model.getResult(stream).text).trim() } satisfies FromVoice);
+  process.send!({ id, data: String(model.getResult(stream).text).trim() } satisfies FromModel<string>);
 });
 process.on("disconnect", () => process.exit(0));

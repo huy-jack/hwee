@@ -48,6 +48,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **Focus on one session** | Focus mode hides everything except the conversation and the message box. A number at the top still says how many other sessions need you. Press `Ctrl Shift .` or `⌘⇧.`, and Esc to leave it |
 | **Change your mind** | A message that waits can go now, be edited or be cancelled. Stop gives back what waits. Edit a message that Claude has answered: a new session goes on from there, and your files stay as they are. Copy, use again or save what you wrote |
 | **Talk instead of typing** | Hold a key or a button, speak, release. The words are made on your own computer |
+| **Hear a short summary** | Press Speak under a long answer, in English or Vietnamese. An AI voice on your own computer says the main points. It can also speak by itself when Claude finishes |
 | **Run a command** | Commands in an answer have a Run button. The ones known as risky ask first |
 | **Play sound and video** | Click the path of a sound or video file in an answer to play it. Download saves it on the device that you hold |
 | **See diagrams** | A diagram in an answer is a picture. Zoom in, copy it or save it |
@@ -89,7 +90,7 @@ hwee init
 
 Open **http://127.0.0.1:5197** and log in with your password.
 
-To talk instead of typing, load the speech models once (0.6 GB): `hwee voice`
+To talk instead of typing, and to hear a summary of an answer, load the speech models once (0.7 GB): `hwee voice`
 
 <details>
 <summary><b>npm says <code>EACCES</code>, or Node.js is too old</b></summary>
@@ -260,6 +261,17 @@ Hwee uses the connections of Claude Code, and each profile has its own. **Settin
 - English only, 2 minutes at most.
 - **Settings, Messages** chooses another key, or writes the words without sending them.
 - "Precise" uses about 1.8 GB of memory while you use it, "Fast" about 0.7 GB. For Fast only: `hwee voice small`, then choose it in **Settings, Messages**.
+</details>
+
+<details>
+<summary><b>Hear a short summary of an answer</b></summary>
+
+- Press **Speak** under an answer. Stop or Esc ends it.
+- **Settings, Messages** chooses English or Vietnamese, and turns on **Speak by itself**: Hwee then speaks when Claude finishes in the session on the screen. Both are for one device only.
+- Claude Haiku writes the summary, about 60 to 80 words. This counts toward your usage limit. A short answer without code is read as it is.
+- An AI voice on your computer reads it, so the sound needs no other service. It uses about 0.5 GB of memory while you use it. Only this voice (0.13 GB): `hwee voice speak`.
+- A browser plays sound only after you tap or type on the page once.
+- It is a summary, and it can leave something out or be wrong. Read the answer before you decide something important.
 </details>
 
 <details>

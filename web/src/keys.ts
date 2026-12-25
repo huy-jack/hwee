@@ -12,6 +12,7 @@ import { lastPage, pick, pickables, route } from "./route.ts";
 import { keepCursor } from "./runs.tsx";
 import { answerByKey, canShowKeys, keysPanel } from "./shortcuts.tsx";
 import { toggleSide } from "./side.tsx";
+import { hushSpeech } from "./speak.tsx";
 import { canBeDone, get, isDone, set, toast } from "./state.ts";
 import { talkDown, talkUp } from "./talk.ts";
 
@@ -43,6 +44,7 @@ addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.ctrlKey) {
     if ([boxes.session, boxes.reply, boxes.home].some((box) => box?.hush())) return done();
     if ($(".menu:not([hidden])") || search || at.closest(".remark")) return;
+    if (hushSpeech()) return done();
     if (reply) { done(); closeReply(); }
     else if (view?.edit && !(get().review && get().review!.kind !== "side")) { done(); cancelEdit(); }
     else if (get().review && get().review!.kind !== "side") { done(); leaveReview(); } // the narrow sidebar is a part of the page, so Esc does not stop at it

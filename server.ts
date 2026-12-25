@@ -38,6 +38,9 @@ import { findTranscript } from "./src/transcript.ts";
 import { tokenUse } from "./src/tokens.ts";
 import { look, shownUpdate, skip, startUpdate, updateNow, watchUpdates } from "./src/update.ts";
 import { whoUses } from "./src/usage.ts";
+import { isSpeakerAwake, speak, wakeSpeaker } from "./src/speak.ts";
+import { LANGS, MAX_SENTENCE, type Lang } from "./src/speaker.ts";
+import { summarize } from "./src/summary.ts";
 import { hear, isAwake, NO_MODEL, readSound, wake } from "./src/voice.ts";
 import { voiceFiles, type Voice } from "./src/voices.ts";
 import { readChanges, readDiff, readPrFile, trace } from "./src/work.ts";
@@ -115,11 +118,16 @@ async function admit(url: URL, id?: string): Promise<void> {
   throw Object.assign(new HttpError(answer === "ask" ? 428 : 503, text), { full: true });
 }
 
-/** The speech model takes up to 1.8 GB, so it does not start while the server has almost no memory left. */
-function admitVoice(): Voice {
-  const { voice, guard } = settings(), { answer, text } = isAwake(voice) ? { answer: "yes", text: "" } : admission(health(), guard, true);
+/** A speech model takes up to 1.8 GB, so it does not start while the server has almost no memory left. */
+function admitModel(awake: boolean): void {
+  const { answer, text } = awake ? { answer: "yes", text: "" } : admission(health(), settings().guard, true);
   if (answer === "no") throw new HttpError(503, text);
-  return voice;
+}
+function admitVoice(): Voice { const { voice } = settings(); admitModel(isAwake(voice)); return voice; }
+function admitSpeaker(): void { admitModel(isSpeakerAwake()); wakeSpeaker(); }
+function parseLang(value: unknown): Lang {
+  if (!LANGS.includes(value as Lang)) throw new HttpError(400, "Choose English or Vietnamese.");
+  return value as Lang;
 }
 
 async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Login): Promise<void> {
@@ -300,6 +308,23 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     case "/api/update/start": await startUpdate(body.version, body.sessions === true); return json(res, 200, await shownUpdate());
     case "/api/update/skip": skip(body.version); return json(res, 200, await shownUpdate());
     case "/api/voice/wake": wake(admitVoice()); return json(res, 200, {});
+    // Three steps for a spoken summary: is the voice there, what to say, and the sound of one sentence.
+    case "/api/speak/wake": admitSpeaker(); return json(res, 200, {});
+    case "/api/speak/words": {
+      const profile = parseProfile(body.profile), lang = parseLang(body.lang), answer = parseText(body.text), gone = new AbortController();
+      admitSpeaker(); // it loads while Claude writes, and without it nothing is written
+      res.on("close", () => gone.abort()); // you pressed Stop, or left
+      return json(res, 200, { lines: await summarize(profile, answer, lang, gone.signal) });
+    }
+    case "/api/speak/sound": {
+      const lang = parseLang(body.lang), text = parseText(body.text);
+      if (text.length > MAX_SENTENCE) throw new HttpError(413, "This sentence is too long to speak.");
+      admitSpeaker();
+      const sound = await speak({ text, lang });
+      if (!sound) throw new HttpError(422, "There is nothing to speak in this sentence.");
+      res.writeHead(200, { "content-type": "application/octet-stream", "x-sample-rate": sound.rate, "cache-control": "no-store" }).end(Buffer.from(sound.samples));
+      return;
+    }
     case "/api/profiles/save": { const id = saveProfile(body); return json(res, 200, { id, profile: id, profiles: shown() }); }
     case "/api/profiles/remove": {
       // When the open sessions are not known, this fails: one of them could be in that profile.

@@ -8,7 +8,7 @@ import type { Item } from "./types.ts";
 export type Tool = { id: string; kind: StepKind; name: string; label: string; path: string; detail: string; diff?: string; failed: boolean; results: string[] };
 type Of<K extends string, T> = { key: number; kind: K } & T;
 export type UserBlock = Of<"user", { text: string; files: { name: string; path: string }[]; photos: string[]; uuid?: string; queued: boolean; /** Nothing can start right before it. */ mid?: boolean; at?: number }>;
-export type TextBlock = Of<"text", { page: Rendered; at?: number }>;
+export type TextBlock = Of<"text", { page: Rendered; uuid?: string; at?: number }>;
 export type ShellBlock = Of<"shell", { id: string; command: string; /** Null: nothing to show yet. */ output: string | null; failed: boolean }>;
 export type StepsBlock = Of<"steps", { tools: Tool[]; /** Claude is still on the last step. */ live: boolean }>;
 export type Block = UserBlock | TextBlock | ShellBlock | StepsBlock | Of<"note", { text: string }>;
@@ -71,7 +71,7 @@ export function addItem(log: Log, i: Item): Log {
       return { ...put(log, { key, kind: "user", text, files, photos: i.photos ?? [], uuid: i.uuid, queued: Boolean(i.queued), mid: i.mid, at: i.at }), you: text || namesOf(files), turn: log.turn + 1 };
     }
     case "text": {
-      const page = render(i.text), next = put(log, { key, kind: "text", page, at: i.at });
+      const page = render(i.text), next = put(log, { key, kind: "text", page, uuid: i.uuid, at: i.at });
       next.runs = [...log.runs, ...commandsOf(page)];
       if (!i.uuid) return next;
       const point = { you: log.you, answer: i.text, uuid: i.uuid, turn: log.turn }; // of one turn only the last answer counts

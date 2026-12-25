@@ -16,12 +16,14 @@ import { sessionMenu, useWorkLine, ViewButtons } from "./panels.tsx";
 import { User } from "./prompt.tsx";
 import { RunButtons } from "./runs.tsx";
 import { sidePanel } from "./side.tsx";
+import { hushSpeech, Speak } from "./speak.tsx";
 import { get, nextNeed, place, useApp, useView } from "./state.ts";
 import type { Session } from "./types.ts";
 import { Small } from "./ui.tsx";
 
 export function SessionView() {
-  const visit = useView((v) => v.visit);
+  const visit = useView((v) => v.visit), id = useView((v) => v.id);
+  useEffect(() => () => { hushSpeech(true); }, [id]); // its Stop button is gone
   return <>
     <Top />
     <div id="log" aria-live="polite"><Earlier /><Blocks key={visit} /><Partial /></div>
@@ -96,7 +98,7 @@ function Partial() {
 const One = memo(function One({ b }: { b: Block }) {
   switch (b.kind) {
     case "user": return <User b={b} />;
-    case "text": return <Page of={b.page} buttons={(code) => <RunButtons code={code} />} />;
+    case "text": return <><Page of={b.page} buttons={(code) => <RunButtons code={code} />} /><Speak b={b} /></>;
     case "shell": return <Shell b={b} />;
     case "steps": return <Steps b={b} />;
     case "note": return <p className="note">{b.text}</p>;

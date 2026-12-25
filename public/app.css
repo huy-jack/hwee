@@ -207,6 +207,9 @@ a.copy { text-decoration: none; }
 .tool pre { max-height: 320px; overflow-y: auto; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool.failed summary b { color: var(--bad); }
 .note { color: var(--soft); font-size: var(--f14); }
+/* The summary that you hear, under its answer. */
+.speak { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-top: calc(-12px * var(--gap)) !important; } .speak .copy { margin-left: -10px; } .speak small { color: var(--soft); font-size: var(--f13); } .speak p { flex-basis: 100%; margin: 4px 0 0; padding: 10px 14px; border-radius: 12px; background: var(--sunk); font-size: var(--f14); overflow-wrap: anywhere; }
+@media (pointer: coarse) { .speak .copy { min-height: 44px; } }
 
 #foot { padding: 0 24px calc(10px + env(safe-area-inset-bottom)); }
 #foot > * { max-width: var(--col); margin-inline: auto; }

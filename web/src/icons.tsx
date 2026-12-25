@@ -1,7 +1,7 @@
 import {
   ArrowDown, ArrowUp, ArrowUpLeft, Ban, Bell, Bookmark, BookOpen, Bot, ChartNoAxesColumnIncreasing, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleDot, CircleQuestionMark, CircleX, Clock, Copy, Download, Ellipsis, ExternalLink, Eye,
   FileDiff, FileText, Focus, Folder, Gauge, GitBranch, GitMerge, GitPullRequestArrow, Globe, History, House, Image, Inbox, Keyboard, List, ChartColumn, ListChecks, LogIn, Maximize, MessageSquare, Mic, Minimize2, PanelLeft, PanelRight, Pencil, Trash2, Pin, Play, Plug, Plus, Reply, RotateCw, Search, Settings, Shield, Sparkle,
-  Square, SquareArrowRight, SquareDot, SquareMinus, SquarePlus, Terminal, Ticket, TriangleAlert, Wrench, X, Zap, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
+  Square, SquareArrowRight, SquareDot, SquareMinus, SquarePlus, Terminal, Ticket, TriangleAlert, Volume2, Wrench, X, Zap, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
 
 /** Every icon comes from Lucide (lucide.dev), so all have one grid. The size and the line are set in `public/app.css`. A new icon: add its Lucide name here, never a drawing of your own. */
 const ICONS: Record<string, LucideIcon> = {
@@ -11,7 +11,7 @@ const ICONS: Record<string, LucideIcon> = {
   todo: Circle, doing: CircleDot, check: Check, inbox: Inbox, tasks: ListChecks,
   run: Terminal, web: Globe, agent: Bot, ask: CircleQuestionMark, tool: Wrench, plug: Plug, gauge: Gauge, tokens: ChartColumn, history: History, alert: TriangleAlert,
   home: House, side: PanelLeft, panel: PanelRight, focus: Focus, gear: Settings, ticket: Ticket, bell: Bell, pin: Pin, search: Search, install: Download, out: ExternalLink, copy: Copy, save: Bookmark, pencil: Pencil, trash: Trash2, reload: RotateCw, reply: Reply, take: LogIn, note: MessageSquare, play: Play, stop: Square, close: X, shrink: Minimize2, plus: Plus, zoom: ZoomIn, zoomout: ZoomOut, fit: Maximize, dots: Ellipsis,
-  mic: Mic, keyboard: Keyboard, up: ArrowUp, use: ArrowUpLeft, godown: ArrowDown, down: ChevronDown, right: ChevronRight, back: ChevronLeft,
+  mic: Mic, speak: Volume2, keyboard: Keyboard, up: ArrowUp, use: ArrowUpLeft, godown: ArrowDown, down: ChevronDown, right: ChevronRight, back: ChevronLeft,
 };
 /** Lucide has only outlines. These are filled in `public/app.css`: a result must be clear at 16 px, and a stop sign is a solid square. */
 const FILLED: Record<string, string> = { yes: "disc", no: "disc", stop: "solid small", dots: "solid" };

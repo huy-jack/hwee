@@ -8,7 +8,7 @@ import type { Catalog, Folder, Profile, Session, Settings } from "./types.ts";
 class Kept extends Error {}
 /** `key`: see send.ts. */
 export async function call<T = any>(path: string, body?: object | null, signal?: AbortSignal, key?: string): Promise<T> {
-  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json", ...(key && { "idempotency-key": key }) }, body: JSON.stringify(body) } : { signal })
+  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json", ...(key && { "idempotency-key": key }) }, body: JSON.stringify(body), signal } : { signal })
     .catch((e) => { throw e.name === "AbortError" ? e : new Error("Hwee does not answer. Try again in a few seconds."); }); // a restart takes a second
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== "/api/login") { showLogin(); throw new Error("Log in first."); }

@@ -107,6 +107,7 @@ export class Fixture {
       const own = this.on.get(what), value = own === undefined ? this.#normal(what, url, body) : typeof own === "function" ? own(body, url) : own;
       if (value === undefined) json(404, { error: "Not found." });
       else if (Buffer.isBuffer(value)) res.writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=600" }).end(value);
+      else if (value instanceof Int16Array) res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store", "x-sample-rate": "44100" }).end(Buffer.from(value.buffer));
       else json(200, value);
     } catch (e: any) { json(e.status ?? 500, { error: e.message, full: e.full }); }
     finally { this.open--; }
@@ -160,6 +161,8 @@ export class Fixture {
       case "POST /api/prompts/remove": return { prompts: (this.prompts[profile] = this.prompts[profile].filter((p) => p !== body.text)) };
       case "GET /api/doc": return data.doc;
       case "GET /api/media/info": { const path = q.get("path")!; return { path: `/home/me/dev/shop/${path}`, type: path.endsWith(".wav") ? "audio/wav" : "video/webm", size: 1_234_567, changed: data.NOW - 60 * 60_000 }; }
+      case "POST /api/speak/words": return { lines: body.lang === "vi" ? ["Tôi đã sửa tổng tiền.", "Còn một bài kiểm thử thất bại."] : ["The total is right now.", "One test still fails."] };
+      case "POST /api/speak/sound": return new Int16Array(44_100 * 30); // silence, longer than a test looks at it
       case "GET /api/image": return data.PNG;
       case "GET /api/image/info": return { path: "/home/me/dev/shop/shots/new-page.png", size: 1_234_567, changed: data.NOW - 60 * 60_000, names: ["a.png", "new-page.png", "z.png"] };
       case "GET /api/diff": return { text: data.diff, cut: q.get("path") === "src/total.ts" };
