@@ -2,9 +2,9 @@ import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
-import { createServer, type AddressInfo } from "node:net";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -48,6 +48,18 @@ test("a login ends after 90 days, or after 30 days without use, and only its has
   assert.equal(whoIs(header(`a=b; ${cookie.split(";")[0]}`))!.id, fresh.login.id); assert.equal(whoIs(header(cookie.split(";")[0], false)), null); assert.equal(whoIs(header(`hwee=${fresh.secret}`)), null);
   for (let i = 0; i < 25; i++) startLogin({ name: `n${i}`, https: false }, Date.now() + i);
   assert.equal(logins(Date.now() + 30).length, 20); endLogins(() => true); assert.equal(logins().length, 0);
+});
+
+test("with a full disk you still come in, and stay in", () => {
+  const dir = process.env.DASHBOARD_STATE_DIR!, t = Date.now(), first = startLogin({ name: "a", https: true }, t);
+  chmodSync(dir, 0o500);
+  try {
+    assert.throws(() => writeFileSync(join(dir, "x"), ""), "nothing can be written");
+    assert.equal(findLogin(first.secret, true, t + 2 * 3_600_000)!.seen, t + 2 * 3_600_000);
+    const next = startLogin({ name: "b", https: true }, t, first.login.id); assert.ok(findLogin(next.secret, true, t)); assert.equal(findLogin(first.secret, true, t), null, "the same device: once in the list");
+    assert.throws(() => endLogins(() => true), "it does not say that they ended");
+  } finally { chmodSync(dir, 0o700); }
+  endLogins(() => true);
 });
 
 test("the name of a device", () => {
@@ -110,6 +122,23 @@ test("the password never works from the internet, and tries there do not stop yo
   assert.equal((await send("tailnet", "POST", "/api/login", { body: { password: PASSWORD }, "x-forwarded-for": "8.8.8.8" })).status, 403, "also without the mark");
   assert.deepEqual((await send("funnel", "GET", "/api/login")).data, { password: false, passkey: false });
   assert.ok(await login("home")); assert.ok(await login("tailnet"));
+});
+
+/** Written by hand: a visitor can send what no browser sends. */
+const raw = (head: string[], body = "") => new Promise<string>((done, fail) => { let text = ""; const s = connect(port, "127.0.0.1", () => s.write(`${head.join("\r\n")}\r\n\r\n${body}`)); s.setEncoding("utf8").on("data", (d) => { text += d; }).on("close", () => done(text)).on("error", fail); });
+test("many headers do not hide the mark of Funnel, and an odd body is no error of the server", async () => {
+  const body = JSON.stringify({ password: PASSWORD }), mark = Object.entries(HEADERS.funnel).filter(([n]) => n !== "host").map(([n, v]) => `${n}: ${v}`);
+  const answer = await raw(["POST /api/login HTTP/1.1", `host: ${HOST}`, "connection: close", `content-length: ${body.length}`, ...Array.from({ length: 1500 }, () => "a: b"), ...mark], body);
+  assert.match(answer, /^HTTP\/1.1 403 /); assert.doesNotMatch(answer, /set-cookie/i);
+  for (const odd of [null, 5, "x", []]) assert.equal((await send("funnel", "POST", "/api/passkey/login", { body: odd })).status, 403, JSON.stringify(odd));
+});
+
+test("a request that waits with its body ends together with its login", async () => {
+  const thief = await login("tailnet"), me = await login("tailnet"), id = (await send("tailnet", "GET", "/api/logins", { cookie: thief })).data.logins.find((l: any) => l.here).id;
+  const held = raw(["POST /api/logout-others HTTP/1.1", ...Object.entries(HEADERS.tailnet).map(([n, v]) => `${n}: ${v}`), `cookie: ${thief}`, "content-type: application/json", "content-length: 2"]);
+  await new Promise((done) => setTimeout(done, 300)); // the server has the headers now
+  assert.equal((await send("tailnet", "POST", "/api/logins/end", { body: { id }, cookie: me })).status, 200);
+  assert.equal(await held, "", "cut, without an answer"); assert.equal((await send("tailnet", "GET", "/api/logins", { cookie: me })).status, 200);
 });
 
 test("a stranger sees the login page and nothing else", async () => {
@@ -178,6 +207,6 @@ test("notifications go to a device until you log it out", async () => {
 });
 
 test("5 wrong passwords at home still stop the tries there", async () => {
-  for (let i = 0; i < 5; i++) assert.equal((await send("home", "POST", "/api/login", { body: { password: "wrong" } })).status, 401);
+  for (let i = 0; i < 5; i++) assert.equal((await send("home", "POST", "/api/login", { body: i ? { password: "wrong" } : null })).status, 401);
   assert.equal((await send("tailnet", "POST", "/api/login", { body: { password: PASSWORD } })).status, 429);
 });

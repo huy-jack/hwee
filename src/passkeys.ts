@@ -5,6 +5,7 @@ import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthe
 import { isHttps } from "./gate.ts";
 import { HttpError } from "./http.ts";
 import { readState, writeState } from "./state.ts";
+import { tryState } from "./try-state.ts";
 
 /* Passkeys: the device keeps a private key and shows your face, finger or PIN is right. Here is only the public key, which logs nobody in. */
 
@@ -81,7 +82,8 @@ export async function usePasskey(site: Site, answer: unknown): Promise<string> {
   }).catch(() => null);
   // Removed on another device while this one was signing: then it is no longer in the list.
   if (!done?.verified || !passkeys().some((k) => k.id === key.id) || !close(response)) throw no();
-  save({ ...saved, keys: saved.keys.map((k) => (k.id === key.id ? { ...k, counter: done.authenticationInfo.newCounter, used: Date.now() } : k)) });
+  saved = { ...saved, keys: saved.keys.map((k) => (k.id === key.id ? { ...k, counter: done.authenticationInfo.newCounter, used: Date.now() } : k)) };
+  tryState("passkeys.json", saved); // a full disk must not keep you out
   return key.id;
 }
 export function removePasskey(id: unknown): void {

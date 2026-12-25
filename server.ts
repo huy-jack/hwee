@@ -61,18 +61,20 @@ const passwordTime = () => (existsSync(PASSWORD_FILE) ? statSync(PASSWORD_FILE).
 let tries = new TryLimit(), triesFor = passwordTime();
 const canLogIn = (s: string) => (existsSync(PASSWORD_FILE) ? isPassword(s, readFileSync(PASSWORD_FILE, "utf8")) : isToken(s.trim()));
 
-/** Every open page and its login, to end them when their login ends. */
-const pages = new Map<ServerResponse, string>();
-const keepPage = (res: ServerResponse, me: Login) => { pages.set(res, me.id); res.on("close", () => pages.delete(res)); };
-const closePages = (gone: string[]) => { for (const [page, id] of pages) if (gone.includes(id)) page.destroy(); };
+/** Every request that is not answered yet, and its login: they end together. One that holds back its body would else still be done after you logged that device out. */
+const asked = new Map<ServerResponse, string>();
+const endAsked = (gone: string[]) => { for (const [res, id] of asked) if (gone.includes(id)) res.destroy(); };
+/** Those that stay open: a restart does not wait for them. */
+const pages = new Set<ServerResponse>();
+const keepPage = (res: ServerResponse) => { pages.add(res); res.on("close", () => pages.delete(res)); };
 /** You end these, so they also get no more notifications. After 90 days a login ends by itself, and then those go on: silence would look like "nothing needs you". */
 function logOut(which: (l: Login) => boolean): void {
   const gone = endLogins(which);
-  removeDevicesOf(gone); closePages(gone);
+  removeDevicesOf(gone); endAsked(gone);
 }
 function logIn(req: IncomingMessage, res: ServerResponse, key?: string): void {
-  const https = isHttps(req.headers), old = whoIs(req.headers), { secret } = startLogin({ name: deviceName(req.headers["user-agent"]), https, key });
-  if (old) closePages(endLogins((l) => l.id === old.id)); // the same device again: one line in the list
+  const https = isHttps(req.headers), old = whoIs(req.headers), { secret } = startLogin({ name: deviceName(req.headers["user-agent"]), https, key }, undefined, old?.id);
+  if (old) endAsked([old.id]);
   res.setHeader("set-cookie", cookieOf(secret, https));
 }
 /** The password works only here and through Tailscale. On the open internet everybody could try it. */
@@ -130,7 +132,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       return void res.writeHead(status, headers).end(answer);
     }
     await start();
-    if (match?.[2] === "stream") keepPage(res, me);
+    if (match?.[2] === "stream") keepPage(res);
     return forward(req, res);
   }
   if (req.method === "GET" && url.pathname === "/api/sessions") {
@@ -222,7 +224,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     if (what === "screen") {
       const name = await browserOf(id);
       if (!name) throw new HttpError(409, "This session is not open in Hwee.");
-      keepPage(res, me);
+      keepPage(res);
       return showScreen(res, id, name);
     }
     const profile = parseProfile(url.searchParams.get("profile"));
@@ -401,18 +403,19 @@ const server = createServer(async (req, res) => {
     if (at === "GET /api/login") return json(res, 200, { password: !open, passkey: hasPasskey(siteOf(req.headers)) });
     if (at === "POST /api/login") {
       const body = await readBody(req);
-      checkPassword(body.password);
+      checkPassword(body?.password);
       logIn(req, res);
       return json(res, 200, {});
     }
     if (at === "POST /api/passkey/ask") return json(res, 200, await askLogin(siteFor(req)));
     if (at === "POST /api/passkey/login") {
-      const site = siteFor(req), key = await usePasskey(site, (await readBody(req, 20_000)).answer);
+      const site = siteFor(req), key = await usePasskey(site, (await readBody(req, 20_000))?.answer);
       logIn(req, res, key);
       return json(res, 200, {});
     }
     const me = whoIs(req.headers);
     if (!me) throw new HttpError(401, "Log in first.");
+    asked.set(res, me.id); res.on("close", () => asked.delete(res));
     if (at === "GET /api/logins") {
       const site = siteOf(req.headers);
       return json(res, 200, {
@@ -428,6 +431,8 @@ const server = createServer(async (req, res) => {
     else json(res, status, { error: (e as Error).message, full: (e as { full?: true }).full });
   }
 });
+// Node before 24.18.1 drops every header after the 1000th without a word. The mark of Funnel can be one of those, and then a stranger looks like you at home. The limit of 16 KB stays.
+server.maxHeadersCount = 0;
 /** With DASHBOARD_SPLIT=1 the sessions are in their own service (host.ts), and a restart here does not stop them. Without it, this one service runs both. */
 const host = process.env.DASHBOARD_SPLIT === "1" ? null : await import("./host.ts");
 await host?.listen();
@@ -439,7 +444,7 @@ rmSync(join(DIR, "linear.json"), { force: true }); // the key of an older versio
 // The session service may still start. Then the first look is in a day.
 const sweep = () => void sweepUnused().catch((e: Error) => console.error(`Browser profiles: ${e.message}`));
 setTimeout(sweep, 60_000); setInterval(sweep, 86_400_000);
-setInterval(() => { const good = new Set(logins().map((l) => l.id)); closePages([...pages.values()].filter((id) => !good.has(id))); }, 60_000); // a page that stays open asks for its login only once
+setInterval(() => { const good = new Set(logins().map((l) => l.id)); endAsked([...asked.values()].filter((id) => !good.has(id))); }, 60_000); // a page that stays open asks for its login only once
 setInterval(() => void closeQuiet().catch(() => {}), 60_000);
 await startHealth(); // before the first message can ask for a new session
 void watch();
@@ -450,6 +455,6 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal
   if (host) { host.stop(); process.exit(0); }
   // What was asked already still gets its answer. An open page connects again by itself.
   server.close(() => process.exit(0));
-  for (const page of pages.keys()) page.destroy();
+  for (const page of pages) page.destroy();
   setTimeout(() => process.exit(0), 3_000);
 });

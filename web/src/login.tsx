@@ -64,7 +64,7 @@ export function Security() {
     await call("/api/passkeys/add", { answer }); await load(); toast("The passkey is added.");
   });
   const ask = (title: string, text: string, yes: string, path: string, body: object, done: string) => confirmDialog(title, text, yes, () => attempt(null, async () => { await call(path, body); await load(); toast(done); }));
-  const logOut = () => confirmDialog("Log out all other devices?", "They have to log in again, and their notifications stop. This device stays logged in.", "Log out the others", () => attempt(out.current, async () => {
+  const logOut = () => confirmDialog("Log out all other devices?", "They have to log in again, and their notifications stop. Their passkeys still work. This device stays logged in.", "Log out the others", () => attempt(out.current, async () => {
     await call("/api/logout-others", { endpoint: await endpointHere() }); await load(); toast("All other devices are logged out.");
   }));
   return <>
@@ -78,11 +78,11 @@ export function Security() {
       : <small>{open ? "To add a passkey, turn on Tailscale on this device and come back here." : can ? "This browser has no passkeys." : "To add a passkey, open Hwee at its https:// address."}</small>}</div>
     <h3>Password</h3>{open ? <div className="set"><small>The password does not work at the public address. To change it, turn on Tailscale on this device and come back here.</small></div>
       : <form className="set" onSubmit={change}><label>Current password<input type="password" required autoComplete="current-password" /></label><label>New password<small>At least 8 characters.</small><input type="password" required minLength={8} maxLength={200} autoComplete="new-password" /></label><div className="actions"><button ref={send} className="btn primary" type="submit">Change password</button></div></form>}
-    <h3>Devices</h3><div className="set"><small>{others ? `${plural(others, "other device")} ${others === 1 ? "is" : "are"} logged in. Log out a phone or a computer that is lost.` : "Only this device is logged in."}</small></div>
+    <h3>Devices</h3><div className="set"><small>{others ? `${plural(others, "other device")} ${others === 1 ? "is" : "are"} logged in. Log out a phone or a computer that is lost, and remove its passkey too.` : "Only this device is logged in. One that was logged in before can still get notifications: the button below stops them."}</small></div>
     <ul className="profiles plain">{logins.map((l) => <li key={l.id}>
       <b>{l.name}</b><small>{`${l.here ? "This device. " : ""}Logged in ${since(l.made)} with ${l.passkey ? "a passkey" : "the password"}${l.here ? "" : `, used ${since(l.seen)}`}`}</small>
-      {!l.here && <div className="chips"><button className="btn" type="button" aria-label={`Log out ${l.name}`} onClick={() => ask(`Log out ${l.name}?`, "It has to log in again, and its notifications stop.", "Log out", "/api/logins/end", { id: l.id }, `${l.name} is logged out.`)}>Log out</button></div>}
+      {!l.here && <div className="chips"><button className="btn" type="button" aria-label={`Log out ${l.name}`} onClick={() => ask(`Log out ${l.name}?`, `It has to log in again, and its notifications stop.${l.passkey ? " Its passkey still works. Is the device lost? Then remove the passkey too." : ""}`, "Log out", "/api/logins/end", { id: l.id }, `${l.name} is logged out.`)}>Log out</button></div>}
     </li>)}</ul>
-    {others > 0 && <div className="set"><div className="actions"><button ref={out} className="btn bad" type="button" onClick={logOut}>Log out all other devices</button></div></div>}
+    <div className="set"><div className="actions"><button ref={out} className="btn bad" type="button" onClick={logOut}>Log out all other devices</button></div></div>
   </>;
 }

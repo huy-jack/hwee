@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { isHttps } from "./gate.ts";
 import { readState, writeState } from "./state.ts";
+import { tryState } from "./try-state.ts";
 
 /* The devices that are logged in. Each has a secret of its own in a cookie, so one can be logged out and the others stay. */
 
@@ -12,21 +13,24 @@ export type Login = { id: string; /** Of the secret. The secret itself is only o
 
 let all = readState<{ logins: Login[] }>("logins.json", { logins: [] }).logins;
 const save = (next: Login[]) => { writeState("logins.json", { logins: next }); all = next; };
+/** You must come in also when the disk is full: the page is where you make it empty. */
+const keep = (next: Login[]) => { tryState("logins.json", { logins: next }); all = next; };
 const isGood = (l: Login, now: number) => now - l.made < LASTS && now - l.seen < UNUSED;
 const hashOf = (secret: string) => createHash("sha256").update(secret).digest("hex");
 
 export const logins = (now = Date.now()): Login[] => all.filter((l) => isGood(l, now));
-export function startLogin(is: Pick<Login, "name" | "https" | "key">, now = Date.now()): { login: Login; secret: string } {
+/** "old" is the login that this device had: it ends, so the device is in the list once. */
+export function startLogin(is: Pick<Login, "name" | "https" | "key">, now = Date.now(), old?: string): { login: Login; secret: string } {
   const secret = randomBytes(32).toString("base64url"), login: Login = { id: randomBytes(8).toString("hex"), hash: hashOf(secret), ...is, made: now, seen: now };
   // Too many: the one that was not used for the longest time goes.
-  save([login, ...logins(now).sort((a, b) => b.seen - a.seen).slice(0, MAX_LOGINS - 1)]);
+  keep([login, ...logins(now).filter((l) => l.id !== old).sort((a, b) => b.seen - a.seen).slice(0, MAX_LOGINS - 1)]);
   return { login, secret };
 }
 export function findLogin(secret: string, https: boolean, now = Date.now()): Login | null {
   if (!secret) return null;
   const hash = hashOf(secret), found = logins(now).find((l) => l.hash === hash && l.https === https);
   if (!found) return null;
-  if (now - found.seen >= HOUR) { const next = { ...found, seen: now }; save(all.map((l) => (l === found ? next : l))); return next; }
+  if (now - found.seen >= HOUR) { const next = { ...found, seen: now }; keep(all.map((l) => (l === found ? next : l))); return next; }
   return found;
 }
 /** Says which ones ended. */
