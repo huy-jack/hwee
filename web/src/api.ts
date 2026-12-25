@@ -31,8 +31,12 @@ export const message = (e: unknown) => (e as Error).message;
 /* ---------- the list ---------- */
 /** Settings that this device still saves: the list does not bring the old ones back then. */
 let saving = 0;
+/** The number in the name of the tab has to be right while you are somewhere else, but each look costs the server some work. */
+const HIDDEN = 30_000;
+let looked = 0;
 export async function refreshList() {
-  if (document.hidden || isLogin()) return;
+  if (isLogin() || (document.hidden && Date.now() - looked < HIDDEN)) return;
+  looked = Date.now();
   const asked = get().profile;
   try {
     const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "tells" | "settings" | "health" | "update" | "measures" | "limits"> & { errors: string[] }>(`/api/sessions?profile=${asked}`);

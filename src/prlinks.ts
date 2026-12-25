@@ -1,6 +1,6 @@
 import { reader } from "./lines.ts";
 
-/* The address of a pull request, on GitHub or on Bitbucket, and how Hwee finds those of Bitbucket in a conversation. */
+/* The address of a pull request, on GitHub or on Bitbucket, and how Hwee finds them in a conversation. */
 export type Platform = "github" | "bitbucket";
 export type PrLink = { on: Platform; repo: string; number: number };
 /** A branch that a session sent to Bitbucket. Its pull request can come later, and then only Bitbucket knows the number. */
@@ -50,11 +50,11 @@ const bookOf = reader((): Book => ({ next: 0, calls: new Map(), links: new Map()
   const calls = line.includes(CALL) && (line.includes(BASH) || line.includes(TOOL)), saved = line.includes(SAVED);
   const answers = book.calls.size > 0 && line.includes(ANSWER) ? [...book.calls.keys()].filter((id) => line.includes(id)) : [];
   if (!calls && !saved && !answers.length) return;
-  if (!calls && !line.includes(HOST)) { for (const id of answers) book.calls.delete(id); return; }
+  if (!calls && !saved && !line.includes(HOST)) { for (const id of answers) book.calls.delete(id); return; }
   let parsed: any;
   try { parsed = JSON.parse(line.toString("utf8")); } catch { return; }
   const own = parsed?.type === "pr-link" && prLink(parsed.prUrl);
-  if (own && own.on === "bitbucket") put(book.links, nameOf(own), own);
+  if (own) put(book.links, nameOf(own), own);
   for (const b of Array.isArray(parsed?.message?.content) ? parsed.message.content : []) {
     if (b?.type === "tool_use") { const kind = kindOf(String(b.name), b.input); if (kind) book.calls.set(String(b.id), kind); }
     if (b?.type !== "tool_result") continue;
@@ -66,5 +66,5 @@ const bookOf = reader((): Book => ({ next: 0, calls: new Map(), links: new Map()
     if (kind === "push") for (const p of pushed) put(book.pushed, `${p.repo} ${p.branch}`, p);
   }
 }, 1_000);
-/** The pull requests of Bitbucket that this session made or worked with, and the branches it sent there. The latest goes first. */
-export async function bitbucketIn(path: string): Promise<Found> { const { links, pushed } = await bookOf(path); return { links: [...links.values()].reverse(), pushed: [...pushed.values()].reverse() }; }
+/** The pull requests that this session made or worked with, and the branches it sent to Bitbucket. The latest goes first. */
+export async function linksIn(path: string): Promise<Found> { const { links, pushed } = await bookOf(path); return { links: [...links.values()].reverse(), pushed: [...pushed.values()].reverse() }; }

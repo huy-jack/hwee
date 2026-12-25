@@ -1513,4 +1513,11 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await tray().first().click(); await reload(); t.check(await tray().count() === 0, "a file you removed does not come back"); await quiet(t);
     await t.go("#/"); await add("#compose", photo); await reload(); t.check(await names("#compose") === '["p.png"]', "also for a new session"); await t.snap("home");
   },
+  /** The number in the name of the tab goes on while you look at another tab, with fewer questions. */
+  async hiddenTab(t) {
+    const hide = (on: boolean) => t.page.evaluate((on) => { Object.defineProperty(document, "hidden", { get: () => on, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, on), looks = () => t.fx.log.filter((l) => l.startsWith("GET /api/sessions?")).length, count = async () => Number((await t.page.title()).match(/\d+/)?.[0] ?? 0);
+    await t.go("#/"); await t.settle(300); const was = await count(); await hide(true); const n = looks(); t.fx.get(ID.idle).status = "needs-you";
+    await t.settle(36_000); t.check(await count() === was + 1, `the tab says ${await count()}, and it was ${was}`); await t.settle(60_000); t.check(looks() - n <= 4, `not more than one question in 30 seconds: ${looks() - n} in 96`);
+    await hide(false); await t.settle(300); await t.snap("back");
+  },
 };

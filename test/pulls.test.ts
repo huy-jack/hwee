@@ -23,7 +23,7 @@ startWith(async (p): Promise<Helper> => {
 });
 after(() => endHelpers());
 
-const { addressesIn, bitbucketIn, prLink } = await import("../src/prlinks.ts");
+const { addressesIn, linksIn, prLink } = await import("../src/prlinks.ts");
 const { toFiles } = await import("../src/bitbucket.ts");
 const { readPullFiles, readPulls, scansDone, withPulls } = await import("../src/pulls.ts");
 const { connectTickets, forgetTickets, linksOf, lookAgain } = await import("../src/tickets.ts");
@@ -36,7 +36,7 @@ const ran = (command: string, output: unknown, name = "Bash", input: object = { 
 const talk = (...parts: string[]) => { const path = join(dir, `${++id}.jsonl`); writeFileSync(path, parts.join("")); return path; };
 const pushed = (n: number, repo?: string) => talk(ran("git push", `remote: View pull request for fix\nremote:   ${web(n, repo)}?t=1\n`));
 const show = async (path: string, p = "acme", fresh = false) => (await readPulls(p, "s", path, fresh)).prs;
-const names = async (path: string) => { const { links, pushed } = await bitbucketIn(path); return [links.map((l) => l.number), pushed.map((b) => b.branch)]; };
+const names = async (path: string) => { const { links, pushed } = await linksIn(path); return [links.map((l) => l.number), pushed.map((b) => b.branch)]; };
 async function later<T>(ms: number, then: () => Promise<T>): Promise<T> { const real = Date.now, at = real() + ms; Date.now = () => at; try { return await then(); } finally { Date.now = real; } }
 const ops = (from: number) => asked.slice(from).map((a) => a.args.name ?? a.tool);
 const clean = structuredClone(bucket);
@@ -57,7 +57,7 @@ test("a session: what it pushed or made counts, and not what it only read", asyn
   assert.deepEqual(await names(talk(ran("./create-pr.sh fix", `Made ${web(5)}`), ran("bkt pr create", web(6)), ran("curl https://api.bitbucket.org/2.0/x", web(8)), ran("", web(9), "mcp__claude_ai_Atlassian__executeWrite", { name: "createBitbucketRepoPullRequest" }))), [[9, 8, 6, 5], []]);
   assert.deepEqual(await names(talk(ran("curl https://api.bitbucket.org/2.0/x", `${web(5)} ${web(6)}`))), [[], []], "a list is not its own work");
   assert.deepEqual(await names(talk(ran("cat notes.md", web(5)), ran("", web(6), "mcp__slack__read", {}), ran("git log", web(7)), line({ type: "user", message: { content: `See ${web(8)}` } }), line({ type: "assistant", message: { content: [{ type: "text", text: web(9) }] } }))), [[], []]);
-  assert.deepEqual(await names(talk(line({ type: "pr-link", prUrl: web(2) }), line({ type: "pr-link", prUrl: "https://github.com/me/shop/pull/1" }), "{ broken bitbucket.org/ \"type\":\"pr-link\"\n")), [[2], []]);
+  assert.deepEqual(await names(talk(line({ type: "pr-link", prUrl: web(2) }), line({ type: "pr-link", prUrl: "https://github.com/me/shop/pull/1" }), "{ broken bitbucket.org/ \"type\":\"pr-link\"\n")), [[1, 2], []], "Claude Code writes down those of GitHub");
 });
 test("a session that goes on: the answer can come later, also in parts", async () => {
   const [call, answer] = ran("git push", [{ type: "text", text: web(7) }]).split("\n"), path = talk(`${call}\n`);
@@ -140,6 +140,13 @@ test("a file of an older Hwee has no Bitbucket: it looks once, and the tickets s
   delete all.acme.places.Bitbucket; writeFileSync(file, JSON.stringify(all));
   const { ageOf, isKnown, look, placeOf } = await import(`../src/places.ts?${"again"}`) as typeof import("../src/places.ts");
   assert.deepEqual([ageOf("acme"), isKnown("acme", "Bitbucket"), placeOf("acme", "Jira").state], ["old", false, "on"]); await look("acme"); assert.deepEqual([ageOf("acme"), placeOf("acme", "Bitbucket").sites.map((s) => s.space)], ["good", ["acme"]]);
+});
+
+test("the list has all pull requests of GitHub, also from the start of a long conversation, and each one once", async () => {
+  const id = "33333333-1111-4111-8111-111111111111", hub = (n: number, repo = "me/shop") => line({ type: "pr-link", prNumber: n, prUrl: `https://github.com/${repo}/pull/${n}` });
+  writeFileSync(join(talks, `${id}.jsonl`), hub(1) + hub(2) + ran("cat x", "x".repeat(300_000)) + hub(3) + hub(3) + hub(3, "me/other"));
+  const s = { profile: "acme", id, prs: [3, 9] } as unknown as Listed, now = async () => (await withPulls([s]))[0]; assert.deepEqual((await now()).prs, [3, 9]); await scansDone();
+  const { prs, pulls } = await now(); assert.deepEqual([prs, pulls!.map((l) => `${l.repo} ${l.number}`)], [[9], ["me/other 3", "me/shop 3", "me/shop 2", "me/shop 1"]], "9 comes from a job, and its repository is not known");
 });
 
 /* ---------- asking less ---------- */

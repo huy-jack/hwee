@@ -5,7 +5,7 @@ import { offText, ServiceError } from "./connect.ts";
 import { Keep } from "./keep.ts";
 import { prLinks } from "./list.ts";
 import { isKnown, look, loggedOut, placeOf, ageOf } from "./places.ts";
-import { bitbucketIn, nameOf, unique, type Found, type PrLink, type Pushed } from "./prlinks.ts";
+import { linksIn, nameOf, unique, type Found, type PrLink, type Pushed } from "./prlinks.ts";
 import type { Profile } from "./profile.ts";
 import { findTranscript } from "./transcript.ts";
 import { readPr, readPrFiles, without, type Pr, type PrFile } from "./work.ts";
@@ -62,7 +62,7 @@ async function ofBranch(p: Profile, { repo, branch }: Pushed, fresh: boolean): P
 const MAX_LIST = 10;
 /** The pull requests of one session, the highest number first. */
 export async function readPulls(p: Profile, id: string, path: string | null, fresh = false): Promise<{ prs: Pr[]; more: number }> {
-  const { links, pushed } = path ? await bitbucketIn(path) : { links: [], pushed: [] }, some = pushed.slice(0, MAX_BRANCHES);
+  const { links, pushed } = path ? await linksIn(path) : { links: [], pushed: [] }, some = pushed.slice(0, MAX_BRANCHES);
   if (some.length && !isKnown(p, "Bitbucket")) await look(p);
   const found = await Promise.all(some.map((b) => ofBranch(p, b, fresh))), all = unique([...await prLinks(p, id, path), ...links, ...found.filter((l) => l !== null)]).sort((a, b) => b.number - a.number);
   return { prs: await Promise.all(all.slice(0, MAX_LIST).map((l) => readOne(p, l, fresh))), more: Math.max(0, all.length - MAX_LIST) };
@@ -85,9 +85,9 @@ let turn: Promise<unknown> = Promise.resolve();
 function scan(key: string, path: string, mtime: number): void {
   if (waits.has(key)) return;
   waits.add(key);
-  turn = turn.then(async () => { seen.set(key, { path, mtime, found: await bitbucketIn(path) }); }).catch(() => {}).finally(() => { waits.delete(key); });
+  turn = turn.then(async () => { seen.set(key, { path, mtime, found: await linksIn(path) }); }).catch(() => {}).finally(() => { waits.delete(key); });
 }
-/** Adds the pull requests of Bitbucket. Those of GitHub are in the list already. */
+/** Adds the pull requests. The list has some numbers of GitHub already, but it reads only the end of a long conversation. */
 export async function withPulls(sessions: Listed[]): Promise<Listed[]> {
   return Promise.all(sessions.map(async (s) => {
     const key = `${s.profile} ${s.id}`;
@@ -97,7 +97,7 @@ export async function withPulls(sessions: Listed[]): Promise<Listed[]> {
     if (was?.mtime !== mtime) scan(key, path, mtime);
     if (!was) return s;
     const known = was.found.pushed.slice(0, MAX_BRANCHES).map((b) => searched.peek(`${s.profile} ${b.repo} ${b.branch}`).value?.link), pulls = unique([...was.found.links, ...known.filter((l) => l != null)]);
-    return pulls.length ? { ...s, pulls } : s;
+    return pulls.length ? { ...s, prs: s.prs.filter((n) => !pulls.some((l) => l.on === "github" && l.number === n)), pulls } : s;
   }));
 }
 /** For the tests. */

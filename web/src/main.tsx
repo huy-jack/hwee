@@ -115,5 +115,5 @@ if ("serviceWorker" in navigator) {
 const root = $("#root")!;
 root.style.display = "contents"; // the parts are laid out as children of the body
 flushSync(() => createRoot(root).render(<App />));
-setInterval(refreshList, 5000);
+setInterval(refreshList, 5000); // in the background only now and then: see there
 void start().then(() => keepPush().catch(() => {}));
