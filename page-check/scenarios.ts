@@ -1103,6 +1103,8 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await go("shots"); await t.snap("shots"); await t.click(`${where} .shots button >> nth=1`); await t.snap("one-shot"); await t.click(`${where} .dochead button:has-text("Next")`); await t.click(`${where} .dochead button:has-text("All screenshots")`); await back();
     await go("links"); await t.snap("links"); t.check(await t.page.locator(`${where} .links a`).first().getAttribute("rel") === "noopener noreferrer", "a link cannot reach this page"); await back();
     await go("docs"); await t.snap("doc"); await back();
+    t.check((await t.page.locator(`${where} [data-go="media"]`).innerText()).trim() === "2 sound and video files", "the row for sound and video"); await go("media"); await t.snap("media"); await t.click(`${where} .choices button:has-text("demo.webm")`); await t.page.waitForSelector(`${where} video.player`); await t.snap("media-plays");
+    await t.click(`${where} .dochead button:has-text("Back")`); t.check(await t.page.locator(`${where} .choices button`).count() === 2, "Back goes to the list of sound and video"); await back();
     await go("diff"); await t.snap("changes"); await back();
     await go("pull 42"); await t.snap("pull"); await back();
     if (t.wide) {

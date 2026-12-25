@@ -89,6 +89,7 @@ export const results = {
   shots: Array.from({ length: 4 }, (_, i) => ({ key: `${900 - i * 100}-0`, at: NOW - (i + 1) * 8 * MIN })),
   links: [{ url: "https://example.com/guide/checkout", text: "The guide", at: NOW - 6 * MIN }, { url: "https://www.example.com/a-long-address/that/does-not-fit/on-one-line-of-the-list?with=words", text: "", at: NOW - HOUR }],
   files: [{ path: `${REPO}/docs/plan.md`, at: NOW - HOUR }],
+  media: [{ path: `${REPO}/out/demo.webm`, at: NOW - 5 * MIN, sound: false }, { path: `${REPO}/out/voice.wav`, at: NOW - 12 * MIN, sound: true }],
 };
 export const outputs: Record<string, object> = {
   d1: { title: "npm test", kind: "command", text: `${"ok a test\n".repeat(80)}\n12 tests, all pass\n`, cut: true, markdown: false },

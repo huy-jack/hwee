@@ -256,7 +256,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
       return json(res, 200, { matches: path && q ? await searchConversation(path, q) : [] });
     }
-    if (what === "results") return json(res, 200, path ? await readResults(path) : { done: [], shots: [], links: [], files: [] });
+    if (what === "results") return json(res, 200, path ? await readResults(path) : { done: [], shots: [], links: [], files: [], media: [] });
     if (what === "shot") {
       const shot = path ? await readShot(path, url.searchParams.get("key") ?? "") : null;
       if (!shot) throw new HttpError(404, "This screenshot is not in the conversation any more.");

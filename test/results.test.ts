@@ -93,4 +93,16 @@ test("results: Markdown files that are still there, only new lines are read, and
   assert.deepEqual((await readResults(path)).links.map((l) => l.url), ["https://example.com/3"]);
 });
 
+test("results: sound and video that Claude names and that are there, each file once, the newest first", async () => {
+  const here = join(dir, "work"); mkdirSync(join(here, "out"), { recursive: true });
+  for (const n of ["out/demo.mp4", "out/my voice.mp3", "out/late.webm", "out/code.wav", "out/yours.mp4"]) writeFileSync(join(here, n), "x");
+  symlinkSync(out("c1"), join(here, "trick.mp4"));
+  const at = (line: object) => ({ cwd: here, ...line });
+  const path = start(at(says("The demo is `out/demo.mp4`, the voice is [here](out/my%20voice.mp3).")), at(says(`Again: ${here}/out/demo.mp4. Not there: out/gone.mp4, trick.mp4, https://example.com/out/late.webm`)), at(says("```bash\nplay out/code.wav\n```")),
+    { ...at({ type: "user", message: { content: "Look at out/yours.mp4" } }) }, at(call("t1", "Bash", { command: "ls out/code.wav" })), says("Without a folder: out/late.webm"));
+  const seen = async () => (await readResults(path)).media.map((m) => [m.path.slice(here.length + 1), m.sound]);
+  assert.deepEqual(await seen(), [["out/demo.mp4", false], ["out/my voice.mp3", true]]);
+  add(path, at(says("Now ./out/late.webm"))); assert.deepEqual((await seen())[0], ["out/late.webm", false]);
+});
+
 test("output as plain text", () => assert.equal(plainText("\x1b]0;title\x07a\x1b[1;31mb\x1b[0m\x00\r\nold\rnew\n"), "ab\nnew\n"));

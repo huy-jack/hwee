@@ -11,6 +11,17 @@ const TYPES: Record<string, string> = {
   mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", flac: "audio/flac",
 };
 const typeOf = (path: string): string | undefined => TYPES[path.match(/\.(\w+)$/)?.[1].toLowerCase() ?? ""];
+/** Where a file with sound or video is named: a link in Markdown, or its path in the text. The same rule as for the links in a message (web/src/markdown.tsx). */
+const ENDS = Object.keys(TYPES).join("|"), LINKED = new RegExp(`\\]\\(<?([^)>\\n]+\\.(?:${ENDS}))>?\\)`, "gi"), WRITTEN = new RegExp(`(?<![\\p{L}\\p{N}_/:.~@-])(?:~\\/|\\/|(?:\\.{1,2}\\/)+)?(?:[\\p{L}\\p{N}_@.+-]+\\/)*[\\p{L}\\p{N}_@.+-]+\\.(?:${ENDS})(?![\\p{L}\\p{N}_/-])`, "giu");
+/** A quick look, before a line of a conversation is parsed. */
+export const NAMES_MEDIA = new RegExp(`\\.(?:${ENDS})(?!\\w)`, "i");
+/** The files that a text names. Not those in a code block: they are part of a command or of a program. */
+export function mediaIn(text: string): string[] {
+  const out: string[] = [], clean = text.replace(/^( *)(```|~~~)[\s\S]*?(^ *\2|$(?![\s\S]))/gm, "");
+  const rest = clean.replace(LINKED, (_, path: string) => { if (!/^[a-z][\w+.-]*:|^\/\//i.test(path)) { try { out.push(decodeURIComponent(path)); } catch { out.push(path); } } return " "; }).replace(/https?:\/\/\S+/g, " ");
+  for (const [path] of rest.matchAll(WRITTEN)) out.push(path);
+  return [...new Set(out)];
+}
 export type Media = { path: string; real: string; type: string; size: number; changed: number };
 /** Like findImage: the real file must be sound or video too, not only the link to it. There is no largest size, because the file is never read as a whole. */
 export async function findMedia(cwd: string, path: string): Promise<Media | "missing" | "not-media"> {

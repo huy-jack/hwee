@@ -1,11 +1,11 @@
 import {
   ArrowDown, ArrowUp, ArrowUpLeft, Ban, Bell, Bookmark, BookOpen, Bot, ChartNoAxesColumnIncreasing, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleDot, CircleQuestionMark, CircleX, Clock, Copy, Download, Ellipsis, ExternalLink, Eye,
-  FileDiff, FileText, Focus, Folder, Gauge, GitBranch, GitMerge, GitPullRequestArrow, Globe, History, House, Image, Inbox, Keyboard, List, ChartColumn, ListChecks, LogIn, Maximize, MessageSquare, Mic, Minimize2, PanelLeft, PanelRight, Pencil, Trash2, Pin, Play, Plug, Plus, Reply, RotateCw, Search, Settings, Shield, Sparkle,
+  FileDiff, Film, FileText, Focus, Folder, Gauge, GitBranch, GitMerge, GitPullRequestArrow, Globe, History, House, Image, Inbox, Keyboard, List, ChartColumn, ListChecks, LogIn, Maximize, MessageSquare, Mic, Minimize2, PanelLeft, PanelRight, Pencil, Trash2, Pin, Play, Plug, Plus, Reply, RotateCw, Search, Settings, Shield, Sparkle,
   Square, SquareArrowRight, SquareDot, SquareMinus, SquarePlus, Terminal, Ticket, TriangleAlert, Volume2, Wrench, X, Zap, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
 
 /** Every icon comes from Lucide (lucide.dev), so all have one grid. The size and the line are set in `public/app.css`. A new icon: add its Lucide name here, never a drawing of your own. */
 const ICONS: Record<string, LucideIcon> = {
-  diff: FileDiff, page: FileText, read: BookOpen, folder: Folder, image: Image, fileadd: SquarePlus, filedel: SquareMinus, filemove: SquareArrowRight, fileedit: SquareDot,
+  diff: FileDiff, page: FileText, read: BookOpen, folder: Folder, image: Image, video: Film, sound: Volume2, fileadd: SquarePlus, filedel: SquareMinus, filemove: SquareArrowRight, fileedit: SquareDot,
   model: Sparkle, effort: ChartNoAxesColumnIncreasing, default: Shield, acceptEdits: Pencil, plan: List, auto: Zap,
   pull: GitPullRequestArrow, merge: GitMerge, branch: GitBranch, yes: CircleCheck, no: CircleX, wait: Clock, skip: Ban, eye: Eye,
   todo: Circle, doing: CircleDot, check: Check, inbox: Inbox, tasks: ListChecks,

@@ -2,14 +2,15 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { readAt, reader, type Ref } from "./lines.ts";
+import { findMedia, mediaIn, NAMES_MEDIA } from "./media.ts";
 import { pictureOf, type Picture } from "./transcript.ts";
 
-/* What a conversation made: work that ended, screenshots, links and Markdown files. All of it is in the saved file, so it is also there for a session that is closed or runs in another program. */
+/* What a conversation made: work that ended, screenshots, links, Markdown files, sound and video. All of it is in the saved file, so it is also there for a session that is closed or runs in another program. */
 export type DoneKind = "command" | "agent" | "workflow" | "monitor";
 export type Done = { id: string; kind: DoneKind; title: string; /** "end": it was stopped, or nobody knows how it ended. */ state: "good" | "bad" | "end"; /** More about how it ended, for example "exit code 1". */ note: string; at: number };
 export type Shot = { key: string; at: number };
 export type Link = { url: string; text: string; at: number };
-export type Results = { done: Done[]; shots: Shot[]; links: Link[]; files: { path: string; at: number }[] };
+export type Results = { done: Done[]; shots: Shot[]; links: Link[]; files: { path: string; at: number }[]; media: { path: string; at: number; /** Only sound, no picture. */ sound: boolean }[] };
 export type Output = { title: string; kind: DoneKind; text: string; /** The start is left out. */ cut: boolean; /** The report of a subagent is Markdown. */ markdown: boolean };
 
 type Book = {
@@ -20,11 +21,13 @@ type Book = {
   /** The last report of each subagent. */ reports: Map<string, Ref>;
   /** By their content: Claude often makes a screenshot and then reads the same file. */ shots: Map<string, Shot & { ref: Ref; n: number }>;
   links: Map<string, Link>; files: Map<string, number>;
+  /** Sound and video that Claude names, by folder and path. */ media: Map<string, { cwd: string; path: string; at: number }>;
 };
 const MAX_LIST = 200;
 export const MAX_OUTPUT = 200_000;
 /** Only lines with one of these are parsed. A screenshot makes a line of 1 MB, so most of the file is only looked through. */
 const WORDS = ['"origin":{"kind":"task-notification"', '"origin":{"kind":"peer"', '"commandMode":"task-notification"', '"backgroundTaskId"', '"run_in_background":true', '"type":"image"', '"name":"Write"', "http://", "https://"].map((w) => Buffer.from(w));
+const CLAUDE = Buffer.from('"type":"assistant"');
 const TYPE = /^(user|assistant|attachment)$/;
 
 /** The latest goes last. */
@@ -72,7 +75,10 @@ function readLine(book: Book, line: any, ref: Ref): void {
   if (!Array.isArray(content)) return;
   if (line.type === "assistant") {
     for (const b of content) {
-      if (b?.type === "text") for (const l of linksIn(String(b.text))) put(book.links, l.url, { url: l.url, text: l.text || book.links.get(l.url)?.text || "", at });
+      if (b?.type === "text") {
+        for (const l of linksIn(String(b.text))) put(book.links, l.url, { url: l.url, text: l.text || book.links.get(l.url)?.text || "", at });
+        for (const path of mediaIn(String(b.text))) put(book.media, `${line.cwd}\0${path}`, { cwd: String(line.cwd ?? ""), path, at });
+      }
       if (b?.type !== "tool_use") continue;
       const input = b.input ?? {}, path = b.name === "Write" && String(input.file_path ?? "");
       if (path && /\.(md|markdown)$/i.test(path) && !/\/projects\/[^/]+\/memory\//.test(path)) put(book.files, path, at); // not the notes that Claude keeps for itself
@@ -89,9 +95,9 @@ function readLine(book: Book, line: any, ref: Ref): void {
   pictures(line).forEach((p, n) => { const same = createHash("sha1").update(p.data).digest("hex"); put(book.shots, same, { key: `${ref.at}-${n}`, at, ref, n }); });
 }
 
-const empty = (): Book => ({ next: 0, done: new Map(), begun: new Map(), calls: new Map(), reports: new Map(), shots: new Map(), links: new Map(), files: new Map() });
+const empty = (): Book => ({ next: 0, done: new Map(), begun: new Map(), calls: new Map(), reports: new Map(), shots: new Map(), links: new Map(), files: new Map(), media: new Map() });
 const bookOf = reader(empty, (book, line, ref) => {
-  if (!WORDS.some((w) => line.includes(w))) return;
+  if (!WORDS.some((w) => line.includes(w)) && !(line.includes(CLAUDE) && NAMES_MEDIA.test(line.toString("latin1")))) return;
   let parsed: any;
   try { parsed = JSON.parse(line.toString("utf8")); } catch { return; }
   readLine(book, parsed, ref);
@@ -102,7 +108,9 @@ const newest = <T>(map: Map<string, T>): T[] => [...map.values()].slice(-MAX_LIS
 export async function readResults(path: string): Promise<Results> {
   const book = await bookOf(path);
   const files = await Promise.all([...book.files].slice(-MAX_LIST).reverse().map(async ([path, at]) => ((await stat(path).then((s) => s.isFile(), () => false)) ? [{ path, at }] : []))); // a file that is gone has nothing to show
-  return { done: newest(book.done).map(({ ref: _, file: __, ...d }) => d), shots: newest(book.shots).map(({ key, at }) => ({ key, at })), links: newest(book.links), files: files.flat() };
+  const media = new Map<string, Results["media"][number]>(); // two ways to write one path are one file
+  for (const { at, found } of await Promise.all(newest(book.media).map(async ({ cwd, path, at }) => ({ at, found: await findMedia(cwd, path) })))) if (typeof found !== "string" && !media.has(found.path)) media.set(found.path, { path: found.path, at, sound: found.type.startsWith("audio/") });
+  return { done: newest(book.done).map(({ ref: _, file: __, ...d }) => d), shots: newest(book.shots).map(({ key, at }) => ({ key, at })), links: newest(book.links), files: files.flat(), media: [...media.values()] };
 }
 
 async function lineAt(path: string, ref: Ref): Promise<any> {
