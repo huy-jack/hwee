@@ -9,7 +9,7 @@ import { panel, Soft } from "./ui.tsx";
 
 const keys = (): [title: string, rows: [what: string, ...keys: string[]][]][] => [
   ["Everywhere", [["Find a session or an action", `${KEY}K`], ["Open a session, in the order of the list", `${MAC ? "⌥" : "Alt "}1 – 9`], [talkSends() ? "Hold it to speak, release it to send" : "Hold it to speak", talkKeyName()], ["Discard what you speak", "Esc"], ["All keys, in an empty message box", "?"]]],
-  ["All sessions", [["Choose", "↑", "↓"], ["Open", "→", "Enter"], ["Reply, or see the whole request", "Space"], ["Stop or close", "Ctrl X"]]],
+  ["All sessions", [["Choose", "↑", "↓"], ["Open", "→", "Enter"], ["Reply, or see the whole request", "Space"], ["Stop or close", "Ctrl X"], ["Done, or back in the list", "Ctrl D"]]],
   ["A request that waits, with an empty message box", [["Allow once, or send your answers", `${KEY}Enter`], ["Deny, or skip the question", `${KEY}Backspace`]]],
   ["In a session", [["Back to all sessions, with an empty message box", "←"], ["Back one step", "Esc"], ["Stop what Claude does now", "Ctrl C"], ["Use the grey suggested message", "Tab", "→"], ["Earlier prompts, in an empty message box", "↑", "↓"], ["Scroll the conversation", "Page Up", "Page Down"], ["Next permission mode, from the message box", "Shift Tab"], ["Show or hide the session list", `${KEY}B`], ["Show or hide the details", `${KEY}.`], ["Focus mode, only the conversation", FOCUS_KEY]]],
 ];

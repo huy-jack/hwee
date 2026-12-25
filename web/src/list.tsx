@@ -1,6 +1,6 @@
 import { Component, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { appOf, canEnd, endSession, holderOf, holderSign, hrefOf, takeOver, PinChoice, TellChoice } from "./actions.tsx";
-import { attempt, call, message, outgoing, refreshList } from "./api.ts";
+import { appOf, canEnd, endSession, holderOf, holderSign, hrefOf, takeOver, DoneChoice, PinChoice, TellChoice } from "./actions.tsx";
+import { attempt, call, message, outgoing, refreshList, setDone } from "./api.ts";
 import { askLine, askPanel, HaltedButtons } from "./asks.tsx";
 import { boxes } from "./boxes.ts";
 import { MessageBox } from "./compose.tsx";
@@ -10,12 +10,13 @@ import { $, ago, joined, shortPath, store } from "./lib.ts";
 import { allPanel } from "./panels.tsx";
 import { focusHome, pickables } from "./route.ts";
 import { sendOnce, wentOut } from "./send.ts";
-import { get, isNew, isOpen, isPinned, place, pullsIn, set, setNow, toast, useApp, type Pull } from "./state.ts";
+import { useSwipe } from "./swipe.ts";
+import { canBeDone, get, isDone, isNew, isOldPart, isOpen, isPinned, place, pullsIn, set, setNow, toast, useApp, type Pull } from "./state.ts";
 import type { Ask, Option, Session } from "./types.ts";
 import { Choice, confirmDialog, panel, Soft, useMedia } from "./ui.tsx";
 
 type DotKind = "need" | "asks" | "busy" | "new" | "";
-const NEED = "Needs you", DOT = { need: NEED, asks: "Asks you something", busy: "Working", new: "New answer" };
+const NEED = "Needs you", DONE = "Done", OLD = "Before /clear", DOT = { need: NEED, asks: "Asks you something", busy: "Working", new: "New answer" };
 export const Dot = ({ kind }: { kind: DotKind }) => (kind ? <span className={`dot ${kind}`} role="img" aria-label={DOT[kind]} /> : <span className="dot" />);
 export const dotOf = (s: Session): DotKind => (s.status === "busy" ? "busy" : isNew(s) ? "new" : "");
 /** A phone has no room for the status line, so there a dot says that the answer ends with a question. Not for a stopped session: that question is old. */
@@ -26,7 +27,7 @@ let moved = 0;
 const isSteady = () => Date.now() - moved >= 700;
 
 /* ---------- the list ---------- */
-/** The groups that you folded, on this device. The same ones on the start screen, beside a session, and in both profiles. */
+/** The groups that you folded, on this device. For the last two: that you opened. The same ones on the start screen, beside a session, and in both profiles. */
 const foldedNow = (): string[] => { try { const saved = JSON.parse(store.get("folded", "[]")); return Array.isArray(saved) ? saved : []; } catch { return []; } };
 /** "Needs you" always says how many it has. A folded group does too, and that one waits for you or has a new answer. A press with the mouse leaves the cursor where it is: you may be writing. */
 function Heading({ name, folded, flip, hidden, count, phone }: { name: string; folded: boolean; flip: () => void; hidden: Session[]; count: number; phone: boolean }) {
@@ -36,10 +37,10 @@ function Heading({ name, folded, flip, hidden, count, phone }: { name: string; f
 export function List() {
   const sessions = useApp((s) => s.sessions), errors = useApp((s) => s.listErrors), loaded = useApp((s) => s.listLoaded), pins = useApp((s) => s.pins), picked = useApp((s) => s.picked);
   const profile = useApp((s) => s.profile), reply = useApp((s) => s.reply), search = useApp((s) => s.search).trim(), q = search.toLowerCase(), [folded, setFolded] = useState(foldedNow), phone = useMedia("(max-width: 800px)");
-  useApp((s) => s.view?.id); useApp((s) => s.seen); // for `isOpen` and `isNew`
-  const shown = sessions.filter((x) => !q || `${x.title} ${x.cwd}`.toLowerCase().includes(q)), by = (status: Session["status"]) => shown.filter((x) => x.status === status), rest = (status: Session["status"]) => by(status).filter((x) => !isPinned(x.id));
+  useApp((s) => s.done); useApp((s) => s.cleared); useApp((s) => s.view?.id); useApp((s) => s.seen); // for `isDone`, `isOldPart`, `isOpen` and `isNew`
+  const shown = sessions.filter((x) => !q || `${x.title} ${x.cwd}`.toLowerCase().includes(q)), by = (status: Session["status"]) => shown.filter((x) => x.status === status), done = shown.filter(isDone), old = shown.filter((x) => !isDone(x) && isOldPart(x)), away = new Set([...done, ...old]), rest = (status: Session["status"]) => by(status).filter((x) => !isPinned(x.id) && !away.has(x));
   // Working rows are in order of name: their time changes every second, and a row must not move under a finger.
-  const need = by("needs-you").sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id)), pinned = pins.flatMap((id) => shown.filter((x) => x.id === id && x.status !== "needs-you")), work = rest("busy").sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  const need = by("needs-you").sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id)), pinned = pins.flatMap((id) => shown.filter((x) => x.id === id && x.status !== "needs-you" && !away.has(x))), work = rest("busy").sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   const order = JSON.stringify(need.map((x) => [x.id, x.ask?.requestId]));
   useLayoutEffect(() => { moved = Date.now(); }, [order]);
 
@@ -47,13 +48,13 @@ export function List() {
   // A search opens every group, or it would find nothing in a folded one. The open session and the one you reply to always show.
   const section = (name: string, of: Session[], draw: (of: Session[]) => typeof kids) => {
     if (!of.length) return;
-    const isFolded = !q && folded.includes(name), stays = isFolded ? of.filter((x) => isOpen(x) || x.id === reply?.id) : of;
-    const flip = () => { const next = isFolded ? folded.filter((n) => n !== name) : [...folded, name]; store.set("folded", JSON.stringify(next)); setFolded(next); };
+    const isFolded = !q && folded.includes(name) !== (name === DONE || name === OLD), stays = isFolded ? of.filter((x) => isOpen(x) || x.id === reply?.id) : of;
+    const flip = () => { const next = folded.includes(name) ? folded.filter((n) => n !== name) : [...folded, name]; store.set("folded", JSON.stringify(next)); setFolded(next); };
     kids.push({ node: q ? <h2 key={name}>{name}</h2> : <Heading key={name} name={name} folded={isFolded} flip={flip} count={of.length} hidden={of.filter((x) => !stays.includes(x))} phone={phone} /> }, ...(stays.length ? draw(stays) : []));
   };
   const rows = (of: Session[]) => of.map((x) => ({ id: x.id, node: <Row key={x.id} s={x} on={x.id === picked} phone={phone} /> }));
   section(NEED, need, (need) => [{ id: need.some((x) => x.id === reply?.id) ? reply!.id : undefined, node: <div key="cards" className="cards">{need.map((x) => <Card key={x.id} s={x} on={x.id === picked} />)}</div> }]);
-  section("Pinned", pinned, rows); section("Working", work, rows); section("Ready", rest("idle"), rows); section("Earlier", rest("stopped"), rows);
+  section("Pinned", pinned, rows); section("Working", work, rows); section("Ready", rest("idle"), rows); section("Earlier", rest("stopped"), rows); section(DONE, done, rows); section(OLD, old, rows);
   if (!shown.length && !errors.length) kids.push({ node: <p key="empty" className="empty">{!loaded ? "Loading sessions…" : q ? "No session matches this search." : "No sessions yet. Start one in the box below."}</p> });
   if (q.length > 2) kids.push({ node: <button key="all" className="all" type="button" onClick={() => allPanel(search)}><b>{`Search all conversations for “${search}”`}</b><small>In the text of every saved session</small></button> });
   const at = reply ? kids.findIndex((k) => k.id === reply!.id) + 1 : kids.length;
@@ -86,22 +87,23 @@ class Steady extends Component<SteadyProps> {
 /* ---------- a row ---------- */
 const numbers = (pulls: Pull[]) => pulls.map((p) => `#${p.number}`).join(", ");
 function Row({ s, on, phone }: { s: Session; on: boolean; phone: boolean }) {
-  const where = place(s.cwd), kind = rowDot(s, phone), pulls = pullsIn(s);
-  return <div className={["row", s.status === "stopped" && kind !== "new" && "old", on && "picked"].filter(Boolean).join(" ")} id={`s-${s.id}`} data-id={s.id}>
+  const where = place(s.cwd), kind = rowDot(s, phone), pulls = pullsIn(s), done = isDone(s), flip = () => void setDone(s, !done), swipe = useSwipe(canBeDone(s) ? flip : null);
+  return <div className={["row", s.status === "stopped" && kind !== "new" && "old", on && "picked"].filter(Boolean).join(" ")} id={`s-${s.id}`} data-id={s.id} data-swipe={canBeDone(s) ? (done ? "Back" : DONE) : undefined} {...swipe}>
     <a href={hrefOf(s)} aria-current={isOpen(s) ? "page" : undefined}><Dot kind={kind} /><span className="t">{s.title}</span><span className="l">{s.line}</span>{s.control === "view" ? <small className="held" title={holderOf(s)}>{holderSign(s.held)}</small> : s.also && <small className="held also" title={`Open here and in ${appOf(s.also)}`}>{`Also ${holderSign(s.also).replace("In", "in")}`}</small>}{where && <span className="p">{where}</span>}
       {pulls.length > 0 && <span className="pr" title={numbers(pulls)}>{pulls.length === 1 ? numbers(pulls) : `${pulls.length} PRs`}</span>}{kind !== "busy" && <time>{ago(s.updatedAt)}</time>}</a>
     <span className="do"><button className="ico more" type="button" aria-label={`More: ${s.title}`} title="More" onClick={() => rowPanel(s)}><Icon name="dots" /></button>{/* on a phone, instead of the buttons */}
-      {s.control !== "view" ? <Mini s={s} sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Mini s={s} sign="take" label="Take over" fn={() => takeOver(s)} />}{canEnd(s) && <Mini s={s} sign={s.control === "background" ? "stop" : "close"} label={s.control === "background" ? "Stop" : "Close"} fn={() => endSession(s)} />}</span>
+      {canBeDone(s) && <Mini s={s} also="swiped" sign={done ? "inbox" : "check"} label={done ? "Back to the list" : DONE} fn={flip} />}{s.control !== "view" ? <Mini s={s} sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Mini s={s} sign="take" label="Take over" fn={() => takeOver(s)} />}{canEnd(s) && <Mini s={s} sign={s.control === "background" ? "stop" : "close"} label={s.control === "background" ? "Stop" : "Close"} fn={() => endSession(s)} />}</span>
   </div>;
 }
-const Mini = ({ s, sign, label, fn }: { s: Session; sign: string; label: string; fn: () => void }) => <button className="mini" type="button" aria-label={`${label}: ${s.title}`} title={label} onClick={fn}><Icon name={sign} /><span>{label}</span></button>;
+/** `also`: a finger pushes the row instead, so a touch screen does not show this one. */
+const Mini = ({ s, sign, label, fn, also = "" }: { s: Session; sign: string; label: string; fn: () => void; also?: string }) => <button className={`mini ${also}`.trim()} type="button" aria-label={`${label}: ${s.title}`} title={label} onClick={fn}><Icon name={sign} /><span>{label}</span></button>;
 function rowPanel(s: Session) {
   const stop = s.control === "background";
   panel(s.title, <><Soft>{joined(holderOf(s), place(s.cwd), numbers(pullsIn(s)))}</Soft>{s.line && <p>{s.line}</p>}
     <div className="choices">
       {s.control !== "view" ? <Choice sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Choice sign="take" label="Take over" note="Close it there and open it here" fn={() => takeOver(s)} />}
       <Choice sign="out" label="Open" fn={() => { location.hash = hrefOf(s); }} />
-      <hr /><PinChoice s={s} /><TellChoice s={s} />{canEnd(s) && <hr />}
+      <hr /><PinChoice s={s} /><DoneChoice s={s} /><TellChoice s={s} />{canEnd(s) && <hr />}
       {canEnd(s) && <Choice sign={stop ? "stop" : "close"} label={stop ? "Stop session" : s.held ? "Close it there" : "Close session"} fn={() => endSession(s)} bad />}
     </div></>);
 }

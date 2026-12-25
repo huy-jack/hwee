@@ -1,6 +1,6 @@
-import { attempt, call, refreshList, setPin } from "./api.ts";
+import { attempt, call, refreshList, setDone, setPin } from "./api.ts";
 import { store } from "./lib.ts";
-import { get, isPinned, set, toast, useApp } from "./state.ts";
+import { canBeDone, get, isDone, isPinned, set, toast, useApp } from "./state.ts";
 import type { Control, Holder, Session } from "./types.ts";
 import { Choice, confirmDialog } from "./ui.tsx";
 import { hears, notifiesHere, pushPanel } from "./push.tsx";
@@ -16,6 +16,11 @@ export const holderSign = (h?: Holder) => (h?.terminal ? "In a terminal" : `In $
 export function PinChoice({ s }: { s: Session }) {
   const on = useApp(() => isPinned(s.id));
   return <Choice sign="pin" label={on ? "Unpin" : "Pin to the top"} fn={() => void setPin(s, !on)} />;
+}
+/** `then` runs when you marked it. */
+export function DoneChoice({ s, then }: { s: Session; then?: () => void }) {
+  const on = useApp(() => isDone(s));
+  return canBeDone(s) && <Choice sign={on ? "inbox" : "check"} label={on ? "Back to the list" : "Done"} note={on ? undefined : "Goes to the end of the list. It comes back when something new happens"} fn={() => { void setDone(s, !on); if (!on) then?.(); }} />;
 }
 /** A terminal session has no such notice: only its terminal knows when Claude finishes. */
 export function TellChoice({ s }: { s: Session }) {

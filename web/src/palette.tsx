@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { setPin, switchProfile } from "./api.ts";
+import { setDone, setPin, switchProfile } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { changesPanel } from "./changes.tsx";
 import { docsPanel } from "./files.tsx";
@@ -15,7 +15,7 @@ import { savedPanel } from "./saved.tsx";
 import { serverPanel } from "./server.tsx";
 import { keysPanel, openPick, pickOf } from "./shortcuts.tsx";
 import { toggleSide } from "./side.tsx";
-import { get, isOpen, isPinned, place, pullsIn, pullsOf } from "./state.ts";
+import { canBeDone, get, isDone, isOldPart, isOpen, isPinned, place, pullsIn, pullsOf } from "./state.ts";
 import { hasTicket, openTicket } from "./ticket.tsx";
 import { closeDialog, openDialog, Soft } from "./ui.tsx";
 
@@ -28,15 +28,15 @@ export function togglePalette() {
 }
 const act = (group: string, sign: string, label: string, run: () => void, more = ""): Entry => ({ group, sign: <Icon name={sign} />, label, note: "", more, run });
 const ORDER = { "needs-you": 0, busy: 1, idle: 2, stopped: 3 };
-const sessionEntries = (): Entry[] => get().sessions.filter((s) => !isOpen(s)).sort((a, b) => ORDER[a.status] - ORDER[b.status] || Number(isPinned(b.id)) - Number(isPinned(a.id)) || b.updatedAt - a.updatedAt)
+const sessionEntries = (): Entry[] => get().sessions.filter((s) => !isOpen(s)).sort((a, b) => Number(isDone(a) || isOldPart(a)) - Number(isDone(b) || isOldPart(b)) || ORDER[a.status] - ORDER[b.status] || Number(isPinned(b.id)) - Number(isPinned(a.id)) || b.updatedAt - a.updatedAt)
   .map((s) => ({ group: "Sessions", sign: <Dot kind={s.status === "needs-you" ? "need" : dotOf(s)} />, label: s.title, note: place(s.cwd), more: `${s.cwd} ${pullsIn(s).map((p) => `#${p.number}`).join(" ")}`, run: () => go(`#/s/${s.profile}/${s.id}`) }));
 function hereEntries(): Entry[] {
   const v = get().view, s = v?.session, here = (sign: string, label: string, run: () => void, more = "") => act("This session", sign, label, run, more);
   if (!v || !s) return [];
-  const full = s.control === "full";
+  const full = s.control === "full", known = get().sessions.find((x) => x.id === s.id);
   return [s.status === "busy" && full && here("stop", "Stop what Claude does now", () => $("#act .stop")?.click(), "interrupt cancel"), here("diff", "Changes", () => changesPanel(), "diff files review"), pullsOf(v).length > 0 && here("pull", "Pull requests", prsPanel, "pr github bitbucket checks"), hasTicket(v.ticket) && here("ticket", v.ticket.main ? `Ticket ${v.ticket.main.id}` : "Choose a ticket", openTicket, "linear issue status"), here("read", "Markdown files", () => docsPanel(), "docs"),
     here("panel", get().review?.kind === "side" ? "Hide the details" : "Show the details", toggleSide, "right sidebar panel finished screenshots links results"), !slim() && here("focus", isFocused() ? "Leave focus mode" : "Focus mode", toggleFocus, "zen simple quiet hide panels only conversation"), here("tasks", "Tasks", tasksPanel), full && here("gauge", "Context", contextPanel, "tokens compact clear"), full && here("plug", "MCP servers", mcpPanel), here("search", "Search this conversation", searchPanel, "find"), boxes.session && here("history", "Earlier prompts", promptsPanel),
-    here("copy", "Copy conversation", copyPanel, "fork branch"), here("pin", isPinned(s.id) ? "Unpin" : "Pin to the top", () => void setPin(s, !isPinned(s.id))), full && here("pencil", "Rename", renameDialog), full && here("close", "Close session", askClose)].filter((x) => x !== false && x !== null);
+    here("copy", "Copy conversation", copyPanel, "fork branch"), here("pin", isPinned(s.id) ? "Unpin" : "Pin to the top", () => void setPin(s, !isPinned(s.id))), known && canBeDone(known) && (isDone(known) ? here("inbox", "Back to the list", () => void setDone(known, false), "done undo") : here("check", "Done", () => { void setDone(known, true); go("#/"); }, "finish archive hide")), full && here("pencil", "Rename", renameDialog), full && here("close", "Close session", askClose)].filter((x) => x !== undefined && x !== false && x !== null);
 }
 /** The choices under the message box on the screen. */
 const pickEntries = (): Entry[] => ([["model", "Model"], ["default", "Permission mode"], ["effort", "Effort level"]] as const).filter(([, label]) => !get().setPage && pickOf(label))

@@ -53,7 +53,9 @@ function Strip() {
 function Earlier() {
   const past = useView((v) => v.past), [waits, setWaits] = useState(false);
   const load = async () => { setWaits(true); await attempt(null, loadEarlier); setWaits(false); };
-  return past && <div className="earlier"><button className="btn" type="button" disabled={waits} onClick={load}>{waits ? "Loading…" : "Show earlier messages"}</button></div>;
+  const id = useView((v) => v.id), before = useApp((s) => Object.entries(s.cleared).find(([, c]) => c.to === id)?.[0]);
+  if (!past) return before && <div className="earlier"><a className="btn" href={`#/s/${get().profile}/${before}`}>The conversation before /clear</a></div>;
+  return <div className="earlier"><button className="btn" type="button" disabled={waits} onClick={load}>{waits ? "Loading…" : "Show earlier messages"}</button></div>;
 }
 /** Only while you read above the end. The dot says that something came in since. */
 function Newest() {

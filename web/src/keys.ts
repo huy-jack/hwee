@@ -1,5 +1,5 @@
 import { connect } from "./live.ts";
-import { refreshList } from "./api.ts";
+import { refreshList, setDone } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { canEnd, endSession } from "./actions.tsx";
 import { cancelEdit } from "./edit.tsx";
@@ -12,7 +12,7 @@ import { lastPage, pick, pickables, route } from "./route.ts";
 import { keepCursor } from "./runs.tsx";
 import { answerByKey, canShowKeys, keysPanel } from "./shortcuts.tsx";
 import { toggleSide } from "./side.tsx";
-import { get, set, toast } from "./state.ts";
+import { canBeDone, get, isDone, set, toast } from "./state.ts";
 import { talkDown, talkUp } from "./talk.ts";
 
 /* What counts for the whole page: keys, files you paste or drop, and coming back to the page. */
@@ -75,6 +75,11 @@ addEventListener("keydown", (e) => {
     done();
     const s = sessions.find((x) => x.id === picked);
     if (s && canEnd(s)) endSession(s); else toast(s?.control === "view" ? "Close this one in its own program." : "This session is already stopped.");
+  } else if (e.key === "d" && e.ctrlKey && !search) {
+    done();
+    const s = sessions.find((x) => x.id === picked);
+    if (!s || e.repeat) return;
+    if (canBeDone(s)) void setDone(s, !isDone(s)); else toast(s.status === "busy" ? "Claude still works in this one." : "This one waits for you.");
   } else if (e.ctrlKey || at.closest("#list button")) return; // a button does its own work
   else if (e.key === "Enter" || (e.key === "ArrowRight" && !search)) { done(); $("a", nodes[now])!.click(); }
   else if (e.key === " " && !search) { done(); answerOrReply(picked); }

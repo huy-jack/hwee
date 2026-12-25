@@ -485,6 +485,19 @@ test("marks: a pin follows the session after /clear, and a changed file loses it
   assert.deepEqual([[...viewedIn(dir)], [...viewedIn("/not/there")]], [[["y.ts", "2"]], []]);
 });
 
+test("marks: a session that is done comes back when something new happens in it", async () => {
+  process.env.DASHBOARD_STATE_DIR = mkdtempSync(join(tmpdir(), "marks-"));
+  const { clearedIn, doneIn, moveMarks, setDone } = await import(`../src/marks.ts?${Math.random()}`), at = 1_000_000;
+  const s = (id: string, status = "idle", answeredAt = 0) => ({ id, status, answeredAt });
+  for (const id of ["a", "b", "c", "d", "e"]) setDone(id, true, at);
+  assert.deepEqual(doneIn([s("a"), s("b", "stopped"), s("c", "busy"), s("d", "needs-you"), s("e", "idle", at + 60_000), s("x")]), ["a", "b"]);
+  assert.deepEqual(doneIn([s("a", "idle", at + 1_000), s("c"), s("d"), s("e")]), ["a"], "the ones that came back stay in the list");
+  assert.deepEqual(doneIn([s("b")]), ["b"], "one that is not in this list keeps its mark");
+  setDone("b", false); assert.deepEqual(doneIn([s("b")]), []);
+  moveMarks("a", "a2");
+  assert.deepEqual([doneIn([s("a"), s("a2")]), clearedIn([s("a2")]).a.to, clearedIn([s("x")])], [[], "a2", {}], "after /clear the work goes on, so it is not done");
+});
+
 test("the usage warning comes once for each 5-hour window", () => {
   const now = Date.parse("2026-01-01T10:00:00Z"), at = (used: number, time: string) => ({ used, resets: `2026-01-01T${time}Z` });
   assert.equal(nearLimit([null, at(79, "12:00:00")], 0, now, 80), null);

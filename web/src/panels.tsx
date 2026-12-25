@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { canEnd, endThere, holderOf, PinChoice, TellChoice } from "./actions.tsx";
+import { canEnd, endThere, holderOf, DoneChoice, PinChoice, TellChoice } from "./actions.tsx";
 import { attempt, call, message, refreshList } from "./api.ts";
 import { browserPanel } from "./browser.tsx";
 import { boxes, write } from "./boxes.ts";
@@ -42,7 +42,7 @@ const Tip = ({ name, more }: { name: React.ReactNode; more?: string }) => <span 
 /* ---------- the session's menu ---------- */
 export const sessionMenu = () => void panel("Session", <Menu />);
 function Menu() {
-  const s = useView((v) => v.session)!, context = useView((v) => v.meter?.context), line = useWorkLine(), full = s.control === "full";
+  const s = useView((v) => v.session)!, context = useView((v) => v.meter?.context), line = useWorkLine(), full = s.control === "full", here = useApp((x) => x.sessions.find((y) => y.id === s.id));
   return <>
     <Soft>{joined(holderOf(s), nameOf(s.profile), shortPath(s.cwd))}</Soft>
     <div className="tiles"><ViewButtons place="menu" /></div>
@@ -58,7 +58,7 @@ function Menu() {
       <Choice sign="copy" label="Copy conversation" note="Go on from an earlier answer, in a new session" fn={copyPanel} />
       <Choice name="docs" sign="read" label="Markdown files" fn={() => docsPanel()} />
       <hr />
-      <PinChoice s={s} /><TellChoice s={s} />
+      <PinChoice s={s} />{here && <DoneChoice s={here} then={() => { location.hash = "#/"; }} />}<TellChoice s={s} />
       {full && <Choice sign="pencil" label="Rename" fn={renameDialog} />}
       {canEnd(s) && <hr />}
       {s.control === "background" && <Choice sign="stop" label="Stop session" fn={askStop} bad />}

@@ -1,7 +1,7 @@
 import { dialog, isLogin, store } from "./lib.ts";
 import { showLogin } from "./route.ts";
 import { askAnyway, tellFull } from "./server.tsx";
-import { get, isPinned, markSeen, set, toast, type Attached, type State, type View } from "./state.ts";
+import { get, isPinned, markSeen, sawUntil, set, toast, type Attached, type State, type View } from "./state.ts";
 import type { Catalog, Folder, Profile, Session, Settings } from "./types.ts";
 
 /** You said no to a question, so nothing is wrong and your text stays. */
@@ -39,11 +39,11 @@ export async function refreshList() {
   looked = Date.now();
   const asked = get().profile;
   try {
-    const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "tells" | "settings" | "health" | "update" | "measures" | "limits"> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
+    const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "done" | "cleared" | "tells" | "settings" | "health" | "update" | "measures" | "limits"> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
     if (asked !== get().profile) return; // switched while this was loading
     if (data.profile !== asked) store.set("profile", data.profile); // a new device, or this profile was removed
     const { settings, profiles, setPage, update } = get(), next = data.settings && !saving && JSON.stringify(data.settings) !== JSON.stringify(settings) ? data.settings : settings;
-    set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, tells: data.tells, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, update: JSON.stringify(data.update) === JSON.stringify(update) ? update : data.update ?? null, measures: data.measures, limits: data.limits });
+    set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, done: data.done, cleared: data.cleared, tells: data.tells, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, update: JSON.stringify(data.update) === JSON.stringify(update) ? update : data.update ?? null, measures: data.measures, limits: data.limits });
     if (setPage && !data.profiles.some((p) => p.id === setPage.profile)) set({ setPage: { ...setPage, profile: data.profile } });
     markSeen();
   } catch (e) { if (asked === get().profile && !isLogin()) set({ listErrors: [`No connection to the computer: ${message(e)}`] }); }
@@ -52,7 +52,7 @@ export async function refreshList() {
 export function switchProfile(p: Profile) {
   if (p === get().profile) return;
   store.set("profile", p);
-  set({ profile: p, sessions: [], pins: [], listErrors: [], listLoaded: false });
+  set({ profile: p, sessions: [], pins: [], done: [], cleared: {}, listErrors: [], listLoaded: false });
   void refreshList();
 }
 /** Shows at once, and goes back when the server did not save it. */
@@ -60,6 +60,13 @@ export async function setPin(s: Session, on: boolean) {
   const was = get().pins;
   set({ pins: on ? [...was, s.id] : was.filter((x) => x !== s.id) });
   try { await call(`/api/sessions/${s.id}/pin`, { profile: s.profile, on }); toast(on ? "Pinned. It stays at the top of the list." : "No longer pinned."); } catch (e) { set({ pins: was }); toast(message(e)); }
+}
+/** It goes to the end of the list. Nothing is closed or deleted, and it comes back when something new happens in it. */
+export async function setDone(s: Session, on: boolean) {
+  const was = get().done;
+  if (on) sawUntil(s.id, s.answeredAt);
+  set({ done: on ? [...was, s.id] : was.filter((x) => x !== s.id) });
+  try { await call(`/api/sessions/${s.id}/done`, { on }); toast(on ? "Done. It is at the end of the list, under Done." : "Back in the list."); } catch (e) { set({ done: was }); toast(message(e)); }
 }
 export const togglePin = (s: Session) => setPin(s, !isPinned(s.id));
 

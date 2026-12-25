@@ -17,7 +17,7 @@ type Answer = unknown | ((body: any, url: URL) => unknown);
 export class Fixture {
   sessions = data.sessions();
   others = data.others();
-  pins = [data.ID.pinned];
+  pins = [data.ID.pinned]; done: string[] = []; cleared: Record<string, { to: string; at: number }> = {};
   tells: string[] = [];
   errors: string[] = [];
   locked = false;
@@ -116,7 +116,7 @@ export class Fixture {
     switch (what) {
       case "GET /api/sessions": { // a new device has no profile yet, and one can be removed: then it is the first one
         const at = this.profiles.some((p) => p.id === profile) ? profile : this.profiles[0].id, own = at === "acme";
-        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits };
+        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], done: this.done, cleared: this.cleared, tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits };
       }
       case "GET /api/profiles": return this.details;
       case "GET /api/profiles/check": return profile === "private" ? { ok: false, text: "Not logged in." } : { ok: true, text: "Logged in as me@example.com (max)" };
@@ -167,6 +167,7 @@ export class Fixture {
       const look = this.tickets[what.split("/")[3]], t = look.ticket!, to = t.statuses.find((s) => s.id === body.status);
       return (this.tickets[what.split("/")[3]] = { ...look, at: data.NOW, ticket: to ? { ...t, statusId: to.id, status: { name: to.name, group: to.group } } : { ...t, talk: [...t.talk, { id: `c${t.talk.length + 1}`, who: "dev-one", at: data.NOW, text: body.text }] } });
     }
+    if (m?.[2] === "done") { const id = what.split("/")[3]; this.done = [...this.done.filter((x) => x !== id), ...(body.on ? [id] : [])]; return {}; }
     if (m) return m[2] === "copy" ? this.get(data.ID.idle) : {};
     return what.startsWith("POST ") ? {} : undefined;
   }
