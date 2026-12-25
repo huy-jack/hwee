@@ -1570,7 +1570,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     /** A finger on a row. */
     const push = async (id: string, by: number, down = 0) => {
       await t.page.locator(row(id)).scrollIntoViewIfNeeded(); await quiet(t); const at = (await t.page.locator(row(id)).boundingBox())!, x = at.x + at.width * 0.8, y = at.y + at.height / 2, cdp = await t.page.context().newCDPSession(t.page), send = (type: string, n: number) => cdp.send("Input.dispatchTouchEvent", { type: type as "touchMove", touchPoints: type === "touchEnd" ? [] : [{ x: x - by * n, y: y + down * n }] });
-      await send("touchStart", 0); for (let i = 1; i <= 6; i++) await send("touchMove", i / 6); return () => send("touchEnd", 1);
+      await send("touchStart", 0); for (let i = 1; i <= 6; i++) await send("touchMove", i / 6); return async () => { await send("touchEnd", 1); await new Promise((r) => setTimeout(r, 500)); }; // real time: a tap a few milliseconds after a push gets no click from Chrome, and no person is that fast
     };
     if (t.phone) {
       let end = await push(ID.idle, 50); await t.snap("pushed-a-little"); await end(); await t.settle(400); t.check(posts().length === 0 && await shows(ID.idle) && !(await t.page.url()).includes(ID.idle), "a short push does nothing");
