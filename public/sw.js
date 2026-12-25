@@ -1,7 +1,7 @@
 "use strict";
 // For notifications, and for one saved page that says why the app does not open. The app itself is never saved:
 // it always comes from the server, so an old version cannot stay on a device.
-const SAVED = ["/offline.html", "/offline.css", "/icon.svg"], CACHE = "offline-1"; // new name when one of these files changes
+const SAVED = ["/offline.html", "/offline.css", "/icon.svg"], CACHE = "offline-2"; // new name when one of these files changes
 self.addEventListener("install", (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SAVED))); });
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((names) => Promise.all(names.filter((n) => n !== CACHE).map((n) => caches.delete(n))))));
 self.addEventListener("fetch", (e) => {

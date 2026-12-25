@@ -1,8 +1,11 @@
 <div align="center">
 
-<img src="public/icon.svg" width="72" alt="">
-
-# Hwee
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" width="280" alt="Hwee">
+  </picture>
+</h1>
 
 **All your Claude Code sessions on one page.**
 
