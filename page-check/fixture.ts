@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import * as data from "./data.ts";
 
+import type { KeyState, TicketLook } from "../src/tickets.ts";
 export type Files = (path: string, req: IncomingMessage, res: ServerResponse) => boolean;
 type Answer = unknown | ((body: any, url: URL) => unknown);
 
@@ -29,6 +30,8 @@ export class Fixture {
   snapshot: Record<string, object> = {};
   /** What a session made. Most made nothing. */
   results: Record<string, object> = {};
+  /** The ticket of a session, the ones to choose from, and the profiles with a Linear key. */
+  tickets: Record<string, TicketLook> = {}; named = data.named; keys: Record<string, KeyState> = {};
   /** Answers for one address, for example "POST /api/sessions". They win over the normal ones. */
   on = new Map<string, Answer>();
   log: string[] = [];
@@ -93,6 +96,8 @@ export class Fixture {
     } catch (e: any) { json(e.status ?? 500, { error: e.message, full: e.full }); }
     finally { this.open--; }
   }
+  /** `peek`: the real server asks nobody then, so a new session has only the number. */
+  #ticket(id: string, peek: boolean): TicketLook { const t = this.tickets[id] ?? data.ticketLook(); return peek ? { ...t, ticket: null, at: 0, problem: "", trouble: "" } : t; }
   #normal(what: string, url: URL, body: any): unknown {
     const q = url.searchParams, profile = q.get("profile") ?? body?.profile;
     switch (what) {
@@ -127,6 +132,8 @@ export class Fixture {
       }
       case "GET /api/folder": return { git: q.get("cwd")!.includes("acme") };
       case "GET /api/folders": return data.look(profile, q.get("path")!);
+      case "GET /api/tickets/key": return this.keys[profile] ?? { set: false, name: "", who: "" };
+      case "POST /api/tickets/key": return (this.keys[profile] = body.key ? { set: true, name: "The shop", who: "dev-one" } : { set: false, name: "", who: "" });
       case "GET /api/prompts": return { prompts: this.prompts[profile] };
       case "POST /api/prompts/add": return { prompts: (this.prompts[profile] = [...this.prompts[profile], body.text]) };
       case "POST /api/prompts/remove": return { prompts: (this.prompts[profile] = this.prompts[profile].filter((p) => p !== body.text)) };
@@ -141,7 +148,7 @@ export class Fixture {
     const m = what.match(/^(GET|POST) \/api\/sessions\/[^/]+\/(\w+)$/);
     if (m?.[1] === "GET" && (m[2] === "shot" || m[2] === "photo")) return data.PNG;
     if (m?.[1] === "GET" && m[2] === "output") { const out = data.outputs[q.get("work")!]; if (!out) throw Object.assign(new Error("The output is no longer there. The computer deletes temporary files after some time."), { status: 404 }); return out; }
-    if (m?.[1] === "GET") return { results: this.results[what.split("/")[3]] ?? { done: [], shots: [], links: [], files: [] }, pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: { prs: data.prs(), more: 2 }, search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
+    if (m?.[1] === "GET") return { ticket: this.#ticket(what.split("/")[3], q.has("peek")), tickets: this.named, results: this.results[what.split("/")[3]] ?? { done: [], shots: [], links: [], files: [] }, pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: { prs: data.prs(), more: 2 }, search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
     if (m) return m[2] === "copy" ? this.get(data.ID.idle) : {};
     return what.startsWith("POST ") ? {} : undefined;
   }

@@ -12,7 +12,7 @@ import { ErrorLine, panel, Small, Soft } from "./ui.tsx";
 
 /* Pull requests, laid out as on GitHub. */
 const PR_STATE = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" }, PR_SAID = { comment: "commented", approved: "approved these changes", changes: "requested changes", reviewed: "reviewed" };
-const before = (t: number) => (ago(t) === "now" ? "just now" : `${ago(t)} ago`);
+export const before = (t: number) => (ago(t) === "now" ? "just now" : `${ago(t)} ago`);
 const took = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
 const isLive = (p: Pr) => p.state === "open" || p.state === "draft";
 type MarkKind = Check["state"] | "off";
@@ -62,6 +62,7 @@ function One({ p, tab, setTab }: { p: Pr; tab: Tab; setTab: (tab: Tab) => void }
   const into = <>{` ${plural(p.commits.length, "commit")} into `}<code>{p.base}</code> from <code>{p.head}</code></>;
   const TABS: [Tab, string, number][] = [["talk", "Conversation", p.talk.length], ["commits", "Commits", p.commits.length], ["checks", "Checks", p.checks.length], ["files", "Files", p.files]];
   return <>
+    {p.old && <ErrorLine>{`${p.old.why} This is from ${before(p.old.at)}.`}</ErrorLine>}
     <h2 className="prtitle">{p.title} <span>{`#${p.number}`}</span></h2>
     <p className="prline"><span className={`badge ${p.state}`}><Icon name={p.state === "merged" ? "merge" : "pull"} />{PR_STATE[p.state]}</span>
       <span>{p.state === "merged" ? <><b>{p.endedBy || p.author}</b> merged{into}{` ${before(p.ended)}`}</> : <><b>{p.author}</b>{p.state === "closed" ? " wanted to merge" : " wants to merge"}{into}</>}</span></p>
@@ -82,7 +83,7 @@ const Checks = ({ p }: { p: Pr }) => <ul className="prchecks">{(["bad", "wait", 
 function Talk({ p }: { p: Pr }) {
   return <><Comment who={p.author} at={p.made} said="opened this" text={p.text || "No description provided."} />{p.talk.map((t, i) => <Comment key={i} who={t.who} at={t.at} said={PR_SAID[t.kind]} text={t.text} kind={t.kind} />)}<Merge p={p} /></>;
 }
-function Comment({ who, at, said, text, kind = "comment" }: { who: string; at: number; said: string; text: string; kind?: Pr["talk"][number]["kind"] }) {
+export function Comment({ who, at, said, text, kind = "comment" }: { who: string; at: number; said: string; text: string; kind?: Pr["talk"][number]["kind"] }) {
   return <section className={kind === "comment" ? "prcomment" : `prcomment ${kind}`}><header>{kind !== "comment" && <Mark kind={({ approved: "good", changes: "bad", reviewed: "off" } as const)[kind]} />}<span><b>{who}</b>{` ${said} ${before(at)}`}</span></header>{text.trim() && <Markdown text={text} base={null} />}</section>;
 }
 const Fact = ({ mark, name, more }: { mark: ReactNode; name: string; more: string }) => <div className="fact">{mark}<div><b>{name}</b><small>{more}</small></div></div>;

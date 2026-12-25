@@ -11,9 +11,13 @@ type Marks = {
   viewed: Record<string, [path: string, stamp: string][]>;
   /** The end of the 5-hour window you were warned about. */
   warned: Partial<Record<Profile, number>>;
+  /** The ticket that you chose for a session. An empty id: you said that it has none. */
+  tickets: Record<string, TicketChoice>;
 };
+/** `space` is the workspace in the address of the ticket. Empty: not known. */
+export type TicketChoice = { id: string; space: string };
 const FILE = "marks.json", MAX = 200, MAX_VIEWED = 2_000;
-let marks = readState<Marks>(FILE, { pins: {}, tell: [], viewed: {}, warned: {} });
+let marks = readState<Marks>(FILE, { pins: {}, tell: [], viewed: {}, warned: {}, tickets: {} });
 const save = (part: Partial<Marks>) => { marks = { ...marks, ...part }; writeState(FILE, marks); };
 const put = (list: string[], id: string, on: boolean) => [...list.filter((x) => x !== id), ...(on ? [id] : [])].slice(-MAX);
 
@@ -25,6 +29,7 @@ export const setTell = (id: string, on: boolean) => save({ tell: put(marks.tell,
 export function moveMarks(from: string, to: string): void {
   const swap = (list: string[]) => [...new Set(list.map((x) => (x === from ? to : x)))];
   if ([...Object.values(marks.pins).flat(), ...marks.tell].includes(from)) save({ pins: Object.fromEntries(Object.entries(marks.pins).map(([p, list]) => [p, swap(list)])), tell: swap(marks.tell) });
+  if (Object.hasOwn(marks.tickets, from)) save({ tickets: { ...marks.tickets, [to]: marks.tickets[from] } });
 }
 
 export const viewedIn = (folder: string): Map<string, string> => new Map(Object.hasOwn(marks.viewed, folder) ? marks.viewed[folder] : []);
@@ -39,3 +44,9 @@ export function setViewed(folder: string, path: string, stamp: string | null): v
 
 export const warnedUntil = (profile: Profile): number => marks.warned[profile] ?? 0;
 export const setWarned = (profile: Profile, until: number) => save({ warned: { ...marks.warned, [profile]: until } });
+
+export const ticketOf = (id: string): TicketChoice | null => (Object.hasOwn(marks.tickets, id) ? marks.tickets[id] : null);
+export function setTicket(id: string, choice: TicketChoice | null): void {
+  const others = Object.entries(marks.tickets).filter(([x]) => x !== id);
+  save({ tickets: Object.fromEntries([...others, ...(choice ? [[id, choice] as const] : [])].slice(-MAX)) });
+}

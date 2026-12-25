@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { fileName, store } from "./lib.ts";
 import type { Log } from "./log.ts";
 import type { Remark } from "./remarks.tsx";
-import type { Halted, Health, Item, Meter, Pending, Pr, Profile, Results, Session, Settings, ShownProfile, StartWith, Todo, UpdateNow, Work } from "./types.ts";
+import type { Halted, Health, Item, Meter, Pending, Pr, Profile, Results, Session, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
 
 /** A file you added to a message. `data` is a photo inside the message, `path` is a file that was sent before it. */
 export type Attached = { id: number; name: string; busy: boolean; photo: boolean; data?: string; thumb?: string; path?: string };
@@ -22,6 +22,7 @@ export type View = {
   /** Changed files. Undefined: not asked yet. Null: none. */ sum: { files: number; plus: number; minus: number } | null | undefined;
   /** The branch of its folder. Empty: not known. */ branch: string;
   prs: Pr[] | null;
+  /** The ticket it works on. Undefined: not asked yet. Null: the server did not say. */ ticket: TicketLook | null | undefined;
   /** What it made. Undefined: not asked yet. Null: the server did not say. */ results: Results | null | undefined;
   /** Comments on changed lines that are not sent yet. */ remarks: Remark[];
   /** The message box fills this list itself. */ files: Attached[];

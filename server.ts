@@ -25,6 +25,7 @@ import { BUILD } from "./src/part.ts";
 import { readOutput, readResults, readShot } from "./src/results.ts";
 import { DIR } from "./src/state.ts";
 import { readPage, sendFile } from "./src/static.ts";
+import { chooseTicket, keyState, listTickets, lookTicket, removeKey, setKey } from "./src/tickets.ts";
 import { findTranscript } from "./src/transcript.ts";
 import { tokenUse } from "./src/tokens.ts";
 import { look, shownUpdate, skip, startUpdate, updateNow, watchUpdates } from "./src/update.ts";
@@ -114,6 +115,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
   if (req.method === "GET" && url.pathname === "/api/folders") return json(res, 200, await lookFolder(parseProfile(url.searchParams.get("profile")), (url.searchParams.get("path") ?? "").slice(0, 1_000)));
   if (req.method === "GET" && url.pathname === "/api/profiles") return json(res, 200, details());
   if (req.method === "GET" && url.pathname === "/api/profiles/check") return json(res, 200, await checkProfile(parseProfile(url.searchParams.get("profile"))));
+  if (req.method === "GET" && url.pathname === "/api/tickets/key") return json(res, 200, keyState(parseProfile(url.searchParams.get("profile"))));
   if (req.method === "GET" && url.pathname === "/api/version") return json(res, 200, { ...VERSION, started: STARTED });
   if (req.method === "GET" && url.pathname === "/api/update") return json(res, 200, await shownUpdate());
   if (req.method === "GET" && url.pathname === "/api/usage") return json(res, 200, await tokenUse(parseProfile(url.searchParams.get("profile")), Number(url.searchParams.get("from")) || 0));
@@ -191,6 +193,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       const links = await prLinks(profile, id, path);
       return json(res, 200, { prs: await Promise.all(links.slice(0, 10).map((p) => readPr(p, url.searchParams.has("fresh")))), more: Math.max(0, links.length - 10) });
     }
+    if (what === "ticket") return json(res, 200, await lookTicket(profile, id, path, { fresh: url.searchParams.has("fresh"), peek: url.searchParams.has("peek") }));
+    if (what === "tickets") return json(res, 200, await listTickets(profile, path));
     if (what === "earlier") { // "peek" asks only if there is more than that many items
       const before = url.searchParams.get("before") ?? "", peek = Number(url.searchParams.get("peek") ?? NaN);
       if (!/^[\w:-]{1,200}$/.test(before)) throw new HttpError(400, "Say where the conversation on the page starts.");
@@ -259,8 +263,10 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     case "/api/profiles/remove": {
       // When the open sessions are not known, this fails: one of them could be in that profile.
       removeProfile(body.id, (await openSessions()).sessions.map((s) => s.profile));
+      removeKey(body.id); // a new profile with this name must not get it
       return json(res, 200, { profiles: shown() });
     }
+    case "/api/tickets/key": return json(res, 200, await setKey(parseProfile(body.profile), body.key));
     case "/api/server/end": {
       const pids: unknown[] = Array.isArray(body.pids) ? body.pids : [];
       if (!pids.length || pids.length > 200 || !pids.every((p): p is number => Number.isInteger(p) && (p as number) > 1)) throw new HttpError(400, "Choose what to end first.");
@@ -324,6 +330,11 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       return json(res, 200, {});
     }
     case "touch": return json(res, 200, await touchScreen(id, body));
+    case "ticket": {
+      const profile = parseProfile(body.profile), path = await findTranscript(profile, id);
+      await chooseTicket(profile, id, path, body.ticket);
+      return json(res, 200, await lookTicket(profile, id, path));
+    }
     case "tell": setTell(id, body.on === true); return json(res, 200, {});
     default: throw new HttpError(404, "Not found.");
   }

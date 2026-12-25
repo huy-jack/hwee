@@ -1018,6 +1018,53 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.click("#views [data-kind=side]"); await t.settle(300); t.check(await wide("#side") === 300, "the list comes back");
     await t.click("#views [data-kind=side]"); await size(1000); await t.settle(200); t.check(await kind() === "" && !await t.page.locator("#dialog[open]").count(), "on a window that gets narrow it closes");
   },
+  /** The ticket of a session: in the sidebar, whole, another one, and what shows when something is missing. */
+  async ticket(t) {
+    const where = t.wide ? "#review" : "#dialog", go = (name: string) => t.click(`${where} [data-go="${name}"]`), head = () => t.page.locator(`${where} .panelhead h3`).textContent(), text = () => t.page.locator(where).innerText(), row = () => t.page.locator(`${where} [data-go="ticket"]`).innerText();
+    const kind = () => t.page.locator("#review").getAttribute("data-kind"), details = async () => { if (t.wide) return; if (t.phone) await menu(t, "Details"); else await t.click("#views [data-kind=side]"); await t.settle(200); };
+    const come = async (look: ReturnType<typeof data.ticketLook>) => { t.fx.tickets[ID.prs] = look; await t.go(); await t.go(session(ID.prs)); await t.settle(400); await details(); }, back = async () => { if (t.wide) await t.key("Escape"); else await t.click("#dialog .toside"); await t.settle(200); t.check(await head() === "Details", "back to the narrow sidebar"); };
+    if (t.wide) await t.page.setViewportSize({ width: 1360, height: t.size.height });
+    // While Linear is asked, the number is there and the conversation is not held up.
+    t.fx.tickets[ID.prs] = data.mine(); t.fx.hold = /GET .*\/ticket\?profile=acme$/; await t.go(session(ID.prs)); await t.settle(400); await details();
+    t.check((await row()).trim() === "ENG-123", `the number comes first, not ${await row()}`); await go("ticket"); t.check((await text()).includes("Asking Linear"), "it says that it asks"); await t.snap("asks"); t.fx.release(); await t.settle(300); t.check((await text()).includes("Two discounts"), "and the whole ticket follows"); await back();
+    if (t.wide) t.check(await kind() === "side", "the sidebar stays open");
+    t.check(/In Review/.test(await row()), "the status is on the row"); await t.snap("row"); await go("ticket"); await t.settle(200); await t.snap("whole");
+    t.check(await t.page.locator(`${where} .panel img`).count() === 0 && (await text()).includes("the wrong page"), "an image of Linear shows its name only");
+    t.check(await t.page.locator(`${where} .dochead a`).getAttribute("href") === data.ticket.url && await t.page.locator(`${where} .dochead a`).getAttribute("rel") === "noopener noreferrer", "it opens in Linear");
+    await t.page.locator(`${where} .prcomment, ${where} .panel h4`).last().scrollIntoViewIfNeeded(); await t.snap("comments");
+    // Linear fails: the old one stays.
+    t.fx.tickets[ID.prs] = data.mine({ at: data.NOW - 12 * 60_000, problem: "Linear did not answer.", trouble: "down" }); await t.click(`${where} .dochead button:has-text("Reload")`); await t.settle(300);
+    t.check(t.fx.log.some((l) => l.includes("fresh=1")) && /Linear did not answer\. This is from 1\dm ago\./.test(await text()) && (await text()).includes("Two discounts"), "the old ticket stays, with its age"); await t.snap("old");
+    // Hwee itself fails, before there is any ticket: it does not ask for ever.
+    const whole = `GET /api/sessions/${ID.prs}/ticket`; await back(); if (!t.wide) await shut(t); t.fx.tickets[ID.prs] = data.mine(); let n = 0;
+    t.fx.on.set(whole, (_: any, url: URL) => { if (url.searchParams.has("peek")) return data.mine({ ticket: null, at: 0 }); n++; throw Object.assign(new Error("The server did not answer."), { status: 500 }); });
+    await t.go(); await t.go(session(ID.prs)); await t.settle(400); await details(); await go("ticket"); await t.settle(200); t.check(n > 0 && !(await text()).includes("Asking Linear") && (await text()).includes("The server did not answer."), "it says that Hwee failed"); await t.snap("hwee-fails");
+    t.fx.on.delete(whole); await t.click(`${where} .dochead button:has-text("Reload")`); await t.settle(300); t.check((await text()).includes("Two discounts") && !(await text()).includes("did not answer"), "Reload brings it");
+    // Another ticket.
+    await t.click(`${where} .dochead button:has-text("Change")`); await t.settle(200); t.check(await head() === "Choose a ticket", "its name"); await t.snap("choose");
+    t.fx.fail(`POST /api/sessions/${ID.prs}/ticket`, "Write the number of a ticket, for example ENG-123, or paste its link."); await t.page.locator(`${where} form input`).fill("hello"); await t.click(`${where} form button`); await t.settle(200); await t.snap("wrong-number"); t.check(await t.page.locator(`${where} form input`).inputValue() === "hello", "what you wrote stays");
+    t.fx.on.set(`POST /api/sessions/${ID.prs}/ticket`, data.mine({ main: { id: "OPS-7", url: "https://linear.app/shop/issue/OPS-7", why: "you" }, ticket: { ...data.ticket, id: "OPS-7", title: "Another one", status: { name: "Done", group: "done" }, text: "", talk: [], pulls: [], older: false, person: "", priority: "" } }));
+    await quiet(t); await t.click(`${where} .tickets button >> nth=2`); await t.settle(300); t.check(t.fx.log.some((l) => l.includes(`/ticket {"profile":"acme","ticket":"OPS-7"}`)) && (await text()).includes("Another one") && (await text()).includes("You chose this ticket"), "the chosen one opens"); await t.snap("short-one");
+    await t.click(`${where} .dochead button:has-text("Change")`); await t.settle(200); await t.snap("choose-again"); t.fx.on.set(`POST /api/sessions/${ID.prs}/ticket`, data.ticketLook({ set: true, none: true, others: 3 }));
+    await t.click(`${where} .choices button:has(b:text-is("No ticket for this session"))`); await t.settle(300); t.check(t.fx.log.some((l) => l.includes('/ticket {') && l.includes('"ticket":""')), "none is a choice"); await t.snap("none"); await quiet(t); t.fx.on.delete(`POST /api/sessions/${ID.prs}/ticket`);
+    // No key, a key that is refused, and nothing at all.
+    await come(data.mine({ set: false, ticket: null, at: 0, others: 0 })); await t.snap("row-without-key"); await go("ticket"); await t.snap("no-key"); t.check(!await t.page.locator(`${where} .dochead button:has-text("Reload")`).count(), "nothing to reload"); await t.click(`${where} .panel .btn.primary`); await t.settle(300); t.check(t.page.url().endsWith("#/settings/tickets"), "the button goes to the settings");
+    await come(data.mine({ ticket: null, at: 0, problem: "Linear does not accept this key any more.", trouble: "key" })); await go("ticket"); await t.snap("key-refused");
+    await come(data.ticketLook({ others: 2 })); await t.snap("only-others"); await go("tickets"); t.fx.named = { list: [], more: 0, problem: "" }; await t.settle(200); await t.key("Escape");
+    await come(data.ticketLook()); t.check(!await t.page.locator(`${where} [data-go^="ticket"]`).count(), "without a key and a ticket there is nothing"); if (!t.wide) await shut(t);
+    // An empty session with a key.
+    if (t.wide) { t.fx.tickets[ID.seen] = data.ticketLook({ set: true }); t.fx.on.set(`GET /api/sessions/${ID.seen}/changes`, { folders: [] }); await t.go(session(ID.seen)); await t.settle(400); if (await kind() !== "side") await t.click("#views [data-kind=side]"); await t.settle(200); await t.snap("empty-with-key"); await t.go(session(ID.prs)); await t.settle(400); }
+    // A pull request while GitHub does not answer.
+    t.fx.on.set(`GET /api/sessions/${ID.prs}/prs`, { prs: data.prs().slice(0, 1).map((p) => ({ ...p, old: { at: data.NOW - 12 * 60_000, why: "GitHub did not answer in 20 seconds." } })), more: 0 }); await open(t, "pull"); await t.settle(300); t.check(/This is from 1\dm ago\./.test(await text()), "an old answer of GitHub says so"); await t.snap("old-pull");
+  },
+  /** The key of Linear in the settings. */
+  async ticketKey(t) {
+    t.fx.keys.private = { set: true, name: "My workspace", who: "me" }; await t.go("#/settings/tickets"); await t.settle(300); await t.snap("keys");
+    const form = t.page.locator(".ticketkey").first(), input = form.locator("input"); t.check(await input.getAttribute("type") === "password", "nobody reads the key over your shoulder");
+    t.fx.fail("POST /api/tickets/key", "Linear does not accept this key."); await input.fill("lin_api_wrong"); await form.locator("button").click(); await t.settle(200); await t.snap("refused"); await quiet(t); t.fx.on.clear();
+    await input.fill("lin_api_good"); await form.locator("button").click(); await t.settle(200); await quiet(t); t.check((await form.innerText()).includes("Connected to The shop as dev-one.") && !(await t.page.content()).includes("lin_api_good"), "it is connected, and the key is gone from the page"); await t.snap("connected");
+    await form.locator("button.bad").click(); await t.settle(200); await quiet(t); t.check((await form.innerText()).includes("No key yet."), "it can go again"); await t.snap("removed");
+  },
   /** The signs in the header: each opens its window, and its name shows under the mouse. */
   async tools(t) {
     if (t.phone) return;

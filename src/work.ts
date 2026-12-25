@@ -5,6 +5,7 @@ import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { Keep } from "./keep.ts";
 import { viewedIn } from "./marks.ts";
 import { gitTop, HOME } from "./profile.ts";
 
@@ -240,7 +241,7 @@ export type Talk = { who: string; at: number; kind: "comment" | "approved" | "ch
 export type Pr = PrLink & {
   url: string; title: string; state: "open" | "draft" | "merged" | "closed"; author: string; base: string; head: string; text: string; made: number; ended: number; endedBy: string;
   review: "approved" | "changes" | "none"; reviewers: { who: string; kind: Talk["kind"] }[]; conflict: "yes" | "no" | "unknown";
-  checks: Check[]; commits: { id: string; title: string; who: string; at: number }[]; talk: Talk[]; files: number; plus: number; minus: number; error?: string;
+  checks: Check[]; commits: { id: string; title: string; who: string; at: number }[]; talk: Talk[]; files: number; plus: number; minus: number; error?: string; /** GitHub failed now, so this is its answer from before. */ old?: { at: number; why: string };
 };
 const FIELDS = "title,url,state,isDraft,author,baseRefName,headRefName,body,createdAt,mergedAt,mergedBy,closedAt,reviewDecision,latestReviews,reviews,comments,commits,mergeable,statusCheckRollup,changedFiles,additions,deletions";
 const time = (t: unknown) => Date.parse(String(t)) || 0;
@@ -277,17 +278,12 @@ export function toPr(link: PrLink, raw: any): Pr {
 }
 const gh = async (args: string[]) => JSON.parse((await run("gh", args, { cwd: HOME, timeout: 20_000, maxBuffer: 64_000_000 })).stdout);
 const ghError = (e: any) => (e.code === "ENOENT" ? "The GitHub program is not installed." : e.killed ? "GitHub did not answer in 20 seconds." : String(e.stderr ?? "").trim().split("\n")[0].slice(0, 200) || "GitHub did not answer.");
-const prs = new Map<string, { at: number; value: Promise<Pr> }>();
-/** GitHub is asked only when you open the panel. An answer counts for one minute. */
-export function readPr(link: PrLink, fresh = false): Promise<Pr> {
-  const key = `${link.repo}#${link.number}`, hit = prs.get(key);
-  if (hit && Date.now() - hit.at < (fresh ? 5_000 : 60_000)) return hit.value;
-  const value = gh(["pr", "view", String(link.number), "--repo", link.repo, "--json", FIELDS]).then((raw) => toPr(link, raw), (e): Pr => {
-    prs.delete(key);
-    return { ...toPr(link, { url: `https://github.com/${link.repo}/pull/${link.number}`, title: `Pull request #${link.number}` }), error: ghError(e) };
-  });
-  prs.set(key, { at: Date.now(), value });
-  return value;
+const prs = new Keep<Pr>();
+/** GitHub is asked when a session opens, when Claude finishes and when you open the panel. */
+export async function readPr(link: PrLink, fresh = false): Promise<Pr> {
+  const { value, at, error } = await prs.get(`${link.repo}#${link.number}`, async () => toPr(link, await gh(["pr", "view", String(link.number), "--repo", link.repo, "--json", FIELDS])), fresh);
+  if (value) return error ? { ...value, old: { at, why: ghError(error) } } : value;
+  return { ...toPr(link, { url: `https://github.com/${link.repo}/pull/${link.number}`, title: `Pull request #${link.number}` }), error: ghError(error) };
 }
 export type PrFile = Change & { text: string | null };
 /** `text` is null when GitHub sends no lines: an image, or a very large change. */

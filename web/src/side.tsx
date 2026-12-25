@@ -9,6 +9,7 @@ import { Markdown } from "./markdown.tsx";
 import { copyPanel, mcpPanel, promptsPanel, searchPanel, TodoList } from "./panels.tsx";
 import { checksOf, Mark, Outside, prsPanel } from "./prs.tsx";
 import { get, isCurrent, prNumbers, useApp, useView, type View } from "./state.ts";
+import { hasTicket, TicketCard } from "./ticket.tsx";
 import type { Done, Output, Pr, Work } from "./types.ts";
 import { CopyButton, ErrorLine, panel, Small, Soft } from "./ui.tsx";
 
@@ -21,7 +22,7 @@ export function toggleSide() { if (get().review?.kind === "side") leaveReview();
 
 /** Wide enough for the list, the conversation and the sidebar together. */
 export const roomForSide = () => matchMedia("(min-width: 1360px)").matches;
-const hasMore = (v: View) => Boolean(v.work.length || v.todos.length || v.sum?.files || prNumbers(v).length || v.results?.done.length || v.results?.shots.length || v.results?.links.length || v.results?.files.length);
+const hasMore = (v: View) => Boolean(v.work.length || v.todos.length || v.sum?.files || v.ticket?.main || prNumbers(v).length || v.results?.done.length || v.results?.shots.length || v.results?.links.length || v.results?.files.length);
 let decided = 0, asked = 0, since = 0;
 /** Only while a session opens, and only when there is something to see. What comes later never moves the conversation. `last`: everything is loaded, so this was the last chance. */
 export function offerSide(v: View, last = false) {
@@ -37,8 +38,8 @@ export function offerSide(v: View, last = false) {
 /* ---------- the narrow sidebar ---------- */
 /** The name of the first element with `data-go` around the focus: there the focus comes back to. */
 const NONE: never[] = [], SHOWN = 4;
-const Card = ({ name, more, children }: { name: string; more?: ReactNode; children: ReactNode }) => <section><h4>{name}{more && <small>{more}</small>}</h4>{children}</section>;
-const Row = ({ go, sign, label, end, fn }: { go: string; sign: ReactNode; label: ReactNode; end?: ReactNode; fn: () => void }) => <button className="siderow" type="button" data-go={go} onClick={fn}>{typeof sign === "string" ? <Icon name={sign} /> : sign}<b>{label}</b>{end && <small>{end}</small>}</button>;
+export const Card = ({ name, more, children }: { name: string; more?: ReactNode; children: ReactNode }) => <section><h4>{name}{more && <small>{more}</small>}</h4>{children}</section>;
+export const Row = ({ go, sign, label, end, fn }: { go: string; sign: ReactNode; label: ReactNode; end?: ReactNode; fn: () => void }) => <button className="siderow" type="button" data-go={go} onClick={fn}>{typeof sign === "string" ? <Icon name={sign} /> : sign}<b>{label}</b>{end && <small>{end}</small>}</button>;
 /** Most of the list is old, so it starts short. */
 function Short<T>({ of, children }: { of: T[]; children: (x: T) => ReactNode }) {
   const [all, setAll] = useState(false), rest = of.length - SHOWN;
@@ -50,11 +51,12 @@ const count = (n: number, word: string) => (n === 200 ? `200+ ${word}s` : plural
 const prMark = (p?: Pr) => (!p || p.error ? undefined : p.state === "merged" ? "Merged" : p.state === "closed" ? "Closed" : p.checks.length ? <>{{ bad: "checks failed", wait: "checks running", good: "checks passed" }[checksOf(p).mark]}<Mark kind={checksOf(p).mark} /></> : p.state === "draft" ? "Draft" : "Open");
 
 function Side() {
-  const s = useView((v) => v.session)!, work = useView((v) => v.work), todos = useView((v) => v.todos), sum = useView((v) => v.sum), branch = useView((v) => v.branch), prs = useView((v) => v.prs), results = useView((v) => v.results), numbers = useApp((s) => (s.view?.session ? prNumbers(s.view) : null)) ?? NONE;
+  const s = useView((v) => v.session)!, work = useView((v) => v.work), todos = useView((v) => v.todos), sum = useView((v) => v.sum), branch = useView((v) => v.branch), prs = useView((v) => v.prs), results = useView((v) => v.results), ticket = useView((v) => v.ticket), numbers = useApp((s) => (s.view?.session ? prNumbers(s.view) : null)) ?? NONE;
   const running = new Set(work.map((w) => w.id)), done = (results?.done ?? NONE as Done[]).filter((d) => !running.has(d.id)), { shots = NONE, links = NONE, files = NONE } = results ?? {}, ready = todos.filter((t) => t.status === "completed").length;
-  const some = work.length || done.length || sum?.files || numbers.length || shots.length || links.length || files.length || todos.length;
+  const some = ticket?.main || work.length || done.length || sum?.files || numbers.length || shots.length || links.length || files.length || todos.length;
   return <div className="side" data-side>
     <Card name="Where"><p className="where" title={s.cwd}><Icon name="folder" /><span>{shortPath(s.cwd)}</span></p>{branch && <p className="where" title={branch}><Icon name="branch" /><span>{branch}</span></p>}</Card>
+    {hasTicket(ticket) && <TicketCard t={ticket} />}
     {work.length > 0 && <Card name="Running">{work.map((w) => <Running key={w.id} w={w} />)}</Card>}
     {done.length > 0 && <Card name="Finished"><Short of={done}>{(d) => <Row key={d.id} go={`done ${d.id}`} sign={<span title={SAYS[d.state]}><Mark kind={MARK[d.state]} /></span>} label={d.title} end={joined(d.note, ago(d.at))} fn={() => outputPanel(d.id, d.title)} />}</Short></Card>}
     {sum && sum.files > 0 && <Card name="Changes"><Row go="diff" sign="diff" label={plural(sum.files, "file")} end={<><ins>{`+${sum.plus}`}</ins> <del>{`−${sum.minus}`}</del></>} fn={() => changesPanel()} /></Card>}

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, stat, type FileHandle } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
+import { readAt, reader, type Ref } from "./lines.ts";
 import { pictureOf, type Picture } from "./transcript.ts";
 
 /* What a conversation made: work that ended, screenshots, links and Markdown files. All of it is in the saved file, so it is also there for a session that is closed or runs in another program. */
@@ -11,8 +12,6 @@ export type Link = { url: string; text: string; at: number };
 export type Results = { done: Done[]; shots: Shot[]; links: Link[]; files: { path: string; at: number }[] };
 export type Output = { title: string; kind: DoneKind; text: string; /** The start is left out. */ cut: boolean; /** The report of a subagent is Markdown. */ markdown: boolean };
 
-/** The place of one line in the file, in bytes: big parts are read again only when you open them. */
-type Ref = { at: number; size: number };
 type Book = {
   next: number;
   done: Map<string, Done & { ref: Ref; file: string }>;
@@ -22,7 +21,7 @@ type Book = {
   /** By their content: Claude often makes a screenshot and then reads the same file. */ shots: Map<string, Shot & { ref: Ref; n: number }>;
   links: Map<string, Link>; files: Map<string, number>;
 };
-const STEP = 4_000_000, NEWLINE = 10, MAX_LIST = 200, MAX_BOOKS = 30;
+const MAX_LIST = 200;
 export const MAX_OUTPUT = 200_000;
 /** Only lines with one of these are parsed. A screenshot makes a line of 1 MB, so most of the file is only looked through. */
 const WORDS = ['"origin":{"kind":"task-notification"', '"origin":{"kind":"peer"', '"commandMode":"task-notification"', '"backgroundTaskId"', '"run_in_background":true', '"type":"image"', '"name":"Write"', "http://", "https://"].map((w) => Buffer.from(w));
@@ -90,51 +89,13 @@ function readLine(book: Book, line: any, ref: Ref): void {
   pictures(line).forEach((p, n) => { const same = createHash("sha1").update(p.data).digest("hex"); put(book.shots, same, { key: `${ref.at}-${n}`, at, ref, n }); });
 }
 
-async function readAt(file: FileHandle, from: number, size: number): Promise<Buffer> {
-  const buffer = Buffer.alloc(size);
-  let got = 0;
-  while (got < size) { const { bytesRead } = await file.read(buffer, got, size - got, from + got); if (!bytesRead) break; got += bytesRead; }
-  return buffer.subarray(0, got);
-}
-/** Only the part that is new since the last time. A conversation can be 200 MB, so it never holds more than one part and one line. */
-async function goOn(book: Book, file: FileHandle, size: number): Promise<void> {
-  let rest: Buffer[] = [], held = 0; // the start of a line that ends in a later part
-  while (book.next + held < size) {
-    const part = await readAt(file, book.next + held, Math.min(STEP, size - book.next - held));
-    if (!part.length) return;
-    let from = 0;
-    for (let end = part.indexOf(NEWLINE); end >= 0; end = part.indexOf(NEWLINE, from)) {
-      const line = rest.length ? Buffer.concat([...rest, part.subarray(from, end)]) : part.subarray(from, end), ref = { at: book.next, size: line.length };
-      rest = []; held = 0; from = end + 1;
-      book.next = ref.at + ref.size + 1;
-      if (!WORDS.some((w) => line.includes(w))) continue;
-      let parsed: any;
-      try { parsed = JSON.parse(line.toString("utf8")); } catch { continue; }
-      readLine(book, parsed, ref);
-    }
-    if (from < part.length) { rest.push(part.subarray(from)); held += part.length - from; }
-  }
-}
-
 const empty = (): Book => ({ next: 0, done: new Map(), begun: new Map(), calls: new Map(), reports: new Map(), shots: new Map(), links: new Map(), files: new Map() });
-const books = new Map<string, Promise<Book>>();
-/** One read at a time for each file: the page can ask again before the first answer is there. */
-function bookOf(path: string): Promise<Book> {
-  const was = books.get(path), now = (async () => {
-    let book = (await was?.catch(() => null)) ?? empty();
-    const file = await open(path);
-    try {
-      const { size } = await file.stat();
-      if (size < book.next) book = empty(); // another file with the same name
-      await goOn(book, file, size);
-      return book;
-    } finally { await file.close(); }
-  })();
-  put(books, path, now);
-  now.catch(() => { if (books.get(path) === now) books.delete(path); });
-  if (books.size > MAX_BOOKS) books.delete(books.keys().next().value!);
-  return now;
-}
+const bookOf = reader(empty, (book, line, ref) => {
+  if (!WORDS.some((w) => line.includes(w))) return;
+  let parsed: any;
+  try { parsed = JSON.parse(line.toString("utf8")); } catch { return; }
+  readLine(book, parsed, ref);
+});
 
 /** The newest first. */
 const newest = <T>(map: Map<string, T>): T[] => [...map.values()].slice(-MAX_LIST).reverse();

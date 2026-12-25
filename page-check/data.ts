@@ -1,5 +1,6 @@
 /** Made-up data for the page tests. It covers every kind of row, message and panel. No real name, path or secret. */
 import { PNG as Picture } from "pngjs";
+import type { Named, Ticket, TicketLook } from "../src/tickets.ts";
 import type { Item } from "../src/transcript.ts";
 import type { FolderLook } from "../src/folders.ts";
 import type { Change, Folder, Pr } from "../src/work.ts";
@@ -126,6 +127,13 @@ export const prs = (): Pr[] => [
   pr(39, "Dropped", { state: "closed", ended: NOW - 3 * DAY, checks: [], conflict: "unknown" }),
   pr(38, "Cannot read", { error: "GitHub did not answer." }),
 ];
+/** The ticket of a session. By default there is none, and no key. */
+export const ticketLook = (more: Partial<TicketLook> = {}): TicketLook => ({ set: false, main: null, none: false, others: 0, ticket: null, at: 0, problem: "", trouble: "", ...more });
+export const ticket: Ticket = { service: "Linear", id: "ENG-123", url: "https://linear.app/shop/issue/ENG-123", title: "The total of an order is wrong when it has more than one discount", status: { name: "In Review", group: "doing" }, priority: "High", person: "dev-one", changed: NOW - 2 * HOUR, older: true,
+  text: "## What happens\n\nTwo discounts count **once**.\n\n- Put two discounts on an order\n- Look at the `total`\n\n![the wrong page](https://uploads.linear.app/a/b.png)", pulls: [{ title: "Search page", url: "https://github.com/acme/shop/pull/42" }],
+  talk: [{ who: "dev-two", at: NOW - DAY, text: "I see it too, with the order in `docs/notes.md`." }, { who: "GitHub", at: NOW - 3 * HOUR, text: "A pull request is open." }] };
+export const mine = (more: Partial<TicketLook> = {}) => ticketLook({ set: true, main: { id: "ENG-123", url: ticket.url, why: "branch" }, others: 2, ticket, at: NOW - 20_000, ...more });
+export const named: { list: Named[]; more: number; problem: string } = { list: [{ id: "ENG-123", count: 14, title: ticket.title, status: ticket.status }, { id: "ENG-98", count: 3, title: "Discounts in the list of orders", status: { name: "Done", group: "done" } }, { id: "OPS-7", count: 1, title: "", status: null }], more: 0, problem: "" };
 export const prFiles = [{ ...change("src/total.ts", "changed", 2, 1), text: diff }, { ...change("logo.png", "changed", 0, 0), text: null }, { ...change("b.ts", "renamed", 0, 0, { old: "a.ts" }), text: null }];
 export const doc = { path: `${REPO}/docs/notes.md`, changed: NOW - 3 * HOUR, text: `---\ntitle: Notes\n---\n# Notes\n\n[Go to the end](#the-end) and see other/file.md.\n\n${"A line of text.\n\n".repeat(40)}## The end\n\nDone.` };
 export const mcp = [{ name: "claude.ai Calendar", status: "needs-auth", error: "", from: "claudeai", tools: 0 }, { name: "linear", status: "connected", error: "", from: "user", tools: 1 }, { name: "browser", status: "failed", error: "Could not start", from: "project", tools: 0 }, { name: "mail", status: "connected", error: "", from: "plugin", tools: 12 }];
