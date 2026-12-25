@@ -38,5 +38,5 @@ test("the page goes away in the middle of a send: the message goes out once, and
   host.close(); front.close();
 });
 test("what you wrote after the message stays", () => {
-  assert.deepEqual([rest("Fix it. And test", "Fix it."), rest("Fix it.\n\nnext", "Fix it."), rest("Fix it.", "Fix it."), rest("Fix all", "Fix it."), rest('Fix it.\n@"/a b/c.txt"\nmore', "Fix it.", ["/a b/c.txt"])], ["And test", "next", "", "Fix all", "more"]);
+  assert.deepEqual([rest("Fix it. And test", "Fix it."), rest("Fix it.\n\nnext", "Fix it."), rest("Fix it.", "Fix it."), rest("Fix all", "Fix it.")], ["And test", "next", "", "Fix all"]);
 });

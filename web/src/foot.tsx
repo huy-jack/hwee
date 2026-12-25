@@ -8,6 +8,7 @@ import { EffortPick, MessageBox, ModelPick, ModePick, useModels } from "./compos
 import { draftOf, Editing, savedEdit, sendEdit, type Sent } from "./edit.tsx";
 import { Icon } from "./icons.tsx";
 import { isNear, toBottom } from "./layout.tsx";
+import { filesOf } from "./kept.ts";
 import { modelName, store } from "./lib.ts";
 import { contextPanel } from "./panels.tsx";
 import { giveBack } from "./prompt.tsx";
@@ -17,7 +18,7 @@ import type { Meter } from "./types.ts";
 
 /** Under the conversation: what waits for you, then the message box. */
 export function Foot() {
-  const v = get().view!, [open, setOpen] = useState(() => Boolean(store.get(draftOf(v.id), "")));
+  const v = get().view!, [open, setOpen] = useState(() => Boolean(store.get(draftOf(v.id), "") || filesOf(draftOf(v.id)).length));
   const halted = useView((v) => v.halted), pending = useView((v) => v.pending), control = useView((v) => v.session?.control), also = useApp((x) => x.sessions.find((s) => s.id === v.id)?.also);
   const place = (yes: boolean) => { if (yes === open) return; const near = isNear(); flushSync(() => setOpen(yes)); if (near) toBottom(); };
   return <div id="foot" className={open ? "open" : undefined}>
@@ -41,7 +42,7 @@ function Message({ place, full }: { place: (open: boolean) => void; full: boolea
   const mode = useChoice("mode"), model = useChoice("model"), effort = useChoice("effort"), models = useModels(model.value, full ? cwd : null); // asking for them starts Claude Code
   const pickMode = (m: string) => { store.set("mode", m); if (full) void mode.pick(m); else setView({ mode: m }); };
   const submit = () => attempt(form.current!.querySelector<HTMLButtonElement>("[type=submit]"), async () => {
-    const { profile } = get(), { value: text } = boxes.session!.text, files = [...v.files], draft = draftOf(v.id), what = outgoing(text, files), message = { profile, mode: mode.value, ...what };
+    const { profile } = get(), { value: text } = boxes.session!.text, draft = draftOf(v.id), files = [...filesOf(draft)], what = outgoing(text, files), message = { profile, mode: mode.value, ...what };
     if (edit) return sendEdit(v, edit, message, text, files);
     await sendOnce(draft, `/api/sessions/${v.id}/message`, message, what);
     wentOut(draft, text, files);
@@ -54,7 +55,7 @@ function Message({ place, full }: { place: (open: boolean) => void; full: boolea
     giveBack(v, back);
     if (back.length) toast(`Stopped. Your waiting ${back.length > 1 ? "messages are" : "message is"} back in the message box${savedEdit(v.id) ? " after this edit" : ""}.`);
   });
-  return <>{edit && <Editing uuid={edit} />}<MessageBox name="session" draft={() => draftOf(v.id)} placeholder={!full ? "Continue this session" : busy ? "Write the next message" : "Message Claude"} hint={hint} label="Message, / for commands, @ for files, ! for a shell command" where={() => [cwd]} files={v.files} fit={`${busy} ${full} ${cwd} ${edit}`} saved
+  return <>{edit && <Editing uuid={edit} />}<MessageBox name="session" draft={() => draftOf(v.id)} placeholder={!full ? "Continue this session" : busy ? "Write the next message" : "Message Claude"} hint={hint} label="Message, / for commands, @ for files, ! for a shell command" where={() => [cwd]} fit={`${busy} ${full} ${cwd} ${edit}`} saved
     onFocus={() => place(true)} shrink={() => { if (boxes.session?.isEmpty()) place(false); }} submit={submit}
     mode={{ ...mode, pick: pickMode }} earlier={async () => (await call<{ prompts: string[] }>(`/api/sessions/${v.id}/prompts?profile=${get().profile}`)).prompts}
     picks={<>

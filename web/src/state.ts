@@ -25,7 +25,7 @@ export type View = {
   /** The ticket it works on. Undefined: not asked yet. Null: the server did not say. */ ticket: TicketLook | null | undefined;
   /** What it made. Undefined: not asked yet. Null: the server did not say. */ results: Results | null | undefined;
   /** Comments on changed lines that are not sent yet. */ remarks: Remark[];
-  /** The message box fills this list itself. */ files: Attached[];
+ 
   /** The message that you change now: its uuid, or empty. */ edit: string; /** The session service can do that. An older one goes on through an update. */ edits: boolean;
 };
 /** `before` is the place in the saved file. `head`: items on the screen from before that place, so they are not shown twice. */

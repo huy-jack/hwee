@@ -37,7 +37,6 @@ addEventListener("keydown", (e) => {
     done();
     const to = pickables()[Number(e.code.at(-1)) - 1];
     if (!to || e.repeat) return;
-    if (boxes.session?.isBusy() || boxes.reply?.isBusy()) return toast("Send or remove the file first. It does not stay when you leave.");
     return $("a", to)!.click();
   }
   if (e.altKey) return;

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { attempt, call, exists, loadSaved } from "./api.ts";
 import { boxes, write } from "./boxes.ts";
 import { asFile, asPhoto, bringPhotos, join, photosOf, savedEdit, setAside, startEdit, whole, wordsOf, type Sent } from "./edit.tsx";
+import { filesChanged, filesOf } from "./kept.ts";
 import { fine } from "./lib.ts";
 import { apart, type UserBlock } from "./log.ts";
 import { Painted } from "./painter.tsx";
@@ -17,8 +18,7 @@ export function giveBack(v: View, sent: Sent[], here = false) {
   const box = boxes.session;
   if (!isCurrent(v) || !box || (savedEdit(v.id) && !here)) return setAside(v.id, sent);
   const parts = sent.map((s) => apart(s.text)), text = join([...parts.map((p) => p.text), box.text.value]);
-  v.files.push(...parts.flatMap((p) => p.files).map(asFile), ...sent.flatMap((s) => s.photos).map(asPhoto));
-  box.redraw();
+  filesOf(box.draft).push(...parts.flatMap((p) => p.files).map(asFile), ...sent.flatMap((s) => s.photos).map(asPhoto)); filesChanged(box.draft);
   if (fine()) return write(box, text);
   box.text.value = text; box.changed(); // on a phone the focus would open the keyboard over the conversation
 }

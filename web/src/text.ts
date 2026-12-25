@@ -95,10 +95,5 @@ export function firstNew<T extends { kind: string; at?: number }>(blocks: T[], r
   return first;
 }
 
-/** What you wrote after the part that went out. When you changed that part, all of it stays. `paths`: an edit writes the files of the message under it. */
-export function rest(now: string, sent: string, paths: string[] = []): string {
-  if (!now.startsWith(sent)) return now;
-  let left = now.slice(sent.length).trimStart();
-  for (const p of paths) if (left.startsWith(`@"${p}"`)) left = left.slice(p.length + 3).trimStart();
-  return left;
-}
+/** What you wrote after the part that went out. When you changed that part, all of it stays. */
+export const rest = (now: string, sent: string): string => (now.startsWith(sent) ? now.slice(sent.length).trimStart() : now);

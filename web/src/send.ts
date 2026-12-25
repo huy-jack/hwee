@@ -1,5 +1,6 @@
 import { call } from "./api.ts";
 import { boxes } from "./boxes.ts";
+import { filesChanged, filesOf } from "./kept.ts";
 import { store } from "./lib.ts";
 import type { Attached } from "./state.ts";
 import { rest } from "./text.ts";
@@ -35,7 +36,9 @@ export async function sendOnce<T>(draft: string, path: string, body: object, wha
 
 /** It went out, so it leaves its box. What you wrote or added since then stays, also when you are not there any more. */
 export function wentOut(draft: string, text: string, files: Attached[]) {
-  const there = Object.values(boxes).filter((b) => b?.draft === draft);
-  for (const b of there) b!.took(text, files);
-  if (!there.length) store.set(draft, rest(store.get(draft, ""), text, files.flatMap((f) => f.path ?? [])));
+  const there = Object.values(boxes).filter((b) => b?.draft === draft), list = filesOf(draft);
+  for (const f of files) if (list.includes(f)) list.splice(list.indexOf(f), 1);
+  for (const b of there) b!.took(text);
+  if (!there.length) store.set(draft, rest(store.get(draft, ""), text));
+  if (files.length) filesChanged(draft);
 }

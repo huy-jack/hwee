@@ -5,11 +5,12 @@ import { askLine, askPanel, HaltedButtons } from "./asks.tsx";
 import { boxes } from "./boxes.ts";
 import { MessageBox } from "./compose.tsx";
 import { Icon } from "./icons.tsx";
+import { filesOf } from "./kept.ts";
 import { $, ago, joined, shortPath, store } from "./lib.ts";
 import { allPanel } from "./panels.tsx";
 import { focusHome, pickables } from "./route.ts";
 import { sendOnce, wentOut } from "./send.ts";
-import { get, isNew, isOpen, isPinned, place, pullsIn, set, setNow, toast, useApp, type Attached, type Pull } from "./state.ts";
+import { get, isNew, isOpen, isPinned, place, pullsIn, set, setNow, toast, useApp, type Pull } from "./state.ts";
 import type { Ask, Option, Session } from "./types.ts";
 import { Choice, confirmDialog, panel, Soft, useMedia } from "./ui.tsx";
 
@@ -160,12 +161,12 @@ export function answerOrReply(id: string) {
   else if (s) openReply(id);
 }
 function Reply({ first }: { first: Session }) {
-  const { id, profile, title } = first, draft = `draft:${id}`, found = useApp((x) => x.sessions.find((y) => y.id === id)), last = useRef(first), files = useRef<Attached[]>([]), send = useRef<HTMLButtonElement>(null);
+  const { id, profile, title } = first, draft = `draft:${id}`, found = useApp((x) => x.sessions.find((y) => y.id === id)), last = useRef(first), send = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { if (found) last.current = found; });
   const now = found ?? last.current, busy = now.status === "busy";
   const note = { background: busy ? "It works in the background now. A reply stops that work first." : "It runs in the background. Your reply opens it in Hwee first.", resume: "It is stopped. Your reply starts it again.", full: busy ? "Claude is working. It reads your reply next." : "", view: "" }[now.control];
   const deliver = () => attempt(send.current, async () => {
-    const { value: text } = boxes.reply!.text, sent = [...files.current], mode = store.get("mode", "default"), what = outgoing(text, sent);
+    const { value: text } = boxes.reply!.text, sent = [...filesOf(draft)], mode = store.get("mode", "default"), what = outgoing(text, sent);
     try {
       if ((get().sessions.find((x) => x.id === id) ?? now).control === "background") await call(`/api/sessions/${id}/takeover`, { profile, mode });
       await sendOnce(draft, `/api/sessions/${id}/message`, { profile, mode, ...what }, what);
@@ -175,6 +176,6 @@ function Reply({ first }: { first: Session }) {
   });
   const submit = () => { if (now.control === "background" && busy) confirmDialog("Stop its work and reply?", `"${title}" is working in the background. Your reply stops that work, then continues the same conversation here.`, "Stop and reply", deliver); else void deliver(); };
   return <section className="reply" aria-label="Reply"><p>Reply to <b>{title}</b><small>{note}</small></p>
-    <MessageBox name="reply" draft={() => draft} placeholder="Write your reply" label={`Reply to ${title}`} where={() => [first.cwd]} files={files.current} fit={0} saved submit={submit}
+    <MessageBox name="reply" draft={() => draft} placeholder="Write your reply" label={`Reply to ${title}`} where={() => [first.cwd]} fit={0} saved submit={submit}
       act={() => <span className="act"><button className="mini" type="button" onClick={closeReply}>Cancel</button><button ref={send} className="send" type="submit" aria-label="Send reply" title="Send reply"><Icon name="up" /></button></span>} /></section>;
 }

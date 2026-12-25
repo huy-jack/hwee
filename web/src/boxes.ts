@@ -1,5 +1,3 @@
-import type { Attached } from "./state.ts";
-
 /** The message boxes on the page, for code outside them: the keys, pasted files, and buttons that write in a box. */
 export type Later = { name: string; photo: boolean; file: () => Promise<File> };
 export type Box = {
@@ -10,7 +8,7 @@ export type Box = {
   isEmpty: () => boolean;
   /** Files are in it. */ isBusy: () => boolean;
   /** No text and no files. */ clear: () => void;
-  /** This went out: it goes, and what you wrote or added since then stays. */ took: (text: string, files: Attached[]) => void;
+  /** This text went out: it goes, and what you wrote since then stays. */ took: (text: string) => void;
   /** The name under which the browser keeps its text. */ draft: string;
   /** After you changed its list of files. */ redraw: () => void;
   /** Fits the height again. */ grow: () => void;

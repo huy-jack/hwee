@@ -1,6 +1,6 @@
 import { call, readChanges, refreshList } from "./api.ts";
 import { boxes } from "./boxes.ts";
-import { filesFor, goOnEditing, savedEdit } from "./edit.tsx";
+import { goOnEditing, savedEdit } from "./edit.tsx";
 import { isNear, keepPlace, toBottom, toFirstNew } from "./layout.tsx";
 import { dialog, fine, isLogin, store } from "./lib.ts";
 import { addItem, delivered, emptyLog, endSteps, joinEarlier, shellEnded, without } from "./log.ts";
@@ -174,5 +174,5 @@ function warnUsage() {
 }
 export const say = (text: string) => { const { view, profile } = get(); return call(`/api/sessions/${view!.id}/message`, { profile, mode: view!.mode, text }); };
 export function openView(id: string): Partial<ReturnType<typeof get>> {
-  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, branch: "", prs: null, ticket: undefined, results: undefined, remarks: savedRemarks(id), files: filesFor(id), edit: savedEdit(id), edits: false } };
+  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, branch: "", prs: null, ticket: undefined, results: undefined, remarks: savedRemarks(id), edit: savedEdit(id), edits: false } };
 }

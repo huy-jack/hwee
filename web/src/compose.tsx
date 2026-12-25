@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { attachment, attempt, getCatalog, isPhoto, MAX_PHOTOS } from "./api.ts";
 import { boxes, type Box, type Later } from "./boxes.ts";
 import { Icon } from "./icons.tsx";
+import { checkFiles, filesChanged, filesOf } from "./kept.ts";
 import { EFFORTS, fine, labelOf, SHORT_MODES, store, type Options } from "./lib.ts";
 import { Says, usePainter, Words } from "./painter.tsx";
 import { SavedRow } from "./saved.tsx";
@@ -19,7 +20,7 @@ import { useVoice } from "./voice.tsx";
 
 type Props = {
   /** Its place in `boxes`. */ name: keyof typeof boxes;
-  /** The name under which the browser keeps the text. It is another one as soon as you start an edit. */ draft: () => string; placeholder: string; /** A whole message, in grey while the box is empty. Tab puts it in the box. */ hint?: string; label: string; where: Where; files: Attached[];
+  /** The name under which the browser keeps the text. It is another one as soon as you start an edit. */ draft: () => string; placeholder: string; /** A whole message, in grey while the box is empty. Tab puts it in the box. */ hint?: string; label: string; where: Where;
   picks?: ReactNode; /** The buttons at the end. `shell`: the text is a "!" command. */ act: (shell: boolean) => ReactNode;
   below?: ReactNode; /** With the saved prompts above it. */ saved?: boolean;
   /** Another value makes the box fit its height again. */ fit: string | number;
@@ -32,8 +33,8 @@ type Props = {
  * The message box: menus and attachments above, the text, then its buttons.
  * The text area keeps its own text, so the keyboard, "undo" and writing in Vietnamese work as in any other. This only follows it.
  */
-export function MessageBox({ name, draft, placeholder, hint, label, where, files, picks, act, below, saved, fit, onFocus, shrink, submit, chosen, mode, earlier }: Props) {
-  const text = useRef<HTMLTextAreaElement>(null), form = useRef<HTMLFormElement>(null), [value, setValue] = useState(() => store.get(draft(), "")), [filesTurn, setFilesTurn] = useState(0);
+export function MessageBox({ name, draft, placeholder, hint, label, where, picks, act, below, saved, fit, onFocus, shrink, submit, chosen, mode, earlier }: Props) {
+  const files = filesOf(draft()), text = useRef<HTMLTextAreaElement>(null), form = useRef<HTMLFormElement>(null), [value, setValue] = useState(() => store.get(draft(), "")), [filesTurn, setFilesTurn] = useState(0);
   const onText = (now: string) => { store.set(draft(), now); if (!now) forget(draft()); };
   const changed = () => { const now = text.current!.value; onText(now); flushSync(() => setValue(now)); void suggest.look(); };
   const suggest = useSuggest(text, where, () => changed()), painter = usePainter(text, where, () => files.length > 0);
@@ -66,22 +67,23 @@ export function MessageBox({ name, draft, placeholder, hint, label, where, files
   const redraw = () => { if (text.current) flushSync(() => setFilesTurn(newKey())); };
   const take = (list: File[]) => void bring(list.map((f) => ({ name: f.name || "photo", photo: isPhoto(f), file: async () => f })));
   const bring = (list: Later[]) => Promise.all(list.map(({ name, photo, file }) => attempt(null, async () => {
+    const to = draft(), files = filesOf(to), show = () => filesChanged(to); // you can go to another box while it loads
     if (photo && files.filter((f) => f.photo).length >= MAX_PHOTOS) throw new Error(`Send at most ${MAX_PHOTOS} photos at once.`);
     const f: Attached = { id: newKey(), name, busy: true, photo }, drop = () => { if (files.includes(f)) files.splice(files.indexOf(f), 1); };
-    files.push(f); redraw();
-    try { Object.assign(f, await attachment(await file()), { busy: false }); f.photo = Boolean(f.data); } catch (e) { drop(); throw e; } finally { redraw(); }
+    files.push(f); show();
+    try { Object.assign(f, await attachment(await file()), { busy: false }); f.photo = Boolean(f.data); } catch (e) { drop(); throw e; } finally { show(); }
   })));
 
   const own = useRef<Box>(null);
   useLayoutEffect(() => { text.current!.value = value; }, []);
-  const took: Box["took"] = (sent, gone) => {
+  useEffect(() => checkFiles(draft()), []);
+  const took: Box["took"] = (sent) => {
     askMoved(); // a second press of the keys that sent it must not answer a request
     const t = text.current!;
-    for (const f of gone) if (files.includes(f)) files.splice(files.indexOf(f), 1);
     t.setRangeText("", 0, t.value.length - rest(t.value, sent).length, "preserve"); onText(t.value);
-    flushSync(() => { setValue(t.value); setFilesTurn(newKey()); });
+    flushSync(() => setValue(t.value));
   };
-  useLayoutEffect(() => { own.current = { get draft() { return draft(); }, text: text.current!, take, bring, changed, redraw, grow, shrink, hold, hush: voice.drop, isEmpty: () => !text.current!.value && !files.length, isBusy: () => files.length > 0, took, clear: () => { askMoved(); files.length = 0; text.current!.value = ""; onText(""); flushSync(() => { setValue(""); setFilesTurn(newKey()); }); } }; boxes[name] = own.current; });
+  useLayoutEffect(() => { own.current = { get draft() { return draft(); }, text: text.current!, take, bring, changed, redraw, grow, shrink, hold, hush: voice.drop, isEmpty: () => !text.current!.value && !filesOf(draft()).length, isBusy: () => filesOf(draft()).length > 0, took, clear: () => { askMoved(); text.current!.value = ""; onText(""); filesOf(draft()).length = 0; flushSync(() => setValue("")); filesChanged(draft()); } }; boxes[name] = own.current; });
   useLayoutEffect(() => () => { if (boxes[name] === own.current) boxes[name] = null; }, [name]);
   useLayoutEffect(grow, [value, filesTurn, fit, talking]);
 
@@ -116,7 +118,7 @@ export function MessageBox({ name, draft, placeholder, hint, label, where, files
     {saved && !talking && <SavedRow write={put} />}
     <div className={painter.kind === "cmd" ? "frame cmd" : "frame"}>
       <div className="box">
-        <Tray files={files} remove={(f) => { files.splice(files.indexOf(f), 1); redraw(); }} />
+        <Tray files={files} remove={(f) => { files.splice(files.indexOf(f), 1); filesChanged(draft()); }} />
         <Words of={painter}>
           <textarea ref={text} name="text" rows={1} className={shell ? "mono" : undefined} placeholder={offer || placeholder} aria-label={label} aria-activedescendant={chosen}
             onInput={changed} onKeyDown={onKeyDown} onKeyUp={(e) => { if (e.key === "Escape") painter.draw(true); }} onFocus={onFocus} onBlur={() => { keepCursor(); painter.draw(); }} onScroll={(e) => { painter.paint.current!.scrollTop = e.currentTarget.scrollTop; }} />

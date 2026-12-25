@@ -1,6 +1,7 @@
 import { connect, disconnect, openView } from "./live.ts";
 import { refreshList, switchProfile } from "./api.ts";
 import { boxes } from "./boxes.ts";
+import { filesOf, loadFiles } from "./kept.ts";
 import { closeReview, placePage } from "./layout.tsx";
 import { arrived } from "./motion.ts";
 import { dialog, fine, isLogin, shortPath, store } from "./lib.ts";
@@ -42,7 +43,7 @@ export const knownFolders = (p: Profile) => [...new Set([firstFolder(p), ...get(
 function openHome() {
   const { profile, home, homeVisit } = get(), start = startWith(profile), key = JSON.stringify([profile, start]);
   if (home && (home.key === key || (home.profile === profile && boxes.home?.isBusy()))) return { homeVisit: homeVisit + 1 }; // files you added stay
-  return { home: { id: newKey(), key, profile, start, known: [...new Set([start.folder, ...knownFolders(profile)].filter(Boolean))] }, homeOpen: Boolean(store.get(`draft:new:${profile}`, "")), homeVisit: homeVisit + 1 };
+  return { home: { id: newKey(), key, profile, start, known: [...new Set([start.folder, ...knownFolders(profile)].filter(Boolean))] }, homeOpen: Boolean(store.get(`draft:new:${profile}`, "") || filesOf(`draft:new:${profile}`).length), homeVisit: homeVisit + 1 };
 }
 /** Not on a phone: there it would open the keyboard. */
 export function focusHome() { if (!get().view && fine() && !dialog().open) boxes.home?.text.focus({ preventScroll: true }); }
@@ -57,4 +58,4 @@ export function openNew() {
   if (location.hash !== "#/") { history.pushState(null, "", "#/"); route(); }
   boxes.home?.text.focus();
 }
-export const start = () => refreshList().then(route);
+export const start = () => Promise.all([refreshList(), Promise.race([loadFiles(), new Promise((r) => setTimeout(r, 1_000))])]).then(route);

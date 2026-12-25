@@ -1498,4 +1498,19 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     const before = posts(message).length; await t.key("Escape"); await t.page.locator(`${row(ID.idle)} button[title="Reply"]`).click({ force: true }); const reply = ".reply textarea"; t.fx.hold = /POST .*\/message/; await t.page.locator(reply).fill("Yes."); await enter(reply); await enter(reply);
     await t.page.locator(reply).focus(); await t.page.keyboard.press("End"); await t.page.keyboard.type(" Go on"); t.fx.release(); await t.settle(400); t.check(posts(message).length === before + 1, "one reply"); t.check(await text(reply) === "Go on", `the reply box stays with the rest: "${await text(reply)}"`); await t.snap("reply-rest");
   },
+  /** Files in a message box stay as its text does: when you leave, when the page loads again, and in each box. */
+  async filesStay(t) {
+    const tray = (where = "#foot") => t.page.locator(`${where} .photos button`), names = async (where?: string) => JSON.stringify(await tray(where).evaluateAll((all) => all.map((b) => b.getAttribute("title"))));
+    const photo = { name: "p.png", mimeType: "image/png", buffer: data.PNG }, note = { name: "a file.txt", mimeType: "text/plain", buffer: Buffer.from("x") }, add = async (where: string, ...files: typeof photo[]) => { await t.page.locator(`${where} input[type=file]`).setInputFiles(files); await t.page.locator(`${where} .photos button`).nth(files.length - 1).waitFor(); await t.settle(300); };
+    const reload = async () => { await t.page.reload(); await t.settle(400); }, send = async () => { await t.page.locator(box).evaluate((b: HTMLTextAreaElement) => b.form!.requestSubmit()); await t.settle(300); };
+    t.fx.on.set("GET /api/exists", { found: true });
+    await t.go(session(ID.idle)); await t.page.locator(box).fill("Look at these"); await add("#foot", photo, note); t.check(await names() === '["p.png","a file.txt"]', `both are there: ${await names()}`);
+    await reload(); t.check(await names() === '["p.png","a file.txt"]', `after a reload: ${await names()}`); await t.snap("after-reload");
+    await t.go(session(ID.prs)); t.check(await tray().count() === 0, "another session has its own box"); await t.go(session(ID.idle)); t.check(await tray().count() === 2, "you come back to them");
+    await send(); const out = t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${ID.idle}/message`)); t.check(out.length === 1 && out[0].includes("a file.txt") && out[0].includes('"photos":[{"data":"'), "they go out with the message"); await reload(); t.check(await tray().count() === 0 && await t.page.locator(box).inputValue() === "", "and are gone after it");
+    // One was deleted on the server in the meantime. An edit has files of its own.
+    await add("#foot", photo, note); t.fx.on.set("GET /api/exists", { found: false }); await reload(); t.check(await names() === '["p.png"]', `a deleted file goes, a photo stays: ${await names()}`); await t.snap("one-deleted"); await quiet(t);
+    await tray().first().click(); await reload(); t.check(await tray().count() === 0, "a file you removed does not come back"); await quiet(t);
+    await t.go("#/"); await add("#compose", photo); await reload(); t.check(await names("#compose") === '["p.png"]', "also for a new session"); await t.snap("home");
+  },
 };
