@@ -10,7 +10,7 @@ import { endHelpers } from "./src/connect.ts";
 import { earlier, promptAt } from "./src/earlier.ts";
 import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
 import { lookFolder } from "./src/folders.ts";
-import { funnelNow, isHttps, isPublic } from "./src/gate.ts";
+import { isHttps, isPublic } from "./src/gate.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
 import { closeUnused, forward, openSessions, relay, wholeBody } from "./src/link.ts";
@@ -19,15 +19,16 @@ import { isKey, once } from "./src/once.ts";
 import { withAsking } from "./src/asking.ts";
 import { listAll, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
-import { cookieOf, deviceName, endLogins, logins, startLogin, whoIs, type Login } from "./src/logins.ts";
+import { cookieOf, deviceName, endLogins, isApp, logins, startLogin, whoIs, type Login } from "./src/logins.ts";
 import { clearedIn, doneIn, pins, setDone, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
+import { askLink, closeLink, endLink, newLink, shownLink, useLink } from "./src/phone-link.ts";
 import { addPasskey, askLogin, askNew, hasPasskey, passkeys, removePasskey, siteOf, usePasskey } from "./src/passkeys.ts";
 import { findProfile, gitTop, HOME, profileIds, profiles, wrongFolder } from "./src/profile.ts";
 import { checkProfile, details, removeProfile, saveProfile, shown } from "./src/profiles.ts";
 import { prLink } from "./src/prlinks.ts";
 import { addPrompt, removePrompt, savedPrompts } from "./src/prompts.ts";
 import { readPullFiles, readPulls, withPulls } from "./src/pulls.ts";
-import { addDevice, findDevice, keepDevicesOf, parseDevice, publicKey, removeDevice, removeDevicesOf, send, tellInvited, watch } from "./src/push.ts";
+import { addDevice, deviceOf, ENDS_SOON, findDevice, hearing, keepDevicesOf, parseDevice, publicKey, removeDevice, removeDevicesOf, send, tellAdded, tellEnds, tellInvited, watch } from "./src/push.ts";
 import { describe } from "./src/sessions.ts";
 import { change, settings } from "./src/settings.ts";
 import { BUILD } from "./src/part.ts";
@@ -43,6 +44,7 @@ import { isSpeakerAwake, speak, wakeSpeaker } from "./src/speak.ts";
 import { LANGS, MAX_SENTENCE, type Lang } from "./src/speaker.ts";
 import { summarize } from "./src/summary.ts";
 import { hear, isAwake, NO_MODEL, readSound, wake } from "./src/voice.ts";
+import { askTailscale, funnelNow, opens } from "./src/tailscale.ts";
 import { voiceFiles, type Voice } from "./src/voices.ts";
 import { readChanges, readDiff, readPrFile, trace } from "./src/work.ts";
 
@@ -82,12 +84,31 @@ function logIn(req: IncomingMessage, res: ServerResponse, key?: string): void {
   res.setHeader("set-cookie", cookieOf(secret, https));
 }
 /** The password works only here and through Tailscale. On the open internet everybody could try it. */
-const NOT_PUBLIC: Record<string, string> = { "/api/login": "log in with the password", "/api/password": "change the password", "/api/passkeys/new": "add a passkey", "/api/passkeys/add": "add a passkey", "/api/invite/new": "invite a person" };
+const NOT_PUBLIC: Record<string, string> = { "/api/login": "log in with the password", "/api/password": "change the password", "/api/passkeys/new": "add a passkey", "/api/passkeys/add": "add a passkey", "/api/invite/new": "invite a person", "/api/phone/new": "add a device" };
 /** The address that a passkey is for. */
 function siteFor(req: IncomingMessage) {
   const site = siteOf(req.headers);
   if (!site) throw new HttpError(409, "A passkey needs the https:// address of this computer.");
   return site;
+}
+/** If this computer can open its own address. Looked at beside the answers, so nothing waits for it. `at` is when. */
+let tried: { address: string; at: number; ok: boolean | null; busy: boolean } = { address: "", at: 0, ok: null, busy: false };
+function tryAddress(address: string): { ok: boolean | null; at: number } {
+  if (tried.address !== address) tried = { address, at: 0, ok: null, busy: false };
+  const one = tried;
+  if (address && !one.busy && Date.now() - one.at > (one.ok ? 60_000 : 4_000)) { one.busy = true; void opens(address).then((ok) => { one.ok = ok; one.at = Date.now(); one.busy = false; }); }
+  return { ok: one.ok, at: one.at };
+}
+/** Everything for Settings, Phone and devices, and for the steps to add one. */
+async function phoneState(me: Login, open: boolean) {
+  const now = await askTailscale(PORT), { command: _, config: __, ...tailscale } = now, hears = hearing(), all = logins(), keys = passkeys(), link = shownLink();
+  const came = link?.came && { name: link.came.name, app: all.some((l) => l.key === link.came!.key && isApp(l.name)), hears: all.some((l) => l.key === link.came!.key && hears.has(l.id)) };
+  return {
+    // The app of Windows has names that a Linux in WSL does not know, so a try from here says nothing.
+    tailscale: { ...tailscale, soon: now.ends !== null && now.ends - Date.now() < ENDS_SOON }, tried: now.app === "windows" ? { ok: null, at: 0 } : tryAddress(now.address), open,
+    link: link && { made: link.made, left: link.left, came },
+    devices: all.map((l) => ({ id: l.id, name: l.name, here: l.id === me.id, passkey: keys.some((k) => k.id === l.key), hears: hears.has(l.id), seen: l.seen })),
+  };
 }
 /** The wrong tries of the login screen and of "Change password" count together. */
 function checkPassword(value: unknown): void {
@@ -367,6 +388,13 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     }
     // Also at the public address: it only takes something away, and you can be out when you see that the link went to the wrong person.
     case "/api/invite/cancel": cancelInvite(); return json(res, 200, {});
+    case "/api/phone/new": {
+      // Not from the address of this page: you add a phone on the computer, and there that is http://127.0.0.1.
+      const { address } = await askTailscale(PORT, { fresh: true });
+      if (!address) throw new HttpError(409, "No https:// address leads to Hwee yet. Run hwee phone on this computer first.");
+      return json(res, 200, newLink(address, me.id));
+    }
+    case "/api/phone/cancel": endLink(); return json(res, 200, {});
     case "/api/push/on": {
       const device = parseDevice(body);
       if (!device) throw new HttpError(400, "This browser sent a bad subscription.");
@@ -387,7 +415,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     }
     case "/api/push/off": removeDevice(body.endpoint); return json(res, 200, {});
     case "/api/push/test": {
-      const device = findDevice(body.endpoint);
+      const device = body.login === undefined ? findDevice(body.endpoint) : deviceOf(body.login);
       if (!device) throw new HttpError(409, "Notifications are off on this device.");
       const problem = await send(device, { title: "Test notification", body: "Notifications work on this device.", tag: "test", url: "/" });
       if (problem) throw new HttpError(502, problem);
@@ -442,8 +470,16 @@ const server = createServer(async (req, res) => {
     }
     if (at === "POST /api/passkey/ask") return json(res, 200, await askLogin(siteFor(req)));
     if (at === "POST /api/passkey/login") {
-      const site = siteFor(req), key = await usePasskey(site, (await readBody(req, 20_000))?.answer);
+      const site = siteFor(req), body = await readBody(req, 20_000), key = await usePasskey(site, body?.answer);
       logIn(req, res, key);
+      if (body.token !== undefined) closeLink(site, body.token, key, req.headers["user-agent"]);
+      return json(res, 200, {});
+    }
+    // The two that a new device of yours can use, without a login.
+    if (at === "POST /api/phone/ask") { const site = siteFor(req); return json(res, 200, await askLink(site, (await readBody(req, 20_000))?.token)); }
+    if (at === "POST /api/phone/add") {
+      const site = siteFor(req), body = await readBody(req, 20_000), { key, name } = await useLink(site, body?.token, body?.answer, req.headers["user-agent"]);
+      logIn(req, res, key); void tellAdded(name);
       return json(res, 200, {});
     }
     // The two that a person with an invite link can use, without a login.
@@ -463,6 +499,7 @@ const server = createServer(async (req, res) => {
         passkeys: keys.map(({ id, name, invited = false, made, used, site: at }) => ({ id, name, invited, made, used, site: at === site?.name ? "" : at })), open, can: Boolean(site) && !open, invite: shownInvite(),
       });
     }
+    if (at === "GET /api/phone") return json(res, 200, await phoneState(me, open));
     await api(req, res, url, me);
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 500;
@@ -489,6 +526,9 @@ setInterval(() => void closeQuiet().catch(() => {}), 60_000);
 await startHealth(); // before the first message can ask for a new session
 void watch();
 watchUpdates();
+/** Only when a device comes in that way. */
+const lookEnds = () => void askTailscale(PORT).then((t) => (t.address ? tellEnds(t.ends) : undefined)).catch((e: Error) => console.error(`Tailscale: ${e.message}`));
+lookEnds(); setInterval(lookEnds, 3_600_000);
 setInterval(() => { if (settings().idleHours) closeUnused(settings().idleHours).catch((e: Error) => console.error(`Unused sessions: ${e.message}`)); }, Number(process.env.DASHBOARD_IDLE_POLL_MS ?? 60_000));
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
   endHelpers();

@@ -79,10 +79,23 @@ export async function send(device: Device, note: Note): Promise<string> {
   }
 }
 
+const tellAll = async (note: Note) => void await Promise.all((saved?.devices ?? []).map((d) => send(d, note)));
 /** Somebody can come in now, so every device hears it, also in quiet hours and also with everything else off. */
-export async function tellInvited(name: string): Promise<void> {
-  const note = { title: `${name} added a passkey`, body: "They used your invite link and can log in now. Is that not right? Remove the passkey in Settings, Security.", tag: "invite", url: "/#/settings/security" };
-  await Promise.all((saved?.devices ?? []).map((d) => send(d, note)));
+export const tellInvited = (name: string): Promise<void> => tellAll({ title: `${name} added a passkey`, body: "They used your invite link and can log in now. Is that not right? Remove the passkey in Settings, Security.", tag: "invite", url: "/#/settings/security" });
+export const tellAdded = (name: string): Promise<void> => tellAll({ title: `New device: ${name}`, body: "It used the code from your computer and is logged in now. Was that not you? Log it out in Settings, Security, and remove its passkey.", tag: "device", url: "/#/settings/security" });
+/** The logins whose device gets notifications. */
+export const hearing = (): Set<string> => new Set((saved?.devices ?? []).flatMap((d) => (d.login ? [d.login] : [])));
+export const deviceOf = (login: unknown): Device | undefined => (typeof login === "string" && login ? saved?.devices.find((d) => d.login === login) : undefined);
+
+const DAY = 86_400_000;
+/** When the page and a notification begin to say that the Tailscale login of this computer ends. */
+export const ENDS_SOON = 14 * DAY, ENDS_NEAR = 7 * DAY;
+/** Once for each end. A phone that hears it too late cannot open Hwee any more. In quiet hours it waits: this has days. */
+export async function tellEnds(ends: number | null, now = Date.now(), quiet = isQuiet(settings().quiet)): Promise<void> {
+  if (!ends || quiet || ends - now > ENDS_NEAR || ends < now || !saved?.devices.length || readState<{ ends: number }>("told-tailscale.json", { ends: 0 }).ends === ends) return;
+  writeState("told-tailscale.json", { ends });
+  const days = Math.max(1, Math.round((ends - now) / DAY));
+  await tellAll({ title: `In ${days} ${days === 1 ? "day" : "days"} your devices stop opening Hwee`, body: "The Tailscale login of your computer ends then. Open this to see how to keep it.", tag: "tailscale", url: "/#/settings/phone" });
 }
 
 const ASKS: Record<string, string> = { Bash: "Asks to run a command", Edit: "Asks to edit a file", Write: "Asks to write a file", ExitPlanMode: "Has a plan for you to approve", AskUserQuestion: "Has a question" };

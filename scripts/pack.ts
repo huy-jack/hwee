@@ -14,8 +14,8 @@ import { privateWords } from "./private.ts";
 const ROOT = join(import.meta.dirname, ".."), OUT = join(ROOT, "out"), STAGE = join(OUT, "package"), APP = join(STAGE, "app");
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")), lock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8")).packages;
 const tool = (name: string, ...args: string[]) => execFileSync(process.execPath, [join(ROOT, "node_modules", name), ...args], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
-/** The server needs only these. The rest of `dependencies` is inside the built page. */
-const SERVER = ["@anthropic-ai/claude-agent-sdk", "web-push", "sherpa-onnx-node", "@simplewebauthn/server"];
+/** The server and the command `hwee` need only these. The rest of `dependencies` is inside the built page, and `qr` is in both. */
+const SERVER = ["@anthropic-ai/claude-agent-sdk", "web-push", "sherpa-onnx-node", "@simplewebauthn/server", "qr"];
 
 rmSync(OUT, { recursive: true, force: true }); mkdirSync(APP, { recursive: true });
 tool("vite/bin/vite.js", "build", "--logLevel", "error");
@@ -41,7 +41,7 @@ writeFileSync(join(APP, "build.json"), JSON.stringify(build));
 
 /** What is built into the page keeps its licence. A package without a licence file is named with its licence. */
 function notices(): string {
-  const all = new Map<string, string>(), todo = Object.keys(pkg.dependencies).filter((d) => !SERVER.includes(d)).map((name) => ({ name, from: "" }));
+  const all = new Map<string, string>(), todo = Object.keys(pkg.dependencies).filter((d) => d === "qr" || !SERVER.includes(d)).map((name) => ({ name, from: "" }));
   for (let one; (one = todo.pop()); ) {
     let at = one.from, path = "";
     for (;;) { path = `${at ? `${at}/` : ""}node_modules/${one.name}`; if (lock[path] || !at) break; at = at.includes("/node_modules/") ? at.slice(0, at.lastIndexOf("/node_modules/")) : ""; }

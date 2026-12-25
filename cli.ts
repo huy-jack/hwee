@@ -6,15 +6,16 @@ import { arch, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs, promisify } from "node:util";
-import { funnelNow } from "./src/gate.ts";
 import { hashPassword, writeSecret } from "./src/login.ts";
 import { psNow } from "./src/holder.ts";
 import { BUILD, withNode } from "./src/part.ts";
+import { funnelOf } from "./src/gate.ts";
 import { gb } from "./src/health.ts";
 import { measureMac } from "./src/mac.ts";
 import { DIR, HOME, LINUX, OS } from "./src/paths.ts";
 import { clearWork, foundRelease, HOMEDIR, isAlive, lastJob, prepare, renewCommand, runNew, saveJob, STOPS_SESSIONS, UPDATE_UNIT, usedBy, wasBad, WENT_BACK, type Job, type Live } from "./src/job.ts";
 import { FILE, foundDirs, NORMAL_DIR, profileIds, profiles } from "./src/profile.ts";
+import { setUpPhone } from "./src/phone.ts";
 import { checkProfile, loginCommand, saveProfile } from "./src/profiles.ts";
 import { isHigher, urlOf as releaseUrl } from "./src/release.ts";
 import { claudeBin } from "./src/sessions.ts";
@@ -23,6 +24,7 @@ import { LINK, socketAt } from "./src/socket.ts";
 import { readState, writeState } from "./src/state.ts";
 import { NAME, PAGE, RECORDER, SESSIONS, SLICE, units } from "./src/units.ts";
 import { speakerFiles } from "./src/speaker.ts";
+import { askTailscale } from "./src/tailscale.ts";
 import { askedVoices, getVoices, MODEL_KEYS } from "./src/voice-get.ts";
 import { VOICE_KEYS, voiceFiles } from "./src/voices.ts";
 
@@ -34,6 +36,7 @@ const HELP = `hwee: your Claude Code sessions on one page
   hwee start       Run in this terminal (Ctrl+C stops it)
   hwee status      Say if it runs, and where
   hwee doctor      Check everything it needs
+  hwee phone       Use Hwee on your phone: sets up Tailscale and shows a code to scan
   hwee password    Set a new password
   hwee voice       Load the speech models: to talk, and to hear a summary (0.7 GB)
 ${LINUX ? `  hwee update      Put the version of this command live
@@ -42,6 +45,8 @@ ${LINUX ? `  hwee update      Put the version of this command live
   init and start:  --host <address>  --port <number>
   init:            --yes   use the normal answers; the password comes from standard input
   start:           --older   also when your last update from the page is newer than this command
+  phone:           --public    no app on the phone, but everybody can open the login page
+                   --private   only your own devices can open it
   voice:           v3 or small (to talk) or speak (to hear), for one of the models${LINUX ? `
   update:          --sessions   also when open sessions stop for a moment
                    --older      also to an older version than the one that runs` : ""}`;
@@ -62,7 +67,7 @@ const hasSystemd = () => LINUX && works("systemctl", ["--user", "show", "-p", "V
 const isActive = (unit: string) => works("systemctl", ["--user", "-q", "is-active", unit]);
 
 const { positionals: [does = "help", ...rest], values: flags } = (() => {
-  try { return parseArgs({ allowPositionals: true, options: { host: { type: "string" }, port: { type: "string" }, yes: { type: "boolean" }, sessions: { type: "boolean" }, older: { type: "boolean" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" } } }); }
+  try { return parseArgs({ allowPositionals: true, options: { host: { type: "string" }, port: { type: "string" }, yes: { type: "boolean" }, sessions: { type: "boolean" }, older: { type: "boolean" }, public: { type: "boolean" }, private: { type: "boolean" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" } } }); }
   catch (e) { console.error(`${(e as Error).message}\n\n${HELP}`); process.exit(2); }
 })();
 
@@ -129,9 +134,15 @@ async function doctor(): Promise<boolean> {
   check(Boolean(bin), `Claude Code: ${bin}`, "Claude Code was not found. Install it: https://claude.com/claude-code");
   if (bin) for (const p of profiles()) { const r = await checkProfile(p.id); check(r.ok, `Profile ${p.name}: ${r.text}`, `Profile ${p.name}: ${r.text}${p.keys ? "" : ` Run this in a terminal: ${loginCommand(p)}`}`); }
   check(existsSync(PASSWORD), "A password is set", "No password yet: run hwee password");
-  const systemd = hasSystemd(), w = saved(), funnel = (await funnelNow(w.port, 20_000)) ?? "off", keys = readState<{ keys: unknown[] }>("passkeys.json", { keys: [] }).keys.length;
+  const systemd = hasSystemd(), w = saved(), tail = await askTailscale(w.port, { fresh: true, wait: 20_000 }), funnel = funnelOf(tail.config, w.port), keys = readState<{ keys: unknown[] }>("passkeys.json", { keys: [] }).keys.length;
   check(funnel !== "raw", funnel === "web" ? `Tailscale Funnel puts the page on the internet. Only a passkey logs in there: you have ${keys}` : "The page is not on the internet through Tailscale Funnel", `Tailscale Funnel sends the port ${w.port} on as plain TCP. Hwee cannot see then that somebody comes from the internet, so they can try your password. Stop it: tailscale funnel reset. Then: tailscale funnel --bg ${urlOf(w)}`);
   if (funnel === "web" && !keys) bad("No passkey yet, so nobody can log in on the public address. Add one in Settings, Security, with Tailscale on");
+  if (tail.address) {
+    ok(`Your other devices open ${tail.address}`);
+    const days = tail.ends === null ? Infinity : Math.ceil((tail.ends - Date.now()) / 86_400_000);
+    check(tail.state === "on", "This computer is in Tailscale", "Tailscale is off or not logged in, so your other devices cannot open Hwee. Run: hwee phone", false);
+    check(days > 14, days === Infinity ? "The Tailscale login of this computer does not end" : `The Tailscale login of this computer lasts ${days} more days`, `In ${days} days the Tailscale login of this computer ends, and your other devices cannot open Hwee then. Run hwee phone to see how to keep it`, false);
+  } else ok("Only this computer opens Hwee. To use it on your phone too: hwee phone");
   if (LINUX) check(systemd, "systemd runs for this user", "No systemd for this user, so there are no services and no memory limits. hwee start works.", false);
   else {
     // Without this list, a session that is open in a terminal still shows as open, but it cannot be closed from the page.
@@ -246,7 +257,7 @@ async function init(): Promise<void> {
   if (!works("loginctl", ["enable-linger"])) bad("It stops when you log out of this computer. To change that: sudo loginctl enable-linger $USER");
   if (!(await isLive(w, partOf(version)))) throw new Stop(`The services started, but the page does not answer. Look at: journalctl --user -u ${PAGE} -u ${SESSIONS} -n 50`);
   say(`\nHwee runs. Open ${urlOf(w)}`);
-  if (w.host === "127.0.0.1") say("Only this computer can open it.");
+  if (w.host === "127.0.0.1") say("Only this computer can open it. To use it on your phone too, run: hwee phone");
 }
 
 const ON_LINUX = "On a Mac, Hwee runs only while hwee start runs, so there is nothing to set up or remove.";
@@ -381,13 +392,25 @@ async function status(): Promise<void> {
   say(`Profiles: ${profileIds().map((id) => profiles().find((p) => p.id === id)!.name).join(", ")}`);
 }
 
+async function phone(): Promise<void> {
+  if (flags.public && flags.private) throw new Stop("Choose one: --public or --private.");
+  // Without a person there is nobody to ask, and the code at the end logs a device in: it must not go to a log.
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Stop("This asks you before each change and shows a secret code, so run it yourself in a terminal: hwee phone");
+  const w = saved();
+  if (!(await answers(w))) throw new Stop(`Hwee does not run on this computer, so a phone cannot open it. ${LINUX && existsSync(join(UNITS, PAGE)) ? "Look at: hwee doctor" : `Start it first: ${existsSync(join(DIR, "server.json")) ? "hwee start" : "hwee init"}`}`);
+  ok("Hwee runs on this computer"); flags.yes = false; // each question here needs a real answer
+  await setUpPhone(w.port, urlOf(w), flags.public ? "public" : flags.private ? "private" : "", {
+    say, ok, bad, ask, stop: (text) => new Stop(text), wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+    run: (command, args) => new Promise((done) => { spawn(command, args, { stdio: "inherit" }).on("error", () => done(false)).on("close", (code) => done(code === 0)); }),
+  });
+}
 async function voice(): Promise<void> {
   const voices = askedVoices(rest);
   if (!voices) throw new Stop(`Choose from: ${MODEL_KEYS.join(", ")}. Without a name you get all of them.`);
   if (!(await getVoices(voices))) process.exitCode = 1;
 }
 
-const DOES: Record<string, () => unknown> = { init, start, status, update, job, uninstall, voice, password: async () => { await setPassword(); say("The password is changed. It works at once."); }, doctor: async () => { if (!(await doctor())) process.exitCode = 1; }, help: () => say(HELP) };
+const DOES: Record<string, () => unknown> = { init, start, status, update, job, uninstall, voice, phone, password: async () => { await setPassword(); say("The password is changed. It works at once."); }, doctor: async () => { if (!(await doctor())) process.exitCode = 1; }, help: () => say(HELP) };
 try {
   if (flags.version) say(BUILD?.version ?? "project folder");
   else if (flags.help || !Object.hasOwn(DOES, does)) { say(HELP); if (!flags.help) process.exitCode = 2; }

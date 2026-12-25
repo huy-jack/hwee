@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, mock, test } from "node:test";
 import { funnelOf, isPublic } from "../src/gate.ts";
+import { fakeTailscale, serving, status as tailscaleSays } from "../scripts/fake-tailscale.ts";
 import { privateWords } from "../scripts/private.ts";
 import { hashPassword } from "../src/login.ts";
 import { cancelInvite, askInvite, newInvite, shownInvite, useInvite } from "../src/invites.ts";
@@ -74,11 +75,11 @@ test("the name of a device", () => {
 
 /* ---------- the whole server, and a passkey made in code ---------- */
 const PASSWORD = "test-only-1", HOST = "box.example.ts.net", state = mkdtempSync(join(tmpdir(), "dashboard-public-"));
-let port = 0, server: ReturnType<typeof spawn>;
+const tailscale = fakeTailscale(); let port = 0, server: ReturnType<typeof spawn>;
 before(async () => {
   port = await new Promise<number>((done) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address() as AddressInfo; s.close(() => done(port)); }); });
   writeFileSync(join(state, "password"), hashPassword(PASSWORD)); writeFileSync(join(state, "settings.json"), JSON.stringify({ updates: "off" }));
-  server = spawn(process.execPath, [join(import.meta.dirname, "../server.ts")], { env: { ...process.env, DASHBOARD_STATE_DIR: state, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+  server = spawn(process.execPath, [join(import.meta.dirname, "../server.ts")], { env: { ...process.env, DASHBOARD_STATE_DIR: state, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_TAILSCALE: tailscale.command }, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise<void>((done, fail) => { server.stdout!.on("data", (d) => { if (String(d).includes("Hwee on")) done(); }); server.once("exit", (code) => fail(new Error(`The server ended: ${code}`))); });
 });
 after(() => { server.removeAllListeners("exit"); server.kill("SIGKILL"); });
@@ -147,9 +148,9 @@ test("a request that waits with its body ends together with its login", async ()
 
 test("a stranger sees the login page and nothing else", async () => {
   assert.equal((await send("funnel", "GET", "/")).status, 200);
-  for (const path of ["/api/sessions", "/api/logins", "/api/profiles", "/api/files?q=a"]) assert.equal((await send("funnel", "GET", path)).status, 401, path);
-  for (const path of ["/api/sessions", "/api/logout-others", "/api/logins/end", "/api/passkeys/remove", "/api/push/on", "/api/invite/cancel"]) assert.equal((await send("funnel", "POST", path, { body: {} })).status, 401, path);
-  for (const path of ["/api/passkeys/new", "/api/passkeys/add", "/api/password", "/api/invite/new"]) assert.equal((await send("funnel", "POST", path, { body: {} })).status, 403, path);
+  for (const path of ["/api/sessions", "/api/logins", "/api/profiles", "/api/files?q=a", "/api/phone"]) assert.equal((await send("funnel", "GET", path)).status, 401, path);
+  for (const path of ["/api/sessions", "/api/logout-others", "/api/logins/end", "/api/passkeys/remove", "/api/push/on", "/api/invite/cancel", "/api/phone/cancel"]) assert.equal((await send("funnel", "POST", path, { body: {} })).status, 401, path);
+  for (const path of ["/api/passkeys/new", "/api/passkeys/add", "/api/password", "/api/invite/new", "/api/phone/new"]) assert.equal((await send("funnel", "POST", path, { body: {} })).status, 403, path);
   assert.equal((await send("funnel", "POST", "/api/passkey/login", { body: { answer: { id: "x".repeat(30_000) } } })).status, 413);
   for (const answer of [undefined, null, "x", {}, { id: 1 }]) assert.equal((await send("funnel", "POST", "/api/passkey/login", { body: { answer } })).status, 403);
   assert.equal((await send("funnel", "POST", "/api/passkey/ask", { body: {}, origin: "null" })).status, 403); assert.equal((await send("funnel", "GET", "//")).status, 400);
@@ -297,6 +298,34 @@ test("an invite that is used rings every device, also one with every choice off,
   const net = mock.method(https, "request", (to: { path: string }) => { called.push(to.path); throw new Error("no network"); });
   try { await tellInvited("Anna"); } finally { net.mock.restore(); for (const n of [1, 2]) removeDevice(device(n).endpoint); }
   assert.deepEqual(called.sort(), ["/1", "/2"]);
+});
+
+test("a device of your own comes in with one scan, and the page that waits sees it", async () => {
+  const home = await login("home"), make = () => send("home", "POST", "/api/phone/new", { body: {}, cookie: home }), look = async () => (await send("home", "GET", "/api/phone", { cookie: home })).data, tokenOf = (r: { data: any }) => r.data.link.split("/#/phone/")[1];
+  tailscale.put(null); assert.equal((await make()).status, 409, "no address yet"); tailscale.put(tailscaleSays(), serving(3000)); assert.equal((await make()).status, 409, "the address shows another program");
+  // You press the button at http://127.0.0.1, and the link is for the https address.
+  tailscale.put(tailscaleSays(), serving(port, true)); const made = await make(); assert.equal(made.status, 200); assert.match(made.data.link, /^https:\/\/box\.example\.ts\.net\/#\/phone\/[0-9a-f]{64}$/);
+  assert.ok(!readFileSync(join(state, "phone-link.json"), "utf8").includes(tokenOf(made)), "the disk has only the hash");
+  await new Promise((done) => setTimeout(done, 2_100)); const waits = await look(); assert.deepEqual([waits.tailscale.way, waits.tailscale.address, waits.link.made, waits.link.came], ["public", `https://${HOST}`, made.data.made, null]); assert.ok(waits.link.left > 590_000); assert.equal(waits.tailscale.command, undefined, "no paths"); assert.equal(waits.tailscale.config, undefined, "and nothing of other programs");
+  // The phone, from the open internet.
+  const phone = new Phone(), at = { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1" }, asks = async (token = tokenOf(made)) => send("funnel", "POST", "/api/phone/ask", { body: { token } });
+  const add = (answer: unknown, token = tokenOf(made)) => send("funnel", "POST", "/api/phone/add", { body: { token, answer }, ...at });
+  assert.equal((await asks("a".repeat(64))).status, 403); assert.equal((await add(phone.add(await ask()))).status, 400, "the answer to another question");
+  const question = (await asks()).data; assert.deepEqual([question.rp.id, question.user.name], [HOST, "Hwee"]);
+  const answer = phone.add(question.challenge), came = await add(answer); assert.equal(came.status, 200); assert.match(came.cookie, /^__Host-hwee=/, "one look at your face is enough: it is logged in");
+  assert.equal((await add(answer)).status, 403, "once"); assert.equal((await asks()).status, 403);
+  const seen = await look(); assert.deepEqual([seen.link.left, seen.link.came], [0, { name: "iPhone, Safari", app: false, hears: false }]); const mine = (await send("funnel", "GET", "/api/logins", { cookie: came.cookie })).data;
+  const key = mine.passkeys.find((k: any) => k.name === "iPhone, Safari"); assert.ok(key.used && !key.invited); assert.equal(mine.logins.find((l: any) => l.here).key, "iPhone, Safari");
+  // The app on the Home Screen has its own login, with the same passkey.
+  const app = await send("funnel", "POST", "/api/passkey/login", { body: { answer: phone.use(await ask()) }, "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148" }); assert.equal(app.status, 200); assert.equal((await look()).link.came.app, true);
+  assert.equal((await send("home", "POST", "/api/push/test", { body: { login: "nobody" }, cookie: home })).status, 409);
+  // It has a passkey already, so its browser makes no second one: the login uses the link up.
+  const again = await make(); const use = await send("funnel", "POST", "/api/passkey/login", { body: { answer: phone.use(await ask()), token: tokenOf(again) }, ...at }); assert.equal(use.status, 200); assert.deepEqual((await look()).link.came.name, "iPhone, Safari"); assert.equal((await asks(tokenOf(again))).status, 403);
+  const third = await make(); assert.equal((await send("funnel", "POST", "/api/phone/cancel", { body: {}, cookie: came.cookie })).status, 200, "you can end it from everywhere"); assert.equal((await asks(tokenOf(third))).status, 403);
+  // An invite link for another person and this one do not touch each other.
+  const guest = await send("tailnet", "POST", "/api/invite/new", { body: { name: "Bo" }, cookie: await login("tailnet") }); const fourth = await make(), guestToken = guest.data.link.split("/invite/")[1];
+  assert.equal((await send("funnel", "POST", "/api/invite/ask", { body: { token: guestToken } })).status, 200); assert.equal((await asks(guestToken)).status, 403); assert.equal((await send("funnel", "POST", "/api/invite/ask", { body: { token: tokenOf(fourth) } })).status, 403);
+  await send("home", "POST", "/api/phone/cancel", { body: {}, cookie: home });
 });
 
 test("5 wrong passwords at home still stop the tries there", async () => {

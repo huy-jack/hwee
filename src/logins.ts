@@ -55,3 +55,5 @@ export function deviceName(agent = ""): string {
   const by = /Edg/.test(agent) ? "Edge" : /Firefox|FxiOS/.test(agent) ? "Firefox" : /Chrome|CriOS/.test(agent) ? "Chrome" : /Safari/.test(agent) ? "Safari" : /iPhone|iPad/.test(on) ? "app" : "";
   return [name, by].filter(Boolean).join(", ") || "Unknown device";
 }
+/** Hwee from the Home Screen of an iPhone or an iPad. It has a login of its own, apart from the one in Safari. */
+export const isApp = (name: string): boolean => name.endsWith(", app");

@@ -29,9 +29,9 @@ export const hasPasskey = (site: Site | null): boolean => site !== null && saved
 /*
  * The question that the device signs. It has its own time and our seal, so nothing is kept for a visitor who only asks:
  * strangers can ask as often as they want, and none of them can push out your question.
- * What it is for is in the seal too. For an invite link that is this one link: its question is worth nothing with another one.
+ * What it is for is in the seal too. For a link that is this one link: its question is worth nothing with another one.
  */
-type Use = "add" | "login" | `invite ${string}`;
+type Use = "add" | "login" | `invite ${string}` | `device ${string}`;
 const SEAL = randomBytes(32), WAIT = 5 * 60_000, answered = new Map<string, number>();
 const seal = (use: Use, site: Site, body: Uint8Array) => createHmac("sha256", SEAL).update(`${use}\0${site.origin}\0`).update(body).digest();
 function question(use: Use, site: Site, now = Date.now()): Uint8Array<ArrayBuffer> {
@@ -61,10 +61,10 @@ const optionsFor = (use: Use, site: Site, user: string, name: string, known: Key
   excludeCredentials: known.map(({ id, transports }) => ({ id, transports })),
   authenticatorSelection: { residentKey: "required", userVerification: "required" },
 });
-export async function askNew(site: Site): Promise<object> {
+export async function askNew(site: Site, use: Use = "add"): Promise<object> {
   needRoom();
   if (!saved.user) save({ ...saved, user: randomBytes(16).toString("base64url") });
-  return optionsFor("add", site, saved.user, "Hwee", saved.keys.filter((k) => k.site === site.name));
+  return optionsFor(use, site, saved.user, "Hwee", saved.keys.filter((k) => k.site === site.name));
 }
 /** For a person without a login. It says nothing about you: not your own number, and not which passkeys there are. */
 export const askGuest = (use: Use, site: Site, user: string, name: string, now?: number): Promise<object> => optionsFor(use, site, user, name, [], now);
@@ -79,10 +79,10 @@ export async function checkNew(use: Use, site: Site, answer: unknown, now?: numb
   return { id, key: Buffer.from(publicKey).toString("base64url"), counter, transports, site: site.name };
 }
 /** It waits for nothing, so nothing can come between what the caller looks at just before and the save. The room is counted here too: two devices can ask at the same time. */
-export function saveNew(fresh: Fresh, name: string, invited?: true): void {
+export function saveNew(fresh: Fresh, name: string, invited?: true, used: number | null = null): void {
   needRoom();
   if (saved.keys.some((k) => k.id === fresh.id)) throw new HttpError(409, "This passkey is here already.");
-  save({ ...saved, keys: [...saved.keys, { ...fresh, name, ...(invited && { invited }), made: Date.now(), used: null }] });
+  save({ ...saved, keys: [...saved.keys, { ...fresh, name, ...(invited && { invited }), made: Date.now(), used }] });
 }
 export const addPasskey = async (site: Site, answer: unknown, name: string): Promise<void> => saveNew(await checkNew("add", site, answer), name);
 /** Names no passkey: a stranger must not see which ones there are. The device knows its own. */

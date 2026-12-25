@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import type { IncomingHttpHeaders } from "node:http";
 import { BlockList, isIP } from "node:net";
 
@@ -25,9 +24,10 @@ export function isPublic(headers: IncomingHttpHeaders): boolean {
 /** Hwee itself speaks only HTTP. Who says this and has no HTTPS gets a cookie that their own browser refuses, nothing more. */
 export const isHttps = (headers: IncomingHttpHeaders): boolean => headers["x-forwarded-proto"] === "https";
 
-type Serve = { TCP?: Record<string, { TCPForward?: string }>; Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }>; AllowFunnel?: Record<string, boolean>; Foreground?: Record<string, Serve> };
+/** What `tailscale serve status --json` says. */
+export type Serve = { TCP?: Record<string, { HTTPS?: boolean; TCPForward?: string }>; Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }>; AllowFunnel?: Record<string, boolean>; Foreground?: Record<string, Serve> };
 /**
- * What `tailscale serve status --json` says about this port. "raw": Funnel sends the bytes on without a look at them, so a
+ * If the open internet can come to this port. "raw": Funnel sends the bytes on without a look at them, so a
  * request has no mark and the password would work from the internet.
  */
 export function funnelOf(config: Serve, port: number): "off" | "web" | "raw" {
@@ -39,7 +39,3 @@ export function funnelOf(config: Serve, port: number): "off" | "web" | "raw" {
   for (const one of Object.values(config.Foreground ?? {})) all.push(funnelOf(one, port));
   return all.includes("raw") ? "raw" : all.includes("web") ? "web" : "off";
 }
-/** Null: no Tailscale here, or it does not answer. */
-export const funnelNow = (port: number, wait = 3_000): Promise<ReturnType<typeof funnelOf> | null> => new Promise((done) => {
-  execFile("tailscale", ["serve", "status", "--json"], { timeout: wait }, (e, text) => { try { done(e ? null : funnelOf(JSON.parse(text), port)); } catch { done(null); } });
-});
