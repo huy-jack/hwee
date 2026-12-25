@@ -77,7 +77,8 @@ async function play(browser: Browser, files: Files, name: string, size: Size): P
   page.setDefaultTimeout(4_000);
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
   page.on("console", (m) => { if (/Content Security Policy|Warning:|React/i.test(m.text()) || (m.type() === "error" && !/Failed to load resource|ERR_/.test(m.text()))) problems.push(`console: ${m.text().slice(0, 300)}`); });
-  await page.clock.install({ time: data.NOW });
+  // It runs until the pause. On a busy computer that takes some time, and a clock cannot go back: so it starts a minute before.
+  await page.clock.install({ time: data.NOW - 60_000 });
   await page.clock.pauseAt(data.NOW + 1);
   let seen = 0;
   const settle = async (ms = 60) => {
