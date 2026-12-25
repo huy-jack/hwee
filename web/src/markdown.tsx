@@ -8,15 +8,16 @@ import { openFile } from "./files.tsx";
 import { get } from "./state.ts";
 import { CopyButton } from "./ui.tsx";
 
-/* ---------- files you can look at: Markdown and images ---------- */
-export const IMAGE = /\.(png|jpe?g|gif|webp)$/i, SHOWN = /\.(md|markdown|png|jpe?g|gif|webp)$/i;
-const FILE_PATH = /(?<![\p{L}\p{N}_/:.~@-])(?:~\/|\/|(?:\.{1,2}\/)+)?(?:[\p{L}\p{N}_@.+-]+\/)*[\p{L}\p{N}_@.+-]+\.(?:md|markdown|png|jpe?g|gif|webp)(?![\p{L}\p{N}_/-])/giu;
+/* ---------- files you can look at: Markdown, images, sound and video ---------- */
+const PICTURES = "png|jpe?g|gif|webp", PLAYED = "mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac", ALL = `md|markdown|${PICTURES}|${PLAYED}`;
+export const IMAGE = new RegExp(`\\.(${PICTURES})$`, "i"), MEDIA = new RegExp(`\\.(${PLAYED})$`, "i"), SHOWN = new RegExp(`\\.(${ALL})$`, "i");
+const ANY = new RegExp(`\\.(${ALL})`, "i"), FILE_PATH = new RegExp(`(?<![\\p{L}\\p{N}_/:.~@-])(?:~\\/|\\/|(?:\\.{1,2}\\/)+)?(?:[\\p{L}\\p{N}_@.+-]+\\/)*[\\p{L}\\p{N}_@.+-]+\\.(?:${ALL})(?![\\p{L}\\p{N}_/-])`, "giu");
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]>, ...kids: (Node | string)[]) => { const node = Object.assign(document.createElement(tag), props); node.append(...kids); return node; };
 type From = () => void;
 const docLink = (label: string, path: string, base: string, from?: From) => element("a", { className: "doclink", href: "#", title: `Preview ${path}`, onclick: (e) => { e.preventDefault(); openFile(path, base, from); } }, label);
-/** Every Markdown or image path in a message opens a preview. */
+/** The path of each file that the page can show opens a preview. */
 function linkDocs(node: HTMLElement, base: string, from?: From) {
-  if (!/\.(md|markdown|png|jpe?g|gif|webp)/i.test(node.innerHTML)) return;
+  if (!ANY.test(node.innerHTML)) return;
   for (const a of node.querySelectorAll("a[href]")) {
     const path = a.getAttribute("href")!.replace(/#.*$/, "");
     if (/^[a-z][\w+.-]*:|^\/\//i.test(path) || !SHOWN.test(path)) continue;
@@ -42,7 +43,7 @@ export function render(text: string, { base = get().view?.session?.cwd ?? "", br
   // Check boxes and images are not allowed below, so they become text first.
   const html = (marked.parse(text, { gfm: true, breaks, async: false }) as string).replace(/<input\b[^>]*type="checkbox"[^>]*>/g, (box) => (/\schecked/.test(box) ? "☑" : "☐")).replace(/<img\b[^>]*>/g, (img) => {
     const name = `[Image: ${img.match(/\salt="([^"]*)"/)?.[1] || "no name"}]`, src = img.match(/\ssrc="([^"]*)"/)?.[1] ?? "";
-    return IMAGE.test(src) && !/^[a-z][\w+.-]*:|^\/\//i.test(src) ? `<a href="${src}">${name}</a>` : `<em>${name}</em>`; // a file on the server opens in the preview
+    return (IMAGE.test(src) || MEDIA.test(src)) && !/^[a-z][\w+.-]*:|^\/\//i.test(src) ? `<a href="${src}">${name}</a>` : `<em>${name}</em>`; // a file on the server opens in the preview
   });
   node.innerHTML = DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form", "input", "img"], FORBID_ATTR: ["style"] });
   node.querySelectorAll("a").forEach((a) => { a.target = "_blank"; a.rel = "noopener noreferrer"; });

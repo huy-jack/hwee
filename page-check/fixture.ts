@@ -1,10 +1,17 @@
 /** A small server with made-up answers. The test decides what it says and when, and it writes down every request. */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { findMedia, sendMedia } from "../src/media.ts";
 import * as data from "./data.ts";
 
 import type { Link, TicketLook } from "../src/tickets.ts";
 export type Files = (path: string, req: IncomingMessage, res: ServerResponse) => boolean;
+/** Real files, sent by the real code: a browser plays them in parts. */
+const PLAYED = mkdtempSync(join(tmpdir(), "page-media-"));
+for (const [name, bytes] of Object.entries({ "voice.wav": data.WAV, "demo.webm": data.WEBM, "broken.mp4": Buffer.from("no video") })) writeFileSync(join(PLAYED, name), bytes);
 type Answer = unknown | ((body: any, url: URL) => unknown);
 
 export class Fixture {
@@ -86,6 +93,7 @@ export class Fixture {
       res.on("close", () => set.delete(res));
       return;
     }
+    if (what === "GET /api/media") { const found = await findMedia(PLAYED, url.searchParams.get("path")!.split("/").pop()!); return typeof found === "string" ? json(404, { error: found }) : sendMedia(req, res, found, url.searchParams.has("save")); }
     this.open++;
     try {
       if (this.hold?.test(`${req.method} ${req.url}`)) { this.open--; await new Promise<void>((r) => this.#held.push(r)); this.open++; }
@@ -140,6 +148,7 @@ export class Fixture {
       case "POST /api/prompts/add": return { prompts: (this.prompts[profile] = [...this.prompts[profile], body.text]) };
       case "POST /api/prompts/remove": return { prompts: (this.prompts[profile] = this.prompts[profile].filter((p) => p !== body.text)) };
       case "GET /api/doc": return data.doc;
+      case "GET /api/media/info": { const path = q.get("path")!; return { path: `/home/me/dev/shop/${path}`, type: path.endsWith(".wav") ? "audio/wav" : "video/webm", size: 1_234_567, changed: data.NOW - 60 * 60_000 }; }
       case "GET /api/image": return data.PNG;
       case "GET /api/image/info": return { path: "/home/me/dev/shop/shots/new-page.png", size: 1_234_567, changed: data.NOW - 60 * 60_000, names: ["a.png", "new-page.png", "z.png"] };
       case "GET /api/diff": return { text: data.diff, cut: q.get("path") === "src/total.ts" };

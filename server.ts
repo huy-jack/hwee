@@ -3,6 +3,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
+import { findMedia, sendMedia } from "./src/media.ts";
 import { showScreen, touchScreen, withBrowsers } from "./src/browser.ts";
 import { clearLogins, closeBrowser, closeQuiet, sweepUnused } from "./src/tidy.ts";
 import { endHelpers } from "./src/connect.ts";
@@ -151,6 +152,13 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     res.writeHead(200, { "content-type": image.type, "cache-control": "private, max-age=600" }); // the page adds the time of the last change to the address
     createReadStream(image.real).on("error", () => res.destroy()).pipe(res);
     return;
+  }
+  if (req.method === "GET" && (url.pathname === "/api/media" || url.pathname === "/api/media/info")) {
+    const media = await findMedia(url.searchParams.get("cwd") ?? "", url.searchParams.get("path") ?? "");
+    if (media === "missing") throw new HttpError(404, "This file does not exist, or it was moved.");
+    if (media === "not-media") throw new HttpError(400, "Only sound and video files can be played here.");
+    if (url.pathname === "/api/media") return sendMedia(req, res, media, url.searchParams.has("save"));
+    return json(res, 200, { path: media.path, type: media.type, size: media.size, changed: media.changed });
   }
   if (req.method === "GET" && url.pathname === "/api/prompts") return json(res, 200, { prompts: savedPrompts(parseProfile(url.searchParams.get("profile"))) });
   if (req.method === "GET" && url.pathname === "/api/search") {
@@ -349,7 +357,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
 }
 
 const server = createServer(async (req, res) => {
-  res.setHeader("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+  res.setHeader("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("referrer-policy", "no-referrer");
   try {

@@ -47,6 +47,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **Change your mind** | A message that waits can go now, be edited or be cancelled. Stop gives back what waits. Edit a message that Claude has answered: a new session goes on from there, and your files stay as they are. Copy, use again or save what you wrote |
 | **Talk instead of typing** | Hold a key or a button, speak, release. The words are made on your own computer |
 | **Run a command** | Commands in an answer have a Run button. The ones known as risky ask first |
+| **Play sound and video** | Click the path of a sound or video file in an answer to play it. Download saves it on the device that you hold |
 | **See diagrams** | A diagram in an answer is a picture. Zoom in, copy it or save it |
 | **Watch the browser** | See the page that Claude has open, and take over for a login |
 | **Keep work and private apart** | A profile for each Claude login, with its own folders |

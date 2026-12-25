@@ -5,6 +5,7 @@ const SAVED = ["/offline.html", "/offline.css", "/icon.svg"], CACHE = "offline-2
 self.addEventListener("install", (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SAVED))); });
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((names) => Promise.all(names.filter((n) => n !== CACHE).map((n) => caches.delete(n))))));
 self.addEventListener("fetch", (e) => {
+  if (new URL(e.request.url).pathname.startsWith("/api/")) return; // a file that you save can take longer than the 10 seconds below
   if (e.request.mode === "navigate") e.respondWith((async () => {
     try {
       const res = await fetch(e.request, { signal: AbortSignal.timeout(10_000) }); // a computer that sleeps gives no answer at all

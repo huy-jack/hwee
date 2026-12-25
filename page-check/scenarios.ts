@@ -917,6 +917,23 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.page.locator("#log .codehead button").first().scrollIntoViewIfNeeded(); await t.click("#log .codehead button"); await t.snap("copied"); await t.settle(1600); await t.snap("copy-again");
     t.check((await t.page.evaluate(() => navigator.clipboard.readText())).startsWith("const total"), "the code is copied");
   },
+  async media(t) {
+    t.fx.snapshot[ID.idle] = { items: [{ kind: "user", text: "Make them", uuid: "u1" }, { kind: "text", uuid: "x1", text: "The voice is in out/voice.wav, the video is [the demo](out/demo.webm), and out/broken.mp4 does not work." }] };
+    await t.go(session(ID.idle));
+    const open = async (name: string) => { await t.click(`#log .doclink:has-text("${name}")`); await t.settle(200); }, ready = (tag: string) => t.page.waitForFunction((x) => (document.querySelector(`.panel ${x}.player`) as HTMLMediaElement | null)?.readyState! >= 1, tag);
+    /** Plays from another moment, so the browser has to ask for a part. */
+    const plays = (tag: string) => t.page.locator(`.panel ${tag}.player`).evaluate(async (x: HTMLMediaElement) => { x.muted = true; x.currentTime = 0.4; await x.play(); await new Promise((r) => x.addEventListener("timeupdate", r, { once: true })); x.pause(); return x.currentTime >= 0.4 && !x.error; });
+    const saves = async (name: string, bytes: Buffer) => { const [file] = await Promise.all([t.page.waitForEvent("download"), t.click('.dochead a:has-text("Download")')]); t.check(file.suggestedFilename() === name && readFileSync(await file.path()).equals(bytes), `${name} is saved as it is`); };
+    await open("voice.wav"); await ready("audio"); t.check(await plays("audio"), "the sound plays"); await saves("voice.wav", data.WAV); await shut(t);
+    await open("the demo"); await ready("video"); t.check(await plays("video"), "the video plays"); t.check((await t.page.locator(".dochead small").first().innerText()).startsWith("160 × 90"), "its size in points"); await t.snap("video"); await saves("demo.webm", data.WEBM); await shut(t);
+    await open("broken.mp4"); await t.page.waitForSelector(".panel .error"); await t.snap("broken"); t.check(await t.page.locator('.dochead a:has-text("Download")').count() === 1, "it can still be saved"); await shut(t);
+    // The app on the home screen of an iPhone: a download has no way back there, so it gets the share sheet.
+    if (!t.phone) return;
+    await t.page.evaluate(() => { const shared: string[] = []; let first = true; Object.assign(window, { shared }); Object.defineProperty(navigator, "standalone", { value: true, configurable: true });
+      Object.defineProperty(navigator, "share", { configurable: true, value: async ({ files }: { files: File[] }) => { if (first) { first = false; throw new DOMException("", "NotAllowedError"); } shared.push(`${files[0].name} ${files[0].type} ${files[0].size}`); } }); });
+    await open("the demo"); await t.click('.dochead button:has-text("Download")'); await t.page.locator('.dochead button:has-text("Save")').waitFor(); await t.snap("share-again"); await t.click('.dochead button:has-text("Save")');
+    t.check(await t.page.evaluate(() => (window as any).shared.join()) === `demo.webm video/webm ${data.WEBM.length}`, "the second tap shares the file");
+  },
   async panels(t) {
     if (t.phone) return;
     await t.go(session(ID.idle));

@@ -4,16 +4,17 @@ import { boxes } from "./boxes.ts";
 import { Code, Coloured, useColours, type Whole } from "./colour.tsx";
 import { Icon } from "./icons.tsx";
 import { $, changedAgo, fileName, fine, joined, shortPath, store } from "./lib.ts";
-import { IMAGE, Page, render } from "./markdown.tsx";
+import { IMAGE, MEDIA, Page, render } from "./markdown.tsx";
+import { Player } from "./player.tsx";
 import { keyOf, openRemark, RemarkBox, type Place, type Remark } from "./remarks.tsx";
 import { get, useApp } from "./state.ts";
 import { languageOf, linesOf } from "./syntax.ts";
 import type { Doc, FileDiff } from "./types.ts";
 import { CopyButton, ErrorLine, panel, Small, Soft } from "./ui.tsx";
 
-type Shown = { path: string; /** The folder that a short path starts from. */ base: string; /** Where "Back" goes. */ from?: () => void };
-export const openFile = (path: string, base: string, from?: () => void) => void panel(fileName(path), IMAGE.test(path) ? <Picture path={path} base={base} from={from} /> : <Document path={path} base={base} from={from} />, { kind: "page", doc: true });
-const Back = ({ from }: { from?: () => void }) => from && <Small label="Back" sign="back" onClick={from} />;
+export type Shown = { path: string; /** The folder that a short path starts from. */ base: string; /** Where "Back" goes. */ from?: () => void };
+export const openFile = (path: string, base: string, from?: () => void) => void panel(fileName(path), IMAGE.test(path) ? <Picture path={path} base={base} from={from} /> : MEDIA.test(path) ? <Player path={path} base={base} from={from} /> : <Document path={path} base={base} from={from} />, { kind: "page", doc: true });
+export const Back = ({ from }: { from?: () => void }) => from && <Small label="Back" sign="back" onClick={from} />;
 const scroller = (node: HTMLElement | null) => node?.closest(".panel");
 const inSession = (path: string) => shortPath(get().view?.session ? path.replaceAll(`${get().view!.session!.cwd}/`, "") : path);
 
@@ -51,7 +52,7 @@ function Preview({ doc, back }: { doc: Doc; back: () => void }) {
 
 /* ---------- an image ---------- */
 type Info = { path: string; size: number; changed: number; names: string[] };
-const sizeText = (n: number) => (n < 1_000_000 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1_000_000).toFixed(1)} MB`);
+export const sizeText = (n: number) => (n < 1_000_000 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1_000_000).toFixed(1)} MB`);
 /** One image, and the others in its folder with Previous and Next. A tap shows it in its full size. */
 function Picture({ path, base, from }: Shown) {
   const [i, setInfo] = useState<Info | null>(null), [error, setError] = useState(""), [full, setFull] = useState(false), [pixels, setPixels] = useState(""), [broken, setBroken] = useState(false);

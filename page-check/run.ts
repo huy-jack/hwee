@@ -21,7 +21,7 @@ import { scenarios } from "./scenarios.ts";
 
 const arg = (name: string) => process.argv.find((a) => a.startsWith(`--${name}`))?.split("=")[1] ?? (process.argv.includes(`--${name}`) ? "yes" : "");
 const BASE = arg("base") || "18d9de3", OUT = arg("out") || join(tmpdir(), "page-compare"), ROOT = join(import.meta.dirname, "..");
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const TYPES: Record<string, string> = { html: "text/html", js: "text/javascript", css: "text/css", svg: "image/svg+xml", png: "image/png", webmanifest: "application/manifest+json", woff2: "font/woff2" };
 
 /** The page as it was in a commit, read from Git, so it is there also after the file is deleted. */
@@ -201,7 +201,7 @@ function compare(where: string, a: Shot[], b: Shot[]): string[] {
 rmSync(OUT, { recursive: true, force: true }); mkdirSync(OUT, { recursive: true });
 const before = oldFiles(), after = arg("fault") ? oldFiles((path, text) => (path === "/app.css" ? `${text}\n.row { padding-left: 1px; }` : path === "/app.js" ? text.replace('"Queue" : "Send"', '"Queue" : "Sends"').replace("setInterval(refreshList, 5000)", "setInterval(refreshList, 4000)") : text)) : arg("self") ? before : await newFiles();
 const browser = await chromium.launch({ args: ["--no-sandbox", "--disable-lcd-text", "--font-render-hinting=none"] });
-const jobs = SIZES.filter((s) => !arg("size") || s.name === arg("size")).flatMap((size) => Object.keys(scenarios).filter((n) => arg("new") || (n !== "server" && n !== "voice" && n !== "hold")).filter((n) => !arg("only") || n.includes(arg("only"))).map((name) => ({ size, name })));
+const jobs = SIZES.filter((s) => !arg("size") || s.name === arg("size")).flatMap((size) => Object.keys(scenarios).filter((n) => arg("new") || (n !== "server" && n !== "voice" && n !== "hold" && n !== "media")).filter((n) => !arg("only") || n.includes(arg("only"))).map((name) => ({ size, name })));
 let shots = 0; const bad: string[] = [];
 await Promise.all(Array.from({ length: Number(arg("jobs") || 5) }, async () => {
   for (let job; (job = jobs.shift()); ) {
