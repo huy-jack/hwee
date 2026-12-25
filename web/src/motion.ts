@@ -18,8 +18,9 @@ let tapped = "", from = 0;
 const depth = () => { const [, page, key] = location.hash.split("/"); return !page ? 0 : page === "settings" && key ? 2 : 1; };
 addEventListener("click", (e) => { const to = (e.target as Element).closest?.<HTMLAnchorElement>('a[href^="#/"]')?.hash; tapped = to && to !== location.hash ? to : ""; }, true);
 export const arrived = () => { from = depth(); };
+/** The app opens at "/", so the first page has an empty hash: as empty as `tapped` when nothing was tapped. */
 export function turnPage(show: () => void) {
-  const way = tapped === location.hash && slim() ? depth() - from : 0;
+  const way = tapped && tapped === location.hash && slim() ? depth() - from : 0;
   tapped = "";
   if (way) glide(way > 0 ? "in" : "out", show); else show();
 }

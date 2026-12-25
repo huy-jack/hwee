@@ -18,7 +18,7 @@ async function open(options: BrowserContextOptions, hash = "#/") {
   fx.snapshot[ID.idle] = { items: [{ kind: "user", text: "How do I test it?", uuid: "u1" }, { kind: "text", text: data.commands, uuid: "a1" }] };
   const page = await (await browser.newContext(options)).newPage(); page.setDefaultTimeout(4000);
   page.on("pageerror", (e) => errors.push(e.message)); page.on("console", (m) => { if (m.type() === "error" && !/Failed to load|interactive-widget/.test(m.text())) errors.push(m.text()); });
-  await page.goto(`${url}/${hash}`); await page.waitForSelector(hash === "#/" ? ".row" : "#main .top"); await sleep(400);
+  await page.goto(`${url}/${hash}`); await page.waitForSelector(hash === "#/" || !hash ? ".row" : "#main .top"); await sleep(400);
   const go = async (to: string) => { await page.evaluate((h) => { location.hash = h; }, to); await sleep(400); };
   return { page, fx, go, done: async () => { assert.deepEqual(errors, []); await page.context().close(); fx.stop(); } };
 }
@@ -91,6 +91,11 @@ const tests: Record<string, () => Promise<void>> = {
     await row.tap(); await sleep(450); none(await middle(page, "swipe-back", () => page.goBack()), "going back without a tap does not move"); none(await middle(page, "swipe-forward", () => page.goForward()), "nor forward");
     await go("#/settings"); has(await middle(page, "section-in", () => page.locator('#main a[href="#/settings/look"]').tap()), "page", /new\(root\)/, 250); has(await middle(page, "section-out", () => page.locator("#main .back").tap()), "page", /old\(root\)/, 200);
     await go("#/"); await row.tap(); await page.goBack(); await sleep(500); assert.equal(await page.locator("#list").isVisible(), true, "back in the middle of it: the list"); assert.equal(await page.evaluate(() => document.documentElement.dataset.glide), undefined); await done();
+  },
+  async "a swipe back to the page the app opened with"() { // that page is "/", without "#/"
+    const { page, done } = await open(PHONE, ""), row = page.locator(`#list [data-id="${ID.idle}"] a`).first(); assert.equal(await page.evaluate(() => location.hash), "");
+    await row.tap(); await sleep(450); none(await middle(page, "swipe-back-first", () => page.goBack()), "going back without a tap does not move"); assert.equal(await page.evaluate(() => location.hash), ""); assert.equal(await page.locator("#list").isVisible(), true);
+    await row.tap(); await sleep(450); has(await middle(page, "page-out-first", () => page.locator("#main .back").tap()), "page", /old\(root\)/, 200); await done();
   },
   async "a page on a Mac does not move"() { const { page, done } = await open(MAC); none((await middle(page, "mac-page", () => page.locator(`#list [data-id="${ID.idle}"] a`).first().click())).filter((m) => /root|page/.test(m.on + m.name)), "no page movement"); await done(); },
   async "runs and buttons"() {
