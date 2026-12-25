@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { attempt, call, refreshList } from "./api.ts";
+import { answeredIn, attempt, call, refreshList } from "./api.ts";
 import { browserPanel, freeBrowser } from "./browser.tsx";
 import { Code, Coloured, useColours } from "./colour.tsx";
 import { KEY, shortPath, toolName } from "./lib.ts";
@@ -23,7 +23,7 @@ type Reply = (button: HTMLButtonElement, answer: Answer) => void;
 export function AskCard({ p, id, after }: { p: Pending; id: string; after?: () => Promise<void> }) {
   const reason = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => { askMoved(); return askMoved; }, []);
-  const reply: Reply = (button, answer) => void attempt(button, async () => { try { await call(`/api/sessions/${id}/answer`, { requestId: p.requestId, ...answer }); } finally { await after?.(); } });
+  const reply: Reply = (button, answer) => void attempt(button, async () => { try { await call(`/api/sessions/${id}/answer`, { requestId: p.requestId, ...answer }); if (!after) answeredIn(id); } finally { await after?.(); } });
   if (p.tool === "AskUserQuestion") return <QuestionCard id={p.requestId} of={id} questions={p.input.questions as Question[]} reply={reply} folds={!after} />;
   const i = p.input as { command?: string; plan?: string; description?: string; file_path?: string };
   return <section className="ask" data-request={p.requestId}><h3>{`Allow ${toolName(p.tool)}?`}</h3>{(i.description || i.file_path) && <p>{i.description ?? shortPath(i.file_path!)}</p>}
@@ -65,7 +65,7 @@ export async function askPanel(s: Session): Promise<void> {
 
 /** Claude goes on only when you say so: a command can have run before the restart. */
 export function HaltedButtons({ id, ready = () => true }: { id: string; ready?: () => boolean }) {
-  const act = (what: "leave" | "continue") => (e: React.MouseEvent<HTMLButtonElement>) => { if (ready()) void attempt(e.currentTarget, async () => { try { await call(`/api/sessions/${id}/${what}`, {}); } finally { await refreshList(); } }); };
+  const act = (what: "leave" | "continue") => (e: React.MouseEvent<HTMLButtonElement>) => { if (ready()) void attempt(e.currentTarget, async () => { try { await call(`/api/sessions/${id}/${what}`, {}); answeredIn(id); } finally { await refreshList(); } }); };
   return <><button className="btn" type="button" onClick={act("leave")}>Not now</button><button className="btn primary" type="button" onClick={act("continue")}>Continue</button></>;
 }
 export function HaltedCard({ of: { unsent }, id }: { of: NonNullable<Halted>; id: string }) {

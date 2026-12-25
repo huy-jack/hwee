@@ -11,7 +11,7 @@ import { allPanel } from "./panels.tsx";
 import { focusHome, pickables } from "./route.ts";
 import { sendOnce, wentOut } from "./send.ts";
 import { useSwipe } from "./swipe.ts";
-import { canBeDone, get, isDone, isNew, isOldPart, isOpen, isPinned, place, pullsIn, set, setNow, toast, useApp, type Pull } from "./state.ts";
+import { canBeDone, get, isDone, isNew, isOldPart, isOpen, isPinned, needing, place, pullsIn, set, setNow, toast, useApp, type Pull } from "./state.ts";
 import type { Ask, Option, Session } from "./types.ts";
 import { Choice, confirmDialog, panel, Soft, useMedia } from "./ui.tsx";
 
@@ -40,7 +40,7 @@ export function List() {
   useApp((s) => s.done); useApp((s) => s.cleared); useApp((s) => s.view?.id); useApp((s) => s.seen); // for `isDone`, `isOldPart`, `isOpen` and `isNew`
   const shown = sessions.filter((x) => !q || `${x.title} ${x.cwd}`.toLowerCase().includes(q)), by = (status: Session["status"]) => shown.filter((x) => x.status === status), done = shown.filter(isDone), old = shown.filter((x) => !isDone(x) && isOldPart(x)), away = new Set([...done, ...old]), rest = (status: Session["status"]) => by(status).filter((x) => !isPinned(x.id) && !away.has(x));
   // Working rows are in order of name: their time changes every second, and a row must not move under a finger.
-  const need = by("needs-you").sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id)), pinned = pins.flatMap((id) => shown.filter((x) => x.id === id && x.status !== "needs-you" && !away.has(x))), work = rest("busy").sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  const need = needing(shown), pinned = pins.flatMap((id) => shown.filter((x) => x.id === id && x.status !== "needs-you" && !away.has(x))), work = rest("busy").sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   const order = JSON.stringify(need.map((x) => [x.id, x.ask?.requestId]));
   useLayoutEffect(() => { moved = Date.now(); }, [order]);
 

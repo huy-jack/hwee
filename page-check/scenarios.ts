@@ -1554,4 +1554,21 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.go(session(ID.idle)); const link = t.page.locator(".earlier a"); t.check(await link.count() === 1, "the new part has a link to it"); await link.scrollIntoViewIfNeeded(); await t.snap("link"); await link.click(); await t.settle(300); t.check(t.page.url().includes(ID.stopped), "it opens the part before");
     t.fx.sessions = t.fx.sessions.filter((x) => x.id !== ID.idle); await t.go("#/"); await t.settle(5100); t.check(await t.page.locator(row(ID.stopped)).count() === 1, "without the new part, the last one is a normal row");
   },
+  /** After your answer: one button to the next session that needs you. */
+  async next(t) {
+    const link = t.page.locator("#strip .onward"), there = async () => (await link.count()) === 1 && await link.isVisible(), end = () => t.page.locator("#log").evaluate((l) => l.scrollHeight - l.scrollTop - l.clientHeight), at = () => new URL(t.page.url()).hash;
+    t.fx.snapshot[ID.bash] = { pending: [data.bash, data.edit] }; await t.go(session(ID.bash)); await t.page.locator("#foot .ask").first().waitFor(); await t.settle(800); t.check(!(await there()), "not before you answer");
+    const allow = t.page.locator("#foot .ask .btn.primary").first(), press = async () => { for (let i = 0; i < 8 && t.fx.log.filter((l) => l.includes("/answer")).length === was; i++) { await allow.click(); await t.settle(800); } };
+    let was = 0; await press(); t.fx.send(ID.bash, { type: "pending", pending: [data.edit] }); await t.settle(800); t.check(!(await there()), "not while this session still asks something");
+    was = 1; await press(); t.fx.get(ID.bash).status = "busy"; t.fx.send(ID.bash, { type: "pending", pending: [] }); await link.waitFor(); const first = await link.innerText();
+    await link.dispatchEvent("click"); t.check(at().includes(ID.bash), "the second tap of two does not take you away"); await t.settle(800); t.check(await end() < 2, `the end of the conversation stays on the screen: ${await end()}`); await t.snap("next");
+    // The same order as in the list. The one in a terminal is the oldest, but you cannot answer it here.
+    const waits = t.fx.sessions.filter((s) => s.status === "needs-you").sort((a, b) => a.updatedAt - b.updatedAt), to = waits.find((s) => s.control !== "view")!; t.check(first === `Next: ${to.title}`, `it says where: ${first}`);
+    await link.click(); await t.settle(300); t.check(at().includes(to.id), `it goes there: ${at()}`); t.check(!(await there()), "and there it waits for your answer");
+    // A message is an answer too. A long name is cut off, and the way goes when nobody waits any more.
+    for (const s of t.fx.sessions) if (s.status === "needs-you" && s.id !== ID.plan) s.status = "idle";
+    await t.go(session(ID.idle)); await t.page.locator(box).fill("Go on."); await t.page.locator(box).evaluate((b: HTMLTextAreaElement) => b.form!.requestSubmit()); await t.settle(900); t.check(await there() && (await link.innerText()).includes("Plan the search page"), "after a message"); t.check(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page is not wider than the screen"); await t.snap("long-name");
+    t.fx.get(ID.plan).status = "busy"; await t.settle(5100); t.check(!(await there()), "nobody waits: no button"); await t.snap("nobody");
+    t.fx.get(ID.plan).status = "needs-you"; await t.settle(5100); if (!t.phone) { await t.key("Control+k"); await type(t, "#dialog .find input", "next session"); await t.snap("palette"); await t.key("Enter"); await t.settle(300); t.check(at().includes(ID.plan), "also in the window of Ctrl K"); }
+  },
 };

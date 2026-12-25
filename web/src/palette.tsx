@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { hrefOf } from "./actions.tsx";
 import { setDone, setPin, switchProfile } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { changesPanel } from "./changes.tsx";
@@ -15,7 +16,7 @@ import { savedPanel } from "./saved.tsx";
 import { serverPanel } from "./server.tsx";
 import { keysPanel, openPick, pickOf } from "./shortcuts.tsx";
 import { toggleSide } from "./side.tsx";
-import { canBeDone, get, isDone, isOldPart, isOpen, isPinned, place, pullsIn, pullsOf } from "./state.ts";
+import { canBeDone, get, isDone, isOldPart, isOpen, isPinned, nextNeed, place, pullsIn, pullsOf } from "./state.ts";
 import { hasTicket, openTicket } from "./ticket.tsx";
 import { closeDialog, openDialog, Soft } from "./ui.tsx";
 
@@ -42,8 +43,8 @@ function hereEntries(): Entry[] {
 const pickEntries = (): Entry[] => ([["model", "Model"], ["default", "Permission mode"], ["effort", "Effort level"]] as const).filter(([, label]) => !get().setPage && pickOf(label))
   .map(([sign, label]) => act(get().view ? "This session" : "New session", sign, `Change ${label.toLowerCase()}`, () => openPick(label), { Model: "opus sonnet haiku fable", "Permission mode": "ask plan auto accept", "Effort level": "low medium high" }[label]));
 function allEntries(): Entry[] {
-  const { profile, view } = get(), hidden = isListHidden(), all = (sign: string, label: string, run: () => void, more = "") => act("Everywhere", sign, label, run, more);
-  return [all("plus", "New session", openNew, "start prompt"), view?.session && all("side", hidden ? "Show the session list" : "Hide the session list", () => showList(hidden), "sidebar panel"),
+  const { profile, view } = get(), next = nextNeed(get()), hidden = isListHidden(), all = (sign: string, label: string, run: () => void, more = "") => act("Everywhere", sign, label, run, more);
+  return [next && all("right", `Next session that needs you: ${next.title}`, () => go(hrefOf(next)), "answer waits"), all("plus", "New session", openNew, "start prompt"), view?.session && all("side", hidden ? "Show the session list" : "Hide the session list", () => showList(hidden), "sidebar panel"),
     all("gear", "Settings", () => go("#/settings"), "preferences look theme dark light colour font size password quiet hours"), all("tokens", "Usage", () => go("#/settings/usage"), "tokens limit sessions cost"), all("bell", "Notifications", pushPanel, "push phone"), all("install", "Updates", () => go("#/settings/updates"), "new version upgrade release"), get().measures && all("gauge", "Server", serverPanel, "memory ram swap disk space full slow close idle clean"), all("page", "Keys", keysPanel, "keyboard shortcuts help"), all("model", "Saved prompts", () => savedPanel(profile)),
     all("web", "Connections", () => go("#/settings/tickets"), "linear jira bitbucket tickets issues pull requests connect"), all("default", "Profiles", () => go("#/settings/profiles"), "account login add"), ...get().profiles.filter((p) => p.id !== profile).map((p) => all("history", `Switch to ${p.name}`, () => { switchProfile(p.id); if (get().view) go("#/"); else route(); }, "profile account"))].filter((x) => x !== undefined && x !== null && x !== false);
 }

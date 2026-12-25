@@ -1,7 +1,7 @@
 import { dialog, isLogin, store } from "./lib.ts";
 import { showLogin } from "./route.ts";
 import { askAnyway, tellFull } from "./server.tsx";
-import { get, isPinned, markSeen, sawUntil, set, toast, type Attached, type State, type View } from "./state.ts";
+import { get, isPinned, markSeen, sawUntil, set, setView, toast, type Attached, type State, type View } from "./state.ts";
 import type { Catalog, Folder, Profile, Session, Settings } from "./types.ts";
 
 /** You said no to a question, so nothing is wrong and your text stays. */
@@ -68,6 +68,8 @@ export async function setDone(s: Session, on: boolean) {
   set({ done: on ? [...was, s.id] : was.filter((x) => x !== s.id) });
   try { await call(`/api/sessions/${s.id}/done`, { on }); toast(on ? "Done. It is at the end of the list, under Done." : "Back in the list."); } catch (e) { set({ done: was }); toast(message(e)); }
 }
+/** Claude has your answer. The list must know it at once: the way to the next session comes from it. */
+export function answeredIn(id: string) { if (get().view?.id === id) setView({ answered: Date.now() }); void refreshList(); }
 export const togglePin = (s: Session) => setPin(s, !isPinned(s.id));
 
 /** Shows at once. When the server did not save it, the next look at the list brings the old value back. */

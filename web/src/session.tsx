@@ -1,10 +1,12 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { attempt } from "./api.ts";
 import { DiffView } from "./asks.tsx";
+import { hrefOf } from "./actions.tsx";
+import { Dot } from "./list.tsx";
 import { openFile } from "./files.tsx";
 import { Foot } from "./foot.tsx";
 import { Icon } from "./icons.tsx";
-import { showList, toBottom, toggleFocus } from "./layout.tsx";
+import { isNear, showList, toBottom, toggleFocus } from "./layout.tsx";
 import { $, FOCUS_KEY, KEY, toolName } from "./lib.ts";
 import { QuoteButton } from "./quote.tsx";
 import { loadEarlier } from "./live.ts";
@@ -14,7 +16,8 @@ import { sessionMenu, useWorkLine, ViewButtons } from "./panels.tsx";
 import { User } from "./prompt.tsx";
 import { RunButtons } from "./runs.tsx";
 import { sidePanel } from "./side.tsx";
-import { get, place, useApp, useView } from "./state.ts";
+import { get, nextNeed, place, useApp, useView } from "./state.ts";
+import type { Session } from "./types.ts";
 import { Small } from "./ui.tsx";
 
 export function SessionView() {
@@ -45,11 +48,24 @@ function Top() {
 /** Above the message box. The way to the browser is always there. */
 function Strip() {
   const line = useWorkLine(), some = useView((v) => Boolean(v.session));
-  return <div id="strip" hidden={!line && !some}>{some && <ViewButtons place="strip" /> /* shown on a phone only */}{line && <button type="button" onClick={() => sidePanel()}>{line}</button>}</div>;
+  return <div id="strip" hidden={!line && !some}><Onward />{some && <ViewButtons place="strip" /> /* shown on a phone only */}{line && <button type="button" onClick={() => sidePanel()}>{line}</button>}</div>;
 }
 
 /* ---------- the conversation ---------- */
 /** The page starts with the end of a long conversation. */
+/** You answered here, so this is the way to the next session that needs you. It never goes there by itself: you may want to read on. */
+function Onward() {
+  const free = useView((v) => v.answered > 0 && !v.pending.length && !v.halted), next = useApp((s) => (free ? nextNeed(s) : undefined));
+  return next && <OnwardLink key={next.id} s={next} />;
+}
+function OnwardLink({ s }: { s: Session }) {
+  const since = useRef(Date.now());
+  // It takes a line from the conversation. The end stays on the screen.
+  useLayoutEffect(() => { const stay = () => { if ($("#log") && isNear()) toBottom(); }; stay(); return stay; }, []);
+  /** It comes where a button was, so the second tap of two is not for it. */
+  const steady = (e: React.MouseEvent) => { if (Date.now() - since.current < 700) e.preventDefault(); };
+  return <a className="onward" href={hrefOf(s)} title={`The next session that needs you: ${s.title}`} onClick={steady}><Dot kind="need" /><span>Next: <b>{s.title}</b></span><Icon name="right" /></a>;
+}
 function Earlier() {
   const past = useView((v) => v.past), [waits, setWaits] = useState(false);
   const load = async () => { setWaits(true); await attempt(null, loadEarlier); setWaits(false); };

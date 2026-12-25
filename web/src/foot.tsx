@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { appOf, endThere, takeOver } from "./actions.tsx";
 import { AskCard, HaltedCard } from "./asks.tsx";
-import { attempt, call, outgoing } from "./api.ts";
+import { answeredIn, attempt, call, outgoing } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { EffortPick, MessageBox, ModelPick, ModePick, useModels } from "./compose.tsx";
 import { draftOf, Editing, savedEdit, sendEdit, type Sent } from "./edit.tsx";
@@ -47,7 +47,7 @@ function Message({ place, full }: { place: (open: boolean) => void; full: boolea
     await sendOnce(draft, `/api/sessions/${v.id}/message`, message, what);
     wentOut(draft, text, files);
     if (!isCurrent(v)) return;
-    setView({ suggestion: "" }); toBottom();
+    setView({ suggestion: "" }); answeredIn(v.id); toBottom();
   });
   /** Stop means stop: what waits does not start after it. It comes back, so you can change it or send it again. */
   const stop = (e: React.MouseEvent<HTMLButtonElement>) => attempt(e.currentTarget, async () => {

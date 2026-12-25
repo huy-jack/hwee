@@ -12,7 +12,7 @@ export type Attached = { id: number; name: string; busy: boolean; photo: boolean
 export type View = {
   /** New for each opening, so a late answer for an older one is not used. */ key: number;
   /** New for each snapshot: the conversation is then drawn from the start. */ visit: number;
-  id: string; session: Session | null; lost: boolean;
+  id: string; session: Session | null; lost: boolean; /** When you last answered or wrote here, in this visit. 0: not yet. */ answered: number;
   mode: string; model: string; effort: string;
   halted: Halted; pending: Pending[]; work: Work[]; todos: Todo[]; meter: Meter | null;
   /** What you may want to write next. Empty: no idea. */ suggestion: string;
@@ -111,6 +111,10 @@ export function isOldPart(s: Session): boolean {
   while (state.cleared[to] && !been.has(to)) { been.add(to); to = state.cleared[to].to; }
   return !been.has(to) && state.sessions.some((x) => x.id === to);
 }
+/** The ones that need you, the oldest first. */
+export const needing = (sessions: Session[]) => sessions.filter((s) => s.status === "needs-you").sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id));
+/** Where you go from here: the first other one that needs you. One that is open in another program comes last, because you cannot answer it here. */
+export function nextNeed(s: State): Session | undefined { const all = needing(s.sessions).filter((x) => x.id !== s.view?.id); return all.find((x) => x.control !== "view") ?? all[0]; }
 /** What the list knows about a pull request before its platform answers. */
 export type Pull = { on: Platform; number: number; repo?: string };
 export const pullsIn = (s: Session): Pull[] => [...s.prs.map((number) => ({ on: "github" as const, number })), ...(s.pulls ?? [])];
