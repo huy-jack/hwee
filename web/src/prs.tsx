@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { call, message } from "./api.ts";
 import { GitDiff } from "./files.tsx";
@@ -6,6 +6,7 @@ import { Icon } from "./icons.tsx";
 import { $, ago, joined, plural } from "./lib.ts";
 import { Markdown } from "./markdown.tsx";
 import { get, isCurrent, newKey, setView } from "./state.ts";
+import { languageOf } from "./syntax.ts";
 import { FileTree } from "./tree.tsx";
 import type { Check, Pr, PrFile } from "./types.ts";
 import { ErrorLine, panel, Small, Soft } from "./ui.tsx";
@@ -99,11 +100,22 @@ function Merge({ p }: { p: Pr }) {
     {{ no: () => fact("good", "No conflicts with base branch", p.state === "draft" ? "This pull request is still a draft" : "Merging can be performed automatically"), yes: () => fact("bad", "This branch has conflicts that must be resolved", `With ${p.base}`), unknown: () => fact("wait", "Checking for conflicts", "GitHub has no answer yet. Check again in a few seconds") }[p.conflict]()}
   </div>;
 }
+/** The lines are there at once. Their colours wait for the whole file. */
+function FileLines({ p, c, text }: { p: Pr; c: PrFile; text: string }) {
+  const [file, setFile] = useState<string | null | undefined>(c.blob && languageOf(c.path) ? undefined : null), files = useMemo(() => (file ? [{ lines: text.split("\n").length, file }] : undefined), [text, file]);
+  useEffect(() => {
+    if (file !== undefined) return;
+    let on = true;
+    call<{ file: string | null }>(`/api/pr/file?${new URLSearchParams({ repo: p.repo, number: String(p.number), blob: c.blob! })}`).then((r) => { if (on) setFile(r.file); }, () => { if (on) setFile(null); });
+    return () => { on = false; };
+  }, []);
+  return <GitDiff text={text} path={file === undefined ? "" : c.path} files={files} />;
+}
 function Files({ p }: { p: Pr }) {
   const [files, setFiles] = useState<PrFile[] | null>(null), [error, setError] = useState("");
   useEffect(() => { call<{ files: PrFile[] }>(`/api/pr/files?${new URLSearchParams({ repo: p.repo, number: String(p.number) })}`).then((r) => setFiles(r.files), (e) => setError(message(e))); }, []);
   return <div>{error ? <ErrorLine>{error}</ErrorLine> : !files ? <Soft>Loading…</Soft> : <>
     <p className="soft">{`${plural(p.files, "file")} changed · `}<ins>{`+${p.plus}`}</ins> <del>{`−${p.minus}`}</del></p>
-    {files.length > 0 && <FileTree files={files} lines={(c) => (c.text ? <GitDiff text={c.text} /> : <Soft>{c.kind === "renamed" ? "Only the name changed." : "GitHub shows no lines for this file: it is not text, or the change is too large."}</Soft>)} />}
+    {files.length > 0 && <FileTree files={files} lines={(c) => (c.text ? <FileLines p={p} c={c} text={c.text} /> : <Soft>{c.kind === "renamed" ? "Only the name changed." : "GitHub shows no lines for this file: it is not text, or the change is too large."}</Soft>)} />}
     {p.files > files.length && <Soft>{`${p.files - files.length} more files are not listed.`}</Soft>}</>}</div>;
 }

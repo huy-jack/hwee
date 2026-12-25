@@ -75,6 +75,9 @@ const tsx = `@@ -8,7 +8,10 @@ export function Settings() {
        <TextSize />
      </Section>
    );`;
+/** The whole file after the change: the page needs it for the colours of the lines. */
+const whole = (before: string, diff: string, after = "") => before + diff.split("\n").slice(1).filter((l) => !l.startsWith("-")).map((l) => `${l.slice(1)}\n`).join("") + after;
+const file = { css: whole("", css), tsx: whole(`import { Section } from "./section";\nimport { TextSize } from "./text-size";\nimport { Choice } from "./choice";\nimport { useTheme } from "./theme";\n\n/** The page with your own choices. */\nexport function Settings() {\n`, tsx, "}\n") };
 const change = (path: string, kind: string, plus: number, minus: number) => ({ path, kind, plus, minus, binary: false, hidden: false, stamp: `s-${path.length}` });
 const changed = [change("src/theme.css", "changed", 9, 1), change("src/settings.tsx", "changed", 4, 1), change("test/theme.test.ts", "added", 32, 0)];
 const meter = { model: "claude-opus-5-6", context: 18, cost: 0.64, fiveHour: { used: 34, resets: "2026-12-23T12:00:00Z" }, sevenDay: { used: 21, resets: "2026-12-27T12:00:00Z" } };
@@ -87,7 +90,7 @@ function fixture(): Fixture {
   fx.snapshot[id(5)] = { items, meter };
   fx.snapshot[id(1)] = { items: [{ kind: "user", text: "The total is 1 cent too low for some orders. Find out why and fix it.", uuid: "u1" }, items[1], { kind: "text", text: "Found it. The code rounds **each line** of the order, and then adds them.\n\nIt must add first and round **once**, at the end. I changed that in `src/total.ts`.\n\nNow I want to run the tests.", uuid: "a1" }], pending: [{ requestId: "r1", tool: "Bash", input: { command: "npm test -- --run checkout", description: "Run the tests of the checkout" }, always: [] }], meter };
   fx.on.set(`GET /api/sessions/${id(5)}/changes`, { folders: [{ path: REPO, branch: "dark-mode", base: "origin/main", commits: 1, more: 0, mine: [], mineCommits: 0, mineMore: 0, openFiles: changed, branchFiles: changed }] });
-  fx.on.set("GET /api/diff", (_body: unknown, url: URL) => ({ text: url.searchParams.get("path") === "src/theme.css" ? css : tsx, cut: false }));
+  fx.on.set("GET /api/diff", (_body: unknown, url: URL) => { const [text, now] = url.searchParams.get("path") === "src/theme.css" ? [css, file.css] : [tsx, file.tsx]; return { text, cut: false, files: [{ lines: text.split("\n").length, file: now }] }; });
   for (const n of [5, 6]) fx.on.set(`GET /api/sessions/${id(n)}/prs`, { prs: [{ ...data.prs()[0], number: 36 + n }], more: 0 });
   return fx;
 }
@@ -116,7 +119,7 @@ const wide = { width: 1360, height: 850 }, phone = { width: 390, height: 800, ph
 const all: Promise<void>[] = [];
 for (const dark of [false, true]) {
   all.push(shot(dark ? "home-dark" : "home-light", { ...wide, dark }, (page) => open(page, 5)));
-  all.push(shot(dark ? "changes-dark" : "changes-light", { ...wide, dark }, async (page) => { await open(page, 5); await page.click("#views [data-kind=diff]"); await page.click('#review button:has-text("theme.css")'); await page.mouse.move(0, 849); }));
+  all.push(shot(dark ? "changes-dark" : "changes-light", { ...wide, dark }, async (page) => { await open(page, 5); await page.click("#views [data-kind=diff]"); await page.click('#review button:has-text("settings.tsx")'); await page.mouse.move(0, 849); }));
 }
 all.push(shot("phone-list", phone, (page) => page.waitForSelector(".row, .card")), shot("phone-ask", phone, (page) => open(page, 1)), shot("phone-answer", { ...phone, dark: true }, (page) => open(page, 5)));
 await Promise.all(all);

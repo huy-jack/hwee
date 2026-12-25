@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createReadStream, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -214,26 +214,47 @@ export async function readChanges(dirs: string[], calls: CommitCall[] = []): Pro
   }
   return order(folders.filter((f) => !held.has(f) || f.mine.length));
 }
-export type FileDiff = { text: string; cut: boolean };
+/** `files`: the new file of each part of the change, for the colours of its lines. `lines` is how many lines of `text` that part has. */
+export type FileDiff = { text: string; cut: boolean; files: { lines: number; file: string | null }[] };
 export async function readDiff(cwd: string, scope: Scope, path: string, old?: string, calls: CommitCall[] = []): Promise<FileDiff | "missing" | "hidden"> {
   if (isSecret(path) || isSecret(old ?? "")) return "hidden";
   // Exactly this one file: the name of a folder would give the text of every file in it, also the hidden ones.
   const read = async (between: string[], names: string[]) => { const from = [...between, "--", ...names]; return path && (await git(cwd, [...DIFF, "--name-only", "-z", ...from])) === `${path}\0` ? git(cwd, [...DIFF, ...from]) : ""; };
   if (scope === "session") {
-    const parts: string[] = [];
-    for (const r of await ownRuns(cwd, calls)) parts.push((old && (await read([r.from, r.to], [old, path]))) || (await read([r.from, r.to], [path])));
-    const all = parts.filter(Boolean);
-    return all.length ? shorten(all.map(linesOf).filter(Boolean).join("\n")) : "missing";
+    const parts: Part[] = [];
+    for (const r of await ownRuns(cwd, calls)) {
+      const text = linesOf((old && (await read([r.from, r.to], [old, path]))) || (await read([r.from, r.to], [path])));
+      if (text !== null) parts.push({ text, file: text ? await fileIn(cwd, r.to, path) : null });
+    }
+    return parts.length ? joinParts(parts) : "missing";
   }
   let text = await read([scope === "open" ? "HEAD" : (await baseOf(cwd)).sha], [...(old ? [old] : []), path]);
   // Not in Git yet. Git itself must name the file, so a path outside this folder cannot be read.
   if (!text && path && (await git(cwd, ["ls-files", "-o", "--exclude-standard", "-z", "--", path])) === `${path}\0`) text = await git(cwd, [...DIFF, "--no-index", "--", "/dev/null", path], [1]);
-  if (!text) return "missing";
-  return shorten(linesOf(text));
+  const lines = linesOf(text);
+  return lines === null ? "missing" : joinParts([{ text: lines, file: lines ? await fileNow(cwd, path) : null }]);
 }
-/** The changed parts, without the lines about the file itself. */
-const linesOf = (text: string) => { const at = text.search(/^@@/m); return at < 0 ? "" : text.slice(at).replace(/\n$/, ""); };
-const shorten = (text: string): FileDiff => { const cut = text.length > MAX_DIFF; return { text: cut ? text.slice(0, text.lastIndexOf("\n", MAX_DIFF)) : text, cut }; };
+/** The changed parts, without the lines about the file itself. Null when nothing changed. */
+const linesOf = (text: string) => { if (!text) return null; const at = text.search(/^@@/m); return at < 0 ? "" : text.slice(at).replace(/\n$/, ""); };
+type Part = { text: string; file: string | null };
+/** One text of all parts. The files together stay below five times its limit. */
+function joinParts(parts: Part[]): FileDiff {
+  const some = parts.filter((p) => p.text), text = some.map((p) => p.text).join("\n"), cut = text.length > MAX_DIFF;
+  let room = 5 * MAX_DIFF;
+  const files = some.map(({ text, file }) => ({ lines: text.split("\n").length, file: file !== null && (room -= file.length) >= 0 ? file : null }));
+  return { text: cut ? text.slice(0, text.lastIndexOf("\n", MAX_DIFF)) : text, cut, files };
+}
+const notLong = (text: string) => (text.length > MAX_DIFF ? null : text);
+/** The file as it is in a commit. Null when it is not there, or too long for colours. */
+const fileIn = (cwd: string, commit: string, path: string) => git(cwd, ["cat-file", "blob", `${commit}:${path}`]).then(notLong, () => null);
+/** The file as it is now. Never through a link: a link in the repo can lead to a file with keys, and Git shows only its address. */
+async function fileNow(cwd: string, path: string): Promise<string | null> {
+  try {
+    const at = join(await realpath(cwd), path);
+    if ((await realpath(at)) !== at || (await stat(at)).size > 4 * MAX_DIFF) return null; // a letter has up to 4 bytes
+    return notLong(await readFile(at, "utf8"));
+  } catch { return null; } // deleted
+}
 
 /* ---------- pull requests ---------- */
 export type Check = { name: string; url: string; state: "good" | "bad" | "wait" | "skip"; seconds: number };
@@ -285,17 +306,32 @@ export async function readPr(link: PrLink, fresh = false): Promise<Pr> {
   if (value) return error ? { ...value, old: { at, why: ghError(error) } } : value;
   return { ...toPr(link, { url: `https://github.com/${link.repo}/pull/${link.number}`, title: `Pull request #${link.number}` }), error: ghError(error) };
 }
-export type PrFile = Change & { text: string | null };
-/** `text` is null when GitHub sends no lines: an image, or a very large change. */
+/** `text` is null when GitHub sends no lines: an image, or a very large change. `blob` is the name of the file with this content. */
+export type PrFile = Change & { text: string | null; blob?: string };
 export const toPrFile = (f: any): PrFile => {
   const hidden = isSecret(f.filename) || isSecret(f.previous_filename ?? "");
-  return { path: f.filename, ...(f.previous_filename ? { old: f.previous_filename } : {}), kind: f.status === "added" ? "added" : f.status === "removed" ? "deleted" : f.status === "renamed" ? "renamed" : "changed", plus: f.additions, minus: f.deletions, binary: !f.patch && !f.changes && f.status !== "renamed", hidden, text: hidden ? null : f.patch ?? null };
+  return { path: f.filename, ...(f.previous_filename ? { old: f.previous_filename } : {}), kind: f.status === "added" ? "added" : f.status === "removed" ? "deleted" : f.status === "renamed" ? "renamed" : "changed", plus: f.additions, minus: f.deletions, binary: !f.patch && !f.changes && f.status !== "renamed", hidden, text: hidden ? null : f.patch ?? null, ...(!hidden && f.patch && f.status !== "removed" && f.sha ? { blob: String(f.sha) } : {}) };
 };
 export async function readPrFiles(link: PrLink): Promise<PrFile[] | { error: string }> {
   const page = (n: number) => gh(["api", `repos/${link.repo}/pulls/${link.number}/files?per_page=100&page=${n}`]);
   try {
     const files: any[] = [];
     for (let n = 1; n <= MAX_FILES / 100; n++) { const some = await page(n); files.push(...some); if (some.length < 100) break; }
-    return files.map(toPrFile);
+    const list = files.map(toPrFile);
+    for (const f of list) if (f.blob) { shown.delete(`${link.repo} ${f.blob}`); shown.add(`${link.repo} ${f.blob}`); }
+    while (shown.size > 5_000) shown.delete(shown.values().next().value!);
+    return list;
   } catch (e) { return { error: ghError(e) }; }
+}
+/** The files whose lines went to the page. Only these can be asked for as a whole: so never a file that can hold keys. */
+const shown = new Set<string>(), blobs = new Map<string, Promise<string | null>>();
+/** The whole new file of a pull request, for the colours. What has this name never changes, so GitHub is asked once. */
+export function readPrFile(link: Pick<PrLink, "repo">, blob: string): Promise<string | null> {
+  const key = `${link.repo} ${blob}`, had = blobs.get(key);
+  if (had) return had;
+  if (!shown.has(key)) return Promise.resolve(null);
+  const job = gh(["api", `repos/${link.repo}/git/blobs/${blob}`]).then((b) => (b.encoding === "base64" ? notLong(Buffer.from(b.content, "base64").toString("utf8")) : null));
+  blobs.set(key, job); job.catch(() => blobs.delete(key));
+  if (blobs.size > 30) blobs.delete(blobs.keys().next().value!);
+  return job;
 }

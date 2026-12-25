@@ -1,17 +1,18 @@
 import { useRef } from "react";
 import { call, attempt } from "./api.ts";
 import { boxes } from "./boxes.ts";
+import { Code } from "./colour.tsx";
 import { Icon } from "./icons.tsx";
 import { isNear, toBottom } from "./layout.tsx";
 import { shortPath, store } from "./lib.ts";
 import { changeRun, type Run } from "./log.ts";
-import type { Code } from "./markdown.tsx";
+import type { Code as Block } from "./markdown.tsx";
 import { get, isCurrent, setView, toast, useView } from "./state.ts";
 import { blankOf, risksOf } from "./text.ts";
 import { closeDialog, confirmDialog, openDialog, Small, Soft } from "./ui.tsx";
 
 /** A Run button on each command that Claude gives you. It does the same as "!" and the command. */
-export function RunButtons({ code }: { code: Code }) {
+export function RunButtons({ code }: { code: Block }) {
   const r = useView((v) => v.log.runs.find((r) => r.code === code)), control = useView((v) => v.session!.control);
   return r && <span className="runs">{(control === "full" || control === "resume") && <Parts r={r} />}</span>;
 }
@@ -31,7 +32,7 @@ function Parts({ r }: { r: Run }) {
 function askRun(r: Run) {
   const risks = risksOf(r.command), hidden = matchMedia("(max-width: 800px), (pointer: coarse)").matches && r.code.pre.scrollWidth > r.code.pre.clientWidth;
   if (!risks.length && !hidden && get().settings.run !== "always") return startRun(r);
-  openDialog(<><h3>Run this command?</h3><pre className="whole">{r.command}</pre>{risks.map((x) => <p key={x.says} className="risk">{x.says}</p>)}<Soft>{`It runs on the computer, in ${shortPath(get().view!.session!.cwd)}.`}</Soft>
+  openDialog(<><h3>Run this command?</h3><Code className="whole" text={r.command} language="shellscript" />{risks.map((x) => <p key={x.says} className="risk">{x.says}</p>)}<Soft>{`It runs on the computer, in ${shortPath(get().view!.session!.cwd)}.`}</Soft>
     <div className="actions"><button className="btn" type="button" onClick={closeDialog}>Cancel</button><button className={risks.length ? "btn danger" : "btn primary"} type="button" onClick={() => { closeDialog(); startRun(r); }}>{risks.length ? `Run and ${risks[0].verb}` : "Run"}</button></div></>);
 }
 function startRun(r: Run) {

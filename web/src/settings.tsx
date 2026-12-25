@@ -58,7 +58,7 @@ function Look() {
   </>;
 }
 const PREVIEW = "The page now has **one language**. See the [plan](https://example.com). Tiếng Việt: ưu, ệ, ữ, đ.\n\n```bash\npnpm test --run\n```";
-const Preview = () => <div className="preview" aria-hidden="true" inert><div className="user">Fix the sign-up page.</div><Markdown text={PREVIEW} base={null} /><GitDiff text={"@@ -1,2 +1,2 @@\n-const pages = 1;\n+const pages = 2;"} />
+const Preview = () => <div className="preview" aria-hidden="true" inert><div className="user">Fix the sign-up page.</div><Markdown text={PREVIEW} base={null} /><GitDiff path="pages.ts" text={"@@ -1,2 +1,2 @@\n-const pages = [\"home\"]; // one\n+const pages = [\"home\", \"sign-up\"]; // two"} />
   <div className="frame"><div className="box"><span>Message Claude</span><span className="send"><Icon name="up" /></span></div></div></div>;
 
 /* ---------- new sessions ---------- */

@@ -33,7 +33,7 @@ import { look, shownUpdate, skip, startUpdate, updateNow, watchUpdates } from ".
 import { whoUses } from "./src/usage.ts";
 import { hear, isAwake, NO_MODEL, readSound, wake } from "./src/voice.ts";
 import { voiceFiles, type Voice } from "./src/voices.ts";
-import { prLink, readChanges, readDiff, readPr, readPrFiles, trace } from "./src/work.ts";
+import { prLink, readChanges, readDiff, readPr, readPrFile, readPrFiles, trace } from "./src/work.ts";
 
 const HOST = process.env.DASHBOARD_HOST ?? "127.0.0.1";
 const PORT = Number(process.env.DASHBOARD_PORT ?? 5197);
@@ -166,6 +166,11 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const files = await readPrFiles(link);
     if ("error" in files) throw new HttpError(502, files.error);
     return json(res, 200, { files });
+  }
+  if (req.method === "GET" && url.pathname === "/api/pr/file") { // null: the page does without
+    const link = prLink(`https://github.com/${url.searchParams.get("repo")}/pull/${url.searchParams.get("number")}`), blob = url.searchParams.get("blob") ?? "";
+    if (!link || !/^[0-9a-f]{40,64}$/.test(blob)) throw new HttpError(400, "This is not a file of a pull request.");
+    return json(res, 200, { file: await readPrFile(link, blob).catch(() => null) });
   }
   if (req.method === "GET" && url.pathname === "/api/diff") {
     const scope = url.searchParams.get("scope"), cwd = parseFolder(url.searchParams.get("cwd"));

@@ -7,7 +7,7 @@ export default defineConfig({
   publicDir: false,
   plugins: [react()],
   build: { outDir: "../dist", emptyOutDir: true, assetsInlineLimit: 0, modulePreload: false },
-  // What draws the diagrams, in many small files: a browser loads only those of the kinds of diagram that it meets. Their own folder.
+  // What draws the diagrams and what colours code, in many small files: a browser loads only those of the kinds of diagram and the languages that it meets. Their own folder.
   worker: { format: "es", rolldownOptions: { output: { entryFileNames: "assets/draw/[name]-[hash].js", chunkFileNames: "assets/draw/[name]-[hash].js" } } },
   // `npm run dev`: the page with instant updates. The rest comes from a server on another port, never from the live one.
   server: { proxy: Object.fromEntries(["/api", "/app.css", "/look", "/fonts", "/sw.js", "/icon", "/offline", "/manifest.webmanifest"].map((path) => [path, process.env.DASHBOARD_URL ?? "http://127.0.0.1:5297"])) },

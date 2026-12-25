@@ -2,6 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { colourBlock } from "./colour.tsx";
 import { Drawing } from "./drawing.tsx";
 import { openFile } from "./files.tsx";
 import { get } from "./state.ts";
@@ -32,7 +33,7 @@ function linkDocs(node: HTMLElement, base: string, from?: From) {
 }
 
 /** A code block: React puts its buttons in `head`. */
-export type Code = { head: HTMLElement; pre: HTMLElement; language: string; text: string; /** A diagram: React draws the whole block here. `open`: Claude still writes it. */ spot?: { node: HTMLElement; open: boolean } };
+export type Code = { head: HTMLElement; pre: HTMLElement; language: string; text: string; /** Claude still writes it. */ open: boolean; /** A diagram: React draws the whole block here. */ spot?: HTMLElement };
 export type Rendered = { nodes: ChildNode[]; codes: Code[] };
 type RenderOptions = { /** The folder that short file paths start from. Null: no previews. */ base?: string | null; /** A file keeps its own line breaks, a message shows each one. */ breaks?: boolean; /** Where "Back" in a preview goes. */ from?: From; /** Claude still writes this text. */ live?: boolean };
 /** Safe HTML elements from Markdown. React does not know them: `Page` puts them in the page. */
@@ -48,14 +49,15 @@ export function render(text: string, { base = get().view?.session?.cwd ?? "", br
   node.querySelectorAll("table").forEach((t) => { const wrap = element("div", { className: "table" }); t.replaceWith(wrap); wrap.append(t); t.querySelectorAll("code, a").forEach((e) => e.classList.toggle("long", e.textContent.length > 30)); }); // only a long path can break
   const codes = [...node.querySelectorAll("pre")].map((pre): Code => {
     const language = pre.querySelector("code")?.className.match(/language-([\w+#-]+)/)?.[1] ?? "", source = pre.textContent.replace(/\n$/, "");
+    const open = live && node.lastElementChild!.contains(pre) && !/\n[ \t>]*(`{3,}|~{3,})\s*$/.test(text);
     if (language === "mermaid") {
-      const spot = element("div", { className: "code diagram" }), open = live && node.lastElementChild!.contains(pre) && !/\n[ \t>]*(`{3,}|~{3,})\s*$/.test(text);
+      const spot = element("div", { className: "code diagram" });
       pre.replaceWith(spot);
-      return { head: spot, pre, language, text: source, spot: { node: spot, open } };
+      return { head: spot, pre, language, text: source, open, spot };
     }
     const head = element("div", { className: "codehead" }, element("span", { textContent: language })), box = element("div", { className: "code" });
     pre.replaceWith(box); box.append(head, pre);
-    return { head, pre, language, text: source };
+    return { head, pre, language, text: source, open };
   });
   if (base !== null) linkDocs(node, base, from); // a file links its own paths
   return { nodes: [...node.childNodes], codes };
@@ -64,12 +66,16 @@ type Click = { onClick?: React.MouseEventHandler<HTMLDivElement> };
 /** On its own and before the diagrams: React runs the effects in this order, so a diagram is in the page when it asks for its width. */
 function Nodes({ of, onClick }: { of: Rendered } & Click) {
   const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { ref.current!.replaceChildren(...of.nodes); }, [of]);
+  useLayoutEffect(() => {
+    ref.current!.replaceChildren(...of.nodes);
+    const ends = of.codes.filter((c) => !c.spot && !c.open).map((c) => colourBlock(c.pre, c.language, c.text));
+    return () => { for (const end of ends) end(); };
+  }, [of]);
   return <div className="md" ref={ref} onClick={onClick} />;
 }
 /** `buttons` come before "Copy" in the head of a code block. */
 export function Page({ of, buttons, onClick }: { of: Rendered; buttons?: (code: Code) => ReactNode } & Click) {
-  return <><Nodes of={of} onClick={onClick} />{of.codes.map((code, n) => (code.spot ? createPortal(<Drawing text={code.text} open={code.spot.open} />, code.spot.node, String(n))
+  return <><Nodes of={of} onClick={onClick} />{of.codes.map((code, n) => (code.spot ? createPortal(<Drawing text={code.text} open={code.open} />, code.spot, String(n))
     : createPortal(<>{buttons?.(code)}<CopyButton text={() => code.text} /></>, code.head, String(n))))}</>;
 }
 export function Markdown({ text, base, breaks, live }: { text: string } & Omit<RenderOptions, "from">) {

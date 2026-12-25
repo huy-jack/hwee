@@ -40,7 +40,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 |---|---|
 | **Answer from the list** | Allow a command, choose an option or approve a plan, without opening the session |
 | **See the work of a session** | The right sidebar shows what runs, what ended, the changes, the pull requests, and the screenshots, links and files that Claude made. Click one to see all of it |
-| **Read the changes** | Every changed file beside the conversation. Click a line to comment, and Claude gets your comments as one message |
+| **Read the changes** | Every changed file beside the conversation, with colours for the code in 21 languages. Click a line to comment, and Claude gets your comments as one message |
 | **Follow pull requests** | Checks, reviews and conversation, with the login of `gh` |
 | **See the ticket** | The Linear or Jira ticket that the session works on: status, description and comments. Change its status, write a comment, or give it to Claude. Hwee finds it from the branch or your first message. It uses the connection that Claude has already, and you can disconnect it for each profile |
 | **Focus on one session** | Focus mode hides everything except the conversation and the message box. A number at the top still says how many other sessions need you. Press `Ctrl Shift .` or `⌘⇧.`, and Esc to leave it |

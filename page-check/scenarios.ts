@@ -835,6 +835,37 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     const f = data.folders(); f[0].branchFiles[0].plus = 99; t.fx.on.set(`GET /api/sessions/${ID.idle}/changes`, { folders: f });
     t.fx.send(ID.idle, status("idle")); await t.snap("loads-again-by-itself");
   },
+  /** Colours of code: they come after the text, move nothing, and know the whole file. */
+  async colours(t) {
+    const now = ["/**", ...Array.from({ length: 20 }, (_, i) => ` * line ${i}`), " * const NEW = 1;", " */", "export const total = (a: Item) => `sum ${a.b}`; // done"], was = " * const old = 2;", diff = `@@ -21,4 +21,4 @@\n  * line 19\n-${was}\n+${now[21]}\n  */\n ${now[23]}`;
+    const inside = (where: string) => t.page.locator(where).evaluate((x) => [...x.querySelectorAll("[class^=c-]")].map((p) => `${p.className.slice(2)}:${p.textContent!.trim()}`)), there = (where: string) => t.page.waitForSelector(`${where} [class^=c-]`, { state: "attached", timeout: 15_000 }), look = () => t.page.locator(".lines").evaluate((x) => [x.textContent, x.getBoundingClientRect().height]);
+    const whole = ["note:* line 19", `note:${was.trim()}`, `note:${now[21].trim()}`, "note:*/", "word:export const", "name:total", "type:Item", "text:`sum", "text:`", "note:// done"], same = (a: unknown, b: unknown, what: string) => t.check(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)}`);
+    let start = () => {}; const held = new Promise<void>((r) => { start = r; }); await t.page.context().route(/syntax\.worker/, async (r) => { await held; await r.continue(); });
+    t.fx.on.set("GET /api/diff", { text: diff, cut: false, files: [{ lines: 6, file: now.join("\n") }] });
+    await t.go(session(ID.idle)); await open(t, "diff"); await t.click('.tree button:has(span:text-is("total.ts"))'); await t.snap("text-first");
+    const before = await look(); t.check(await t.page.locator(".lines [class^=c-]").count() === 0 && String(before[0]).includes("const NEW"), "the text does not wait for its colours");
+    start(); await there(".lines"); await t.snap("coloured"); same(await look(), before, "the colours move nothing"); same(await inside(".lines"), whole, "the lines inside a long comment are a comment, on both sides");
+    // A comment on a line works on coloured lines, and keeps the text of the line.
+    await t.page.locator(".lines > div > button").nth(2).click(); await t.page.keyboard.type("Why?"); await t.key("Control+Enter"); await t.settle(200); t.check(await t.page.locator(".lines .remark").count() === 1, "a comment on a coloured line"); same(await inside(".lines"), whole, "the colours stay beside a comment"); await t.snap("with-a-comment");
+    // A pull request: the lines come from GitHub, and the whole file after them.
+    t.fx.on.set("GET /api/pr/files", { files: [{ ...data.prFiles[0], text: diff, blob: "a".repeat(40) }] }); t.fx.on.set("GET /api/pr/file", { file: now.join("\n") });
+    await t.go(session(ID.prs)); await open(t, "pull"); await t.click(".prlist button >> nth=0"); await t.click(".prtabs button >> nth=3"); if (t.phone) await t.click('.tree button:has(span:text-is("total.ts"))'); await there(".lines"); same(await inside(".lines"), whole, "a pull request knows the whole file"); await t.snap("pull-request");
+    t.fx.fail("GET /api/pr/file", "no", 502); await t.page.reload(); await t.settle(800); if (!await t.page.locator(".prtabs").isVisible()) { await open(t, "pull"); await t.click(".prlist button >> nth=0"); } await t.click(".prtabs button >> nth=3"); if (t.phone) await t.click('.tree button:has(span:text-is("total.ts"))'); await there(".lines"); t.check((await inside(".lines")).includes("word:export const"), "without the file the lines alone get colours");
+    // A request to allow, an edit of Claude, and the code in a message.
+    t.fx.snapshot[ID.bash] = { items: [{ kind: "tool", id: "e1", name: "Edit", summary: "/home/me/dev/shop/a.py", detail: "", diff: " x = 1\n-return None\n+return 'a'" }, { kind: "text", uuid: "c1", text: "Two blocks:\n\n```ts\nconst a = 1;\n```\n\n```text\nconst b = 1;\n```" }], pending: [data.bash, { ...data.edit, diff: "-const a = 1;\n+const b = 'x';" }, data.tool] };
+    await t.go(session(ID.bash)); await there(".ask .diff"); await t.snap("asks"); await t.page.locator("#log .code").first().scrollIntoViewIfNeeded(); await there("#log .code"); const cards = t.page.locator(".ask");
+    same(await inside(".ask .diff"), ["word:const", "number:1", "word:const", "text:'x'"], "an edit to allow"); same(await cards.first().locator("pre").innerText(), data.bash.input.command, "a command to allow keeps its text"); t.check(await cards.first().locator("pre .c-name").count() > 0, "a command to allow has colours");
+    same(await t.page.locator("#log .code pre").evaluateAll((all) => all.map((x) => [x.textContent, x.querySelectorAll("[class^=c-]").length])), [["const a = 1;\n", 2], ["const b = 1;\n", 0]], "only a block with a language that we know");
+    t.check(await t.page.locator("#log .diff [class^=c-]").count() === 0, "a closed edit waits"); await t.page.locator("#log .steps > summary").click(); await t.settle(200); if (!await t.page.locator("#log .tool .diff").isVisible()) await t.page.locator("#log .tool > summary").click(); await there("#log .diff"); same(await inside("#log .diff"), ["number:1", "word:return", "number:None", "word:return", "text:'a'"], "an edit that is open"); await t.snap("edit");
+    // While Claude writes: no colours before a block is complete, and then they stay through the next words.
+    const send = async (text: string) => { t.fx.send(ID.bash, { type: "delta", text }); await t.settle(); }, last = "#partial .code pre";
+    await send("Look:\n\n```ts\nconst z"); t.check(await t.page.locator(`${last} [class^=c-]`).count() === 0, "an unfinished block has no colours"); await send(" = 2;\n```\n\nThis"); await there(last); await send(" is"); t.check(await t.page.locator(`${last} [class^=c-]`).count() === 2, "the colours do not blink when the message grows"); await t.snap("written");
+  },
+  /** The part that finds the colours does not load: the code stays as it was. */
+  async coloursGone(t) {
+    await t.page.context().route(/syntax\.worker/, (r) => r.abort());
+    await t.go(session(ID.idle)); await open(t, "diff"); await t.click('.tree button:has(span:text-is("total.ts"))'); await t.settle(300); await t.snap("plain"); t.check((await t.page.locator(".lines").innerText()).includes("const b = 3;") && await t.page.locator("[class^=c-]").count() === 0, "the lines are there without colours");
+  },
   async pulls(t) {
     t.fx.hold = /\/prs/; await t.go(session(ID.prs)); await open(t, "pull"); await t.snap("loading"); t.fx.release(); await t.snap("list");
     await t.click(".prlist button >> nth=0"); await t.snap("one"); await t.click(".prsum"); await t.snap("details");

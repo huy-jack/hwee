@@ -60,6 +60,6 @@ function ChangeLines({ f, c, now }: { f: Folder; c: Change; now: Scope }) {
   if (c.binary) return <Soft>This is not a text file.</Soft>;
   if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!d) return <Soft>Loading…</Soft>;
-  return <>{d.text ? <GitDiff text={d.text} on={{ folder: f.path, scope: now, file: c.path, path: f.path === get().view!.session!.cwd ? c.path : `${f.path}/${c.path}` }} /> : <Soft>{KIND[c.kind] === "New" ? "This new file is empty." : "Only the name or the rights changed."}</Soft>}
+  return <>{d.text ? <GitDiff text={d.text} path={c.path} files={d.files} on={{ folder: f.path, scope: now, file: c.path, path: f.path === get().view!.session!.cwd ? c.path : `${f.path}/${c.path}` }} /> : <Soft>{KIND[c.kind] === "New" ? "This new file is empty." : "Only the name or the rights changed."}</Soft>}
     {d.cut && <Soft>The rest is too long to show here.</Soft>}{d.text && <AskHint />}</>;
 }

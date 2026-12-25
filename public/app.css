@@ -15,6 +15,8 @@
   --add: light-dark(#dcf1e3, #1d3d2c); --del: light-dark(#f9e0dc, #47231f); --ins: var(--plus); --dels: var(--bad);
   /* What the prompt box sends: a command, a skill, a file. */
   --cmd: light-dark(#8f4100, #ffab5e); --skill: light-dark(#6536c6, #b79bff); --file: light-dark(#1955bd, #7db0ff);
+  /* The parts of code. No red and no green: those mean removed and added. They can be read on every line of a change. */
+  --code-word: light-dark(#6536c6, #c9b3ff); --code-text: light-dark(#0b5f5f, #7fd8d0); --code-number: light-dark(#863d00, #ffbe85); --code-name: light-dark(#184fae, #9cc4ff); --code-type: light-dark(#8a1a52, #ffa9cf); --code-note: light-dark(#55544f, #b9b8b0);
   --sans: system-ui, sans-serif; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; --col: 700px;
   /* Steps of the Look settings. 1 is normal: `fs` text, `cs` code, `sp` rows, `gap` between messages. */
   --fs: 1; --cs: 1; --sp: 1; --gap: 1; --lh: 1.6;
@@ -245,7 +247,8 @@ form.ask { scroll-padding-bottom: 76px; } .panel:has(form.ask) { scroll-padding-
 .menu button { display: block; width: 100%; min-height: 40px; padding: 6px 10px; border-radius: 8px; border: 0; background: none; text-align: left; cursor: pointer; }
 .menu button[aria-selected="true"] { background: var(--sunk); } .menu b { font: 600 var(--c14) var(--mono); overflow-wrap: anywhere; }
 .menu button:has(svg) { display: flex; align-items: center; gap: 10px; } .menu svg { flex: none; width: 16px; height: 16px; color: var(--soft); } .menu small { display: block; font-size: var(--f13); color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .menu p { margin: 0; padding: 12px; color: var(--soft); }
-.diff span { display: block; } .diff .add { background: var(--add); } .diff .del { background: var(--del); }
+.diff > span { display: block; } .diff .add { background: var(--add); } .diff .del { background: var(--del); }
+.c-word { color: var(--code-word); } .c-text { color: var(--code-text); } .c-number { color: var(--code-number); } .c-name { color: var(--code-name); } .c-type { color: var(--code-type); } .c-note { color: var(--code-note); } .c-in { color: var(--ins); } .c-out { color: var(--dels); }
 /* What you can do with your message. With a mouse beside it, on a phone after a tap inside it. */
 .user { position: relative; } .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; margin: 2px -8px -4px 0; white-space: normal; user-select: none; -webkit-user-select: none; } .acts .copy { padding: 0 8px; } .acts .copy:disabled { opacity: 1; cursor: default; }
 @media (hover: hover) and (pointer: fine) {

@@ -103,7 +103,7 @@ const Step = memo(function Step({ t }: { t: Tool }) {
   return <details className={t.failed ? "tool failed" : "tool"}>
     <summary><Icon name={STEP_ICON[t.kind]} /><b>{toolName(t.name)}</b><span>{t.label}</span></summary>
     {/^(Read|Write|Edit|MultiEdit)$/.test(t.name) && SHOWN.test(t.path) && <Small label="Preview file" sign="eye" onClick={() => openFile(t.path, get().view!.session!.cwd)} />}
-    {t.diff ? <DiffView diff={t.diff} /> : <pre>{t.detail}</pre>}
+    {t.diff ? <DiffView diff={t.diff} path={t.path} /> : <pre>{t.detail}</pre>}
     {t.results.map((r, i) => <pre key={i}>{r}</pre>)}
   </details>;
 });

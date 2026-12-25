@@ -1,18 +1,21 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { attempt, call, refreshList } from "./api.ts";
 import { browserPanel, freeBrowser } from "./browser.tsx";
+import { Code, Coloured, useColours } from "./colour.tsx";
 import { KEY, shortPath, toolName } from "./lib.ts";
 import { askMoved } from "./shortcuts.tsx";
 import { Icon } from "./icons.tsx";
 import { isNear, toBottom } from "./layout.tsx";
 import { Markdown } from "./markdown.tsx";
 import { toast, useApp } from "./state.ts";
+import { languageOf, signedLines } from "./syntax.ts";
 import type { Ask, Halted, Pending, Session } from "./types.ts";
 import { closeDialog, panel, Soft } from "./ui.tsx";
 
-export function DiffView({ diff }: { diff: string }) {
-  return <pre className="diff">{diff.split("\n").map((l, i) => <span key={i} className={l[0] === "+" ? "add" : l[0] === "-" ? "del" : undefined}>{`${l}\n`}</span>)}</pre>;
+export function DiffView({ diff, path }: { diff: string; path: string }) {
+  const lines = useMemo(() => signedLines(diff), [diff]), signs = useMemo(() => diff.split("\n").map((l) => l.slice(0, 1)), [diff]), { node, parts } = useColours(lines, languageOf(path));
+  return <pre className="diff" ref={node}>{lines.map((l, i) => <span key={i} className={l.kind || undefined}>{signs[i]}<Coloured text={l.text} parts={parts?.[i]} />{"\n"}</span>)}</pre>;
 }
 type Answer = { decision: "allow" | "deny" | "always"; reason?: string; answers?: Record<string, string> };
 type Reply = (button: HTMLButtonElement, answer: Answer) => void;
@@ -24,7 +27,7 @@ export function AskCard({ p, id, after }: { p: Pending; id: string; after?: () =
   if (p.tool === "AskUserQuestion") return <QuestionCard id={p.requestId} of={id} questions={p.input.questions as Question[]} reply={reply} folds={!after} />;
   const i = p.input as { command?: string; plan?: string; description?: string; file_path?: string };
   return <section className="ask" data-request={p.requestId}><h3>{`Allow ${toolName(p.tool)}?`}</h3>{(i.description || i.file_path) && <p>{i.description ?? shortPath(i.file_path!)}</p>}
-    {p.diff ? <DiffView diff={p.diff} /> : i.plan ? <Markdown text={i.plan} /> : <pre>{i.command ?? JSON.stringify(i, null, 2)}</pre>}
+    {p.diff ? <DiffView diff={p.diff} path={i.file_path ?? ""} /> : i.plan ? <Markdown text={i.plan} /> : <Code text={i.command ?? JSON.stringify(i, null, 2)} language={i.command ? "shellscript" : "json"} />}
     <input ref={reason} placeholder="Reason, if you deny (optional)" aria-label="Reason for denying" />
     <div className="actions"><button className="btn bad" title={`Deny (${KEY}Backspace)`} onClick={(e) => reply(e.currentTarget, { decision: "deny", reason: reason.current!.value })}>Deny</button><button className="btn primary" title={`Allow once (${KEY}Enter)`} onClick={(e) => reply(e.currentTarget, { decision: "allow" })}>Allow once</button></div>
     {p.always.length > 0 && <button className="btn wide" onClick={(e) => reply(e.currentTarget, { decision: "always" })}>Always allow in this session<small>{p.always.join("\n")}</small></button>}

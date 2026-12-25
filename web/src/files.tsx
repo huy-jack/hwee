@@ -1,12 +1,14 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { call, message } from "./api.ts";
 import { boxes } from "./boxes.ts";
+import { Code, Coloured, useColours, type Whole } from "./colour.tsx";
 import { Icon } from "./icons.tsx";
 import { $, changedAgo, fileName, fine, joined, shortPath, store } from "./lib.ts";
 import { IMAGE, Page, render } from "./markdown.tsx";
 import { keyOf, openRemark, RemarkBox, type Place, type Remark } from "./remarks.tsx";
 import { get, useApp } from "./state.ts";
-import type { Doc } from "./types.ts";
+import { languageOf, linesOf } from "./syntax.ts";
+import type { Doc, FileDiff } from "./types.ts";
 import { CopyButton, ErrorLine, panel, Small, Soft } from "./ui.tsx";
 
 type Shown = { path: string; /** The folder that a short path starts from. */ base: string; /** Where "Back" goes. */ from?: () => void };
@@ -29,7 +31,7 @@ function Document({ path, base, from }: Shown) {
   return <>
     <div className="dochead" ref={head}><small title={doc.path}>{`${inSession(doc.path)} · ${changedAgo(doc.changed)}`}</small><span><Back from={from} />
       <Small label={source ? "Show preview" : "Show source"} sign={source ? "eye" : "run"} onClick={() => setSource(!source)} /><CopyButton text={() => doc.text} label="Copy all" /><Small label="Reload" sign="reload" onClick={load} /></span></div>
-    <div>{source ? <pre className="source">{doc.text}</pre> : <Preview doc={doc} back={() => openFile(path, base, from)} />}</div>
+    <div>{source ? <Code className="source" text={doc.text} language="markdown" /> : <Preview doc={doc} back={() => openFile(path, base, from)} />}</div>
   </>;
 }
 const slug = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
@@ -85,31 +87,24 @@ function Docs({ first }: { first: string }) {
 }
 
 /* ---------- the lines of a change ---------- */
-type Line = { kind: "add" | "del" | "hunk" | ""; n: number | ""; text: string };
-/** A Git diff with the line numbers of the new file. A removed line has the number it had. */
-function linesOf(diff: string): Line[] {
-  let was = 0, now = 0;
-  return diff.split(/\r?\n/).flatMap((l): Line[] => {
-    const hunk = l.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)/);
-    if (hunk) { was = Number(hunk[1]); now = Number(hunk[2]); return now > 1 ? [{ kind: "hunk", n: "", text: hunk[3] || "…" }] : []; }
-    if (l[0] === "\\") return [{ kind: "hunk", n: "", text: "No empty line at the end" }];
-    if (l[0] === "-") return [{ kind: "del", n: was++, text: l.slice(1) }];
-    if (l[0] === "+") return [{ kind: "add", n: now++, text: l.slice(1) }];
-    was++;
-    return [{ kind: "", n: now++, text: l.slice(1) }];
-  });
-}
 const NONE: Remark[] = [];
-/** With `on`, a tap on a line number opens a box for a comment on that line. */
-export function GitDiff({ text, on }: { text: string; on?: Place }) {
-  const lines = useMemo(() => linesOf(text), [text]), can = on && boxes.session, mine = (useApp((s) => (can ? s.view?.remarks : undefined)) ?? NONE).filter((r) => r.path === on!.path), keys = new Set<string>();
+/** `path` tells the language, and `files` are the whole files for its colours. With `on`, a tap on a line number opens a box for a comment on that line. */
+export function GitDiff({ text, path, files, on }: { text: string; path: string; files?: FileDiff["files"]; on?: Place }) {
+  const { lines, whole } = useMemo(() => {
+    if (!files) return { lines: linesOf(text) };
+    const raw = text.split("\n"), lines = [], whole: Whole[] = []; let at = 0;
+    for (const f of files) { const from = lines.length; lines.push(...linesOf(raw.slice(at, at += f.lines).join("\n"))); whole.push({ from, to: lines.length, file: f.file }); }
+    return { lines, whole };
+  }, [text, files]), { node, parts } = useColours(lines, languageOf(path), whole);
+  const can = on && boxes.session, mine = (useApp((s) => (can ? s.view?.remarks : undefined)) ?? NONE).filter((r) => r.path === on!.path), keys = new Set<string>();
   const drawn = lines.map(({ kind, n, text }, i) => {
-    if (!can || !n) return <div key={i} className={kind}><i>{n}</i><span>{text || " "}</span></div>;
+    const words = kind === "hunk" || !text ? text || " " : <Coloured text={text} parts={parts?.[i]} />;
+    if (!can || !n) return <div key={i} className={kind}><i>{n}</i><span>{words}</span></div>;
     const line = { ...on, n, removed: kind === "del", code: text }, key = keyOf(line), r = mine.find((x) => keyOf(x) === key);
     const again = keys.has(key); keys.add(key); // "This session" joins several commits, so one line can be there twice
-    return <Fragment key={i}><div className={kind}><button type="button" title="Comment on this line" aria-label={`Comment on line ${n}`} onClick={() => openRemark(line)}>{n}</button><span>{text || " "}</span></div>{r && !again && <RemarkBox r={r} />}</Fragment>;
+    return <Fragment key={i}><div className={kind}><button type="button" title="Comment on this line" aria-label={`Comment on line ${n}`} onClick={() => openRemark(line)}>{n}</button><span>{words}</span></div>{r && !again && <RemarkBox r={r} />}</Fragment>;
   });
-  return <>{mine.filter((r) => !keys.has(keyOf(r))).map((r) => <RemarkBox key={keyOf(r)} r={r} away />)}<div className="lines">{drawn}</div></>;
+  return <>{mine.filter((r) => !keys.has(keyOf(r))).map((r) => <RemarkBox key={keyOf(r)} r={r} away />)}<div className="lines" ref={node}>{drawn}</div></>;
 }
 /** Until you used it once on this device. */
 export const AskHint = () => !store.get("asked", "") && boxes.session && <p className="soft hint">{`${fine() ? "Click" : "Tap"} a line number to comment on that line.`}</p>;

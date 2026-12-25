@@ -33,6 +33,7 @@ const PAIRS: [string, string, number][] = [
   ...["bg", "panel", "sunk", "hover", "on"].flatMap((b): [string, string, number][] => [["text", b, 4.5], ["soft", b, 4.5]]),
   ...["bg", "panel", "sunk"].flatMap((b): [string, string, number][] => ["link", "warn", "bad", "plus", "cmd", "skill", "file"].map((t) => [t, b, 4.5])),
   ...["panel", "hover", "on"].flatMap((b): [string, string, number][] => [["ins", b, 4.5], ["dels", b, 4.5]]),
+  ...["panel", "sunk", "add", "del"].flatMap((b): [string, string, number][] => ["code-word", "code-text", "code-number", "code-name", "code-type", "code-note"].map((t) => [t, b, 4.5])), ["ins", "sunk", 4.5], ["dels", "sunk", 4.5],
   ["text", "add", 4.5], ["text", "del", 4.5], ["soft", "add", 4.5], ["soft", "del", 4.5], ["text", "mark", 4.5], ["on-accent", "accent", 4.5], ["on-main", "main", 4.5], ["bad", "hover", 4.5], ["bg", "text", 4.5], ["panel", "bad", 4.5], ["panel", "cmd", 4.5],
   ["accent", "panel", 3], ["main", "panel", 3], ["ghok", "panel", 3], ["new", "bg", 3],
 ];

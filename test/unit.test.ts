@@ -19,7 +19,7 @@ import { isLoop } from "../src/reopen.ts";
 import type { Session } from "../src/sessions.ts";
 import { earlierPrompts, fileName, pasted, rankFiles, searchConversation } from "../src/extras.ts";
 import { findImage, imagesBeside, searchAll } from "../src/extras.ts";
-import { foldersIn, parseChanges, prLink, readChanges, readDiff, toPr, toPrFile, trace } from "../src/work.ts";
+import { foldersIn, parseChanges, prLink, readChanges, readDiff, readPrFile, toPr, toPrFile, trace, type FileDiff } from "../src/work.ts";
 import { endsAsking, isAsking } from "../src/asking.ts";
 import { readFrom, readTail, statusLine, toItems, toolDiff } from "../src/transcript.ts";
 
@@ -352,11 +352,14 @@ test("a pull request from GitHub: each check once, reviews and comments in order
   assert.equal(toPr({ repo: "a/b", number: 1 }, { ...raw, reviewDecision: "REVIEW_REQUIRED" }).review, "none");
 });
 
-test("a changed file of a pull request keeps its lines, and says when there are none", () => {
+test("a changed file of a pull request keeps its lines, and says when there are none", async () => {
   const file = (x: object) => toPrFile({ filename: "a.ts", status: "modified", additions: 1, deletions: 0, changes: 1, patch: "@@ -1 +1 @@\n+x", ...x });
   assert.deepEqual([file({}).kind, file({}).text], ["changed", "@@ -1 +1 @@\n+x"]);
   assert.deepEqual([file({ status: "renamed", previous_filename: "b.ts", patch: undefined, changes: 0 })].map((f) => [f.kind, f.old, f.binary, f.text]), [["renamed", "b.ts", false, null]]);
   assert.equal(file({ filename: "a.png", patch: undefined, changes: 0 }).binary, true);
+  // The name of the whole file, for its colours: not of a deleted one, and not without lines.
+  const sha = "a".repeat(40); assert.deepEqual([file({ sha }), file({ sha, status: "removed" }), file({ sha, patch: undefined })].map((f) => f.blob), [sha, undefined, undefined]);
+  assert.equal(await readPrFile({ repo: "a/b" }, sha), null, "a file that was not in a list is not asked for");
 });
 
 test("the two lists of Git become one, with a moved file", () => {
@@ -378,11 +381,17 @@ test("changes of a branch: every kind of file, and never the text of a whole fol
   const line = (c: (typeof f.branchFiles)[number]) => [c.path, c.kind, c.plus, c.minus, c.binary];
   assert.deepEqual(f.branchFiles.map(line), [["gone.ts", "deleted", 0, 1, false], ["keep.ts", "changed", 2, 1, false], ["new.ts", "renamed", 0, 0, false], ["one/only.ts", "changed", 1, 1, false], ["a/fresh file.ts", "untracked", 2, 0, false], ["a/pic.png", "untracked", 0, 0, true]]);
   assert.deepEqual(f.openFiles.map((c) => c.path), ["keep.ts", "a/fresh file.ts", "a/pic.png"]);
-  assert.deepEqual(await readDiff(dir, "branch", "keep.ts"), { text: "@@ -1,2 +1,3 @@\n one\n-two\n+TWO\n+three", cut: false });
-  assert.deepEqual(await readDiff(dir, "open", "keep.ts"), { text: "@@ -1,2 +1,3 @@\n one\n TWO\n+three", cut: false });
+  assert.deepEqual(await readDiff(dir, "branch", "keep.ts"), { text: "@@ -1,2 +1,3 @@\n one\n-two\n+TWO\n+three", cut: false, files: [{ lines: 5, file: "one\nTWO\nthree\n" }] });
+  assert.deepEqual(await readDiff(dir, "open", "keep.ts"), { text: "@@ -1,2 +1,3 @@\n one\n TWO\n+three", cut: false, files: [{ lines: 4, file: "one\nTWO\nthree\n" }] });
+  assert.deepEqual(await readDiff(dir, "branch", "gone.ts"), { text: "@@ -1 +0,0 @@\n-x", cut: false, files: [{ lines: 2, file: null }] });
   assert.match((await readDiff(dir, "open", "a/fresh file.ts") as { text: string }).text, /^@@ .*\n\+p\n\+q\n\\ No newline/);
-  assert.deepEqual(await readDiff(dir, "branch", "new.ts", "old.ts"), { text: "", cut: false });
+  assert.deepEqual(await readDiff(dir, "branch", "new.ts", "old.ts"), { text: "", cut: false, files: [] });
   for (const other of [".", "", "one", "one/", "./keep.ts", "/etc/hostname", "../x", "*.ts", ":/"]) assert.equal(await readDiff(dir, "branch", other).catch(() => "missing"), "missing", other);
+  // A link can lead to any file of the computer. Git shows its address, and the page never gets what is behind it.
+  symlinkSync("keep.ts", join(dir, "link.txt")); symlinkSync("keep.ts", join(dir, "was.txt")); g("add", "was.txt"); g("commit", "-qm", "third");
+  for (const [scope, name] of [["open", "link.txt"], ["branch", "was.txt"]] as const) { const d = await readDiff(dir, scope, name) as FileDiff; assert.match(d.text, /\+keep\.ts/); assert.equal(d.files[0].file, null, name); }
+  // Too long for colours: the lines are there, the file is not.
+  put("keep.ts", `one\nTWO\n${"x".repeat(400_001)}\n`); const long = await readDiff(dir, "open", "keep.ts") as FileDiff; assert.deepEqual([long.cut, long.files[0].file], [true, null]);
   assert.equal(gitTop(join(dir, "not-there")), null);
 });
 
@@ -420,7 +429,8 @@ test("what a session committed stays after the merge, without the commits of oth
   assert.equal(commits.length, 2);
   const [f, ...rest] = await readChanges([dir, tree], commits);
   assert.deepEqual([rest.length, f.branchFiles.length, f.mineCommits, f.mine.map((c) => [c.path, c.kind, c.plus, c.minus])], [0, 0, 2, [["a.ts", "changed", 2, 2], ["new.ts", "added", 1, 0]]]);
-  const { text } = await readDiff(dir, "session", "a.ts", undefined, commits) as { text: string };
+  const { text, files } = await readDiff(dir, "session", "a.ts", undefined, commits) as FileDiff;
+  assert.deepEqual(files.map((x) => x.file!.replace(/\n/g, " ")), ["ONE 2 3 4 5 6 7 8 9 ", "ONE 2 3 4 other 6 7 8 NINE "], "each part has the file of its own commit"); assert.equal(files.reduce((n, x) => n + x.lines, 0), text.split("\n").length);
   assert.match(text, /\+ONE[^]*\n@@ [^]*\+NINE/); assert.doesNotMatch(text, /\+other|^diff|^index/m);
   for (const other of ["theirs.ts", "same-second.ts", ".", "", "../x"]) assert.equal(await readDiff(dir, "session", other, undefined, commits).catch(() => "missing"), "missing", other);
   assert.equal(await readDiff(dir, "session", "a.ts"), "missing");
