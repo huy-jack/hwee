@@ -11,7 +11,7 @@ import { Command, CopyButton, ErrorLine, Soft, useMedia } from "./ui.tsx";
 
 /* Hwee on your phone: the steps on the computer, the steps on the phone, and the page in the settings that says if all of it still works. */
 
-type Tailscale = { state: "none" | "silent" | "login" | "approve" | "stopped" | "on"; account: string; network: string; name: string; way: "off" | "private" | "public" | "raw"; address: string; ends: number | null; soon: boolean; peers: { id: string; name: string; os: string }[] };
+type Tailscale = { app: "linux" | "windows" | "mac"; state: "none" | "silent" | "login" | "approve" | "stopped" | "on"; account: string; network: string; name: string; way: "off" | "private" | "public" | "raw"; address: string; ends: number | null; soon: boolean; peers: { id: string; name: string; os: string }[] };
 type Device = { id: string; name: string; here: boolean; passkey: boolean; hears: boolean; seen: number };
 type Phone = {
   tailscale: Tailscale; /** If the computer itself can open the address. Null: not looked yet. */ tried: { ok: boolean | null; at: number }; /** This page came over the open internet. */ open: boolean; /** The clock of the server. */ now: number; /** How many passkeys there are. */ keys: number;
@@ -111,9 +111,9 @@ function Done({ came, close, again }: { came: NonNullable<Phone["came"]>; close:
 /* ---------- Settings, Phone and devices ---------- */
 /** One thing at a time, the worst first, each with what to do. */
 function Trouble({ now }: { now: Phone }) {
-  const { state, way, soon, ends, address } = now.tailscale;
+  const { app, state, way, soon, ends, address } = now.tailscale;
   const show = (bad: boolean, title: string, text: ReactNode, what: ReactNode) => <section className={bad ? "newer trouble critical" : "newer trouble"}><h4><Icon name="alert" />{title}</h4><p>{text}</p>{what}</section>;
-  if (way === "raw") return show(true, "Strangers can try your password", "Tailscale Funnel sends the port of Hwee on as plain TCP, so Hwee cannot see who comes from the internet. Stop it with this command on the computer. Then run hwee phone.", <Command text="tailscale funnel reset" />);
+  if (way === "raw") return show(true, "Strangers can try your password", "Tailscale Funnel sends the port of Hwee on as plain TCP, so Hwee cannot see who comes from the internet. Stop it with this command on the computer. Then run hwee phone.", <Command text={`${app === "linux" ? "sudo " : ""}tailscale funnel reset`} />);
   if (address && state !== "on") return show(true, "Your devices cannot open Hwee now", state === "login" ? "The Tailscale login of the computer ended. Run this command there:" : "Tailscale is off on the computer. Run this command there:", <Command text="hwee phone" />);
   if (soon && ends) return show(false, `In ${days(ends - now.now)} your devices stop opening Hwee`, <>The Tailscale login of the computer ends then. To keep it, open your <a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noreferrer">Tailscale machines</a>, press the three dots beside <b>{now.tailscale.name.split(".")[0]}</b>, and choose <b>Disable key expiry</b>.</>, null);
   if (way === "public" && !now.keys) return show(false, "Nobody can log in at the public address", "Only a passkey works there, and you have none. Add a device to make one.", null);
@@ -123,7 +123,7 @@ function Trouble({ now }: { now: Phone }) {
 export function PhoneSettings() {
   const [adds, setAdds] = useState(false), [quick, setQuick] = useState(true), [now, error, load] = usePhone(quick ? 2_500 : 20_000);
   // Nothing is set up: the steps begin by themselves, and then stay until the end.
-  const bare = now !== null && !now.open && !now.tailscale.address && now.devices.length < 2, guided = adds || bare;
+  const bare = now !== null && !now.open && now.tailscale.way === "off" && now.devices.length < 2, guided = adds || bare;
   useEffect(() => { if (bare) setAdds(true); }, [bare]);
   useEffect(() => setQuick(guided), [guided]);
   if (!now) return error ? <ErrorLine>{error}</ErrorLine> : <Soft>Loading…</Soft>;
@@ -131,13 +131,13 @@ export function PhoneSettings() {
   if (guided) return <Guide now={now} load={load} close={bare ? undefined : () => setAdds(false)} />;
   return <>
     {error && <ErrorLine>{error}</ErrorLine>}<Trouble now={now} />
-    <div className="set">{now.open ? <small>To add a device, open Hwee on your computer. Or turn on Tailscale on this device and come back here.</small> : <div className="actions"><button className="btn primary" type="button" onClick={add}>Add a device</button></div>}</div>
+    <div className="set">{way === "raw" ? <small>First stop this Funnel. Then you can add a device.</small> : now.open ? <small>To add a device, open Hwee on your computer. Or turn on Tailscale on this device and come back here.</small> : <div className="actions"><button className="btn primary" type="button" onClick={add}>Add a device</button></div>}</div>
     <h3>How your devices open Hwee</h3>
     <ul className="health">
-      {address ? <Row good={now.tailscale.state === "on" && way !== "raw"} name={address.replace("https://", "")} note={way === "raw" ? "Everybody on the internet can reach Hwee, and can try the password" : way === "public" ? "Everybody on the internet can open the login page. Only a passkey logs in there" : "Only your own devices with Tailscale can open it"} /> : <Row good={null} name="No address yet" note="Only this computer, or a device with SSH, can open Hwee" />}
+      {way === "raw" ? <Row good={false} name="Tailscale Funnel, as plain TCP" note="Everybody on the internet can reach Hwee, and can try the password" /> : address ? <Row good={now.tailscale.state === "on"} name={address.replace("https://", "")} note={way === "public" ? "Everybody on the internet can open the login page. Only a passkey logs in there" : "Only your own devices with Tailscale can open it"} /> : <Row good={null} name="No address yet" note="Only this computer, or a device with SSH, can open Hwee" />}
       {address && now.tried.ok !== null && <Row good={now.tried.ok} name={now.tried.ok ? "The address answers" : "The address does not answer"} note={`The computer looked ${ago(now.tried.at) === "now" ? "just now" : `${ago(now.tried.at)} ago`}`} />}
     </ul>
-    {address && way !== "raw" && !now.open && <details className="set"><summary>{way === "public" ? "Make it private" : "Open it without an app on the phone"}</summary><small>{way === "public" ? "Then only devices with the Tailscale app can open Hwee. Run this in a terminal on the computer. It asks first." : "Then everybody on the internet can open the login page, and only a passkey logs in there. Run this in a terminal on the computer. It asks first."}</small><Command text={way === "public" ? "hwee phone --private" : "hwee phone --public"} /></details>}
+    {address && !now.open && <details className="set"><summary>{way === "public" ? "Make it private" : "Open it without an app on the phone"}</summary><small>{way === "public" ? "Then only devices with the Tailscale app can open Hwee. Run this in a terminal on the computer. It asks first." : "Then everybody on the internet can open the login page, and only a passkey logs in there. Run this in a terminal on the computer. It asks first."}</small><Command text={way === "public" ? "hwee phone --private" : "hwee phone --public"} /></details>}
     <h3>Your devices</h3>
     <ul className="health">{now.devices.map((d) => <Row key={d.id} good={d.hears || null} name={kindOf(d.name)} note={[d.here && "This device", d.name.split(", ")[1], d.passkey ? "logged in with a passkey" : "logged in with the password", d.hears ? "notifications are on" : isApple(d.name) && !d.name.endsWith(", app") ? "notifications work only in the Home Screen app" : "notifications are off", !d.here && (ago(d.seen) === "now" ? "used now" : `used ${ago(d.seen)} ago`)].filter(Boolean).join(", ")}>
       {d.hears ? <button className="btn" type="button" aria-label={`Send a test to ${d.name}`} onClick={(e) => void sendTest(e.currentTarget, d.id)}>Send a test</button> : d.here && <a className="btn" href="#/settings/notifications">Turn on notifications</a>}</Row>)}</ul>
@@ -153,7 +153,7 @@ export function PhoneOffer() {
   useEffect(() => {
     if (login || !loaded || !wide || location.protocol === "https:" || store.get(SHOWN, "") === "no") return;
     let here = true;
-    void call<Phone>("/api/phone").then((p) => { if (here) setShown(!p.tailscale.address && p.devices.length < 2); }, () => {});
+    void call<Phone>("/api/phone").then((p) => { if (here) setShown(p.tailscale.way === "off" && p.devices.length < 2); }, () => {});
     return () => { here = false; };
   }, [login, loaded, wide]);
   const end = () => { store.set(SHOWN, "no"); setShown(false); };

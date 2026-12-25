@@ -1111,7 +1111,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     const warn = async (name: string, tailscale: object, more: object, says: string) => { t.fx.phone = normal; now(tailscale, more); await open(); await body.evaluate((n) => n.scrollTo(0, 0)); await t.snap(name); t.check(await body.locator(".trouble").count() === 1 && (await body.locator(".trouble").innerText()).includes(says), `${name}: one warning: ${says}`); };
     await warn("ends-soon", { ends: data.NOW + 6.5 * 86_400_000, soon: true }, {}, "In 7 days your devices stop opening Hwee");
     await warn("login-ended", { state: "login", soon: true, ends: data.NOW - 1000 }, { tried: { ok: null, at: 0 } }, "Your devices cannot open Hwee now");
-    await warn("raw-funnel", { way: "raw" }, {}, "Strangers can try your password"); t.check((await text()).includes("can try the password") && !(await text()).includes("Only your own devices"), "a raw Funnel is never called private");
+    await warn("raw-funnel", { way: "raw", address: "" }, { tried: { ok: null, at: 0 }, devices: normal.devices.slice(0, 1) }, "Strangers can try your password"); t.check((await text()).includes("can try the password") && !/Only your own devices|Only this computer|Add a device/.test(await text()), "a raw Funnel is never called private");
     await warn("no-passkey", {}, { keys: 0 }, "Nobody can log in at the public address");
     await warn("no-answer", {}, { tried: { ok: false, at: data.NOW - 60_000 } }, "The address does not answer");
     t.fx.phone = { ...normal, open: true }; await open(); await t.snap("from-the-internet"); t.check(!await body.locator('button:text-is("Add a device")').count() && (await text()).includes("open Hwee on your computer"), "the internet adds no device");

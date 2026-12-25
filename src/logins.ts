@@ -51,7 +51,7 @@ export function whoIs(headers: IncomingHttpHeaders, now?: number): Login | null 
 
 /** "iPhone, Safari". Only for the list, so a wrong guess costs nothing. */
 export function deviceName(agent = ""): string {
-  const on = agent.match(/iPhone|iPad|Android|Windows|Macintosh|CrOS|Linux/)?.[0] ?? "", name = ({ Macintosh: "Mac", CrOS: "Chromebook" } as Record<string, string>)[on] ?? on;
+  const on = agent.match(/iPhone|iPad|Android|Windows|Macintosh|CrOS/)?.[0] ?? agent.match(/Linux/)?.[0] ?? "" /* Android says "Linux; Android" */, name = ({ Macintosh: "Mac", CrOS: "Chromebook" } as Record<string, string>)[on] ?? on;
   const by = /Edg/.test(agent) ? "Edge" : /Firefox|FxiOS/.test(agent) ? "Firefox" : /Chrome|CriOS/.test(agent) ? "Chrome" : /Safari/.test(agent) ? "Safari" : /iPhone|iPad/.test(on) ? "app" : "";
   return [name, by].filter(Boolean).join(", ") || "Unknown device";
 }

@@ -29,7 +29,7 @@ export class Fixture {
   access: any = { open: false, can: true, invite: null, passkeys: [{ id: "k1", name: "iPhone, Safari", made: data.NOW - 3 * 86_400_000, used: data.NOW - 7_200_000, site: "" }, { id: "k2", name: "Mac, Chrome", made: data.NOW - 40 * 86_400_000, used: null, site: "old-name.example.ts.net" }],
     logins: [{ id: "l1", name: "Linux, Chrome", passkey: false, key: "", made: data.NOW - 86_400_000, seen: data.NOW, here: true }, { id: "l2", name: "iPhone, app", passkey: true, key: "iPhone, Safari", made: data.NOW - 3 * 86_400_000, seen: data.NOW - 7_200_000, here: false }] };
   /** Settings, Phone and devices. */
-  phone: any = { tailscale: { state: "on", account: "anna@example.com", network: "example.ts.net", name: "box.example.ts.net", way: "public", address: "https://box.example.ts.net", ends: data.NOW + 124 * 86_400_000, soon: false, peers: [{ id: "p1", name: "macbook", os: "macOS" }] },
+  phone: any = { tailscale: { app: "linux", state: "on", account: "anna@example.com", network: "example.ts.net", name: "box.example.ts.net", way: "public", address: "https://box.example.ts.net", ends: data.NOW + 124 * 86_400_000, soon: false, peers: [{ id: "p1", name: "macbook", os: "macOS" }] },
     tried: { ok: true, at: data.NOW - 120_000 }, open: false, now: data.NOW, keys: 2, link: null, came: null,
     devices: [{ id: "l1", name: "Linux, Chrome", here: true, passkey: false, hears: false, seen: data.NOW }, { id: "l2", name: "iPhone, app", here: false, passkey: true, hears: true, seen: data.NOW - 7_200_000 }, { id: "l3", name: "iPhone, Safari", here: false, passkey: true, hears: false, seen: data.NOW - 3 * 86_400_000 }] };
   /** What the server keeps from the settings page. */
