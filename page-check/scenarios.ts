@@ -1555,7 +1555,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await send(); const out = t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${ID.idle}/message`)); t.check(out.length === 1 && out[0].includes("a file.txt") && out[0].includes('"photos":[{"data":"'), "they go out with the message"); await reload(); t.check(await tray().count() === 0 && await t.page.locator(box).inputValue() === "", "and are gone after it");
     // One was deleted on the server in the meantime. An edit has files of its own.
     await add("#foot", photo, note); t.fx.on.set("GET /api/exists", { found: false }); await reload(); t.check(await names() === '["p.png"]', `a deleted file goes, a photo stays: ${await names()}`); await t.snap("one-deleted"); await quiet(t);
-    await tray().first().click(); await reload(); t.check(await tray().count() === 0, "a file you removed does not come back"); await quiet(t);
+    await tray().first().click(); await t.settle(300) /* the browser saves the removal a moment later */; await reload(); t.check(await tray().count() === 0, "a file you removed does not come back"); await quiet(t);
     await t.go("#/"); await add("#compose", photo); await reload(); t.check(await names("#compose") === '["p.png"]', "also for a new session"); await t.snap("home");
   },
   /** The number in the name of the tab goes on while you look at another tab, with fewer questions. */
