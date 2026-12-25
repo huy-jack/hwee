@@ -79,6 +79,8 @@ const tests: Record<string, () => Promise<void>> = {
     has(await middle(page, "list-out", () => page.click("#hide")), "left", /old\(side\)/, 150); assert.equal((await wide())[0], 0); assert.equal(await page.evaluate(() => document.activeElement?.className), "ico show");
     has(await middle(page, "list-in", () => page.click(".top .show")), "left", /side/, 200); assert.deepEqual(await wide(), before);
     for (let n = 0; n < 6; n++) await page.keyboard.press("Control+b"); await sleep(500); assert.deepEqual(await wide(), before, "pressed six times: as before");
+    await page.click("#views [data-kind=side]"); await sleep(300); const both = await wide(), into = await middle(page, "focus-in", () => page.keyboard.press("Control+Shift+Period")); has(into, "left", /old\(side\)/, 150); has(into, "right", /old\(review\)/, 150); const alone = await wide(); assert.deepEqual([alone[0], alone[2]], [0, 0]);
+    has(await middle(page, "focus-out", () => page.keyboard.press("Control+Shift+Period")), "left", /side/, 200); assert.deepEqual(await wide(), both, "after focus mode: as before"); for (let n = 0; n < 6; n++) await page.keyboard.press("Control+Shift+Period"); await sleep(500); assert.deepEqual(await wide(), both, "pressed six times: as before"); await page.click("#views [data-kind=side]"); await sleep(300);
     await page.click("#views [data-kind=diff]"); await sleep(250); none((await middle(page, "review-other", () => page.click("#views [data-kind=pull], #views [data-kind=side]"))).filter((m) => m.name === "right"), "another content does not slide");
     await done();
   },

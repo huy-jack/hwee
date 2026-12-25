@@ -1092,6 +1092,40 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     const other = data.sessions().find((s) => s.control === "view"); if (other) { t.fx.tickets[other.id] = data.mine(); await t.go(session(other.id)); await t.settle(400); await openIt(); t.check(await t.page.locator(`${where} button.tstate`).count() === 1 && !await t.page.locator(`${where} button:has-text("Give to Claude")`).count(), "a session of another program gets no text"); }
   },
   /** The narrow right sidebar gets wider and narrower, with the mouse and with the keys. */
+  /** Only the conversation and the message box. What you chose for the normal page stays as it is, whatever you open in between. */
+  async focus(t) {
+    const on = () => t.page.evaluate(() => document.body.classList.contains("focused")), seen = (s: string) => t.page.locator(`${s}:visible`).count(), kind = () => t.page.locator("#review").getAttribute("data-kind"), toggle = async () => { await t.key("Control+Shift+Period"); await t.settle(300); };
+    const saved = () => t.page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([k]) => /^(panel|size):/.test(k) && k !== "panel:focus").sort())), inBox = () => t.page.locator(box).evaluate((e) => e === document.activeElement);
+    const parts = () => t.page.evaluate(() => ["#side", "#main", "#review"].map((s) => (document.querySelector(s) as HTMLElement).offsetWidth).join());
+    t.fx.results[ID.prs] = data.results; t.fx.snapshot[ID.prs] = { work: data.work, todos: data.todos };
+    if (t.phone) { // it always looks like that, so there is nothing to turn on
+      await t.go(); await t.page.evaluate(() => localStorage.setItem("panel:focus", "on")); await t.page.reload(); await t.settle(400); await t.go(session(ID.prs)); await t.settle(300); t.check(!await on() && !await seen(".unfocus"), "a phone has no focus mode"); await menu(t); t.check(!await t.page.locator('#dialog :text("Focus mode")').count(), "nor a line for it"); return;
+    }
+    if (t.wide) await t.page.setViewportSize({ width: 1500, height: t.size.height });
+    await t.go(session(ID.prs)); await t.settle(400); await t.page.locator(box).focus(); const before = await parts(), choices = await saved(); if (t.wide) t.check(await kind() === "side", "the right sidebar is open");
+    await toggle(); t.check(await on() && !await seen("#side") && !await seen("#review") && !await seen("#views") && !await seen(".saved"), "only the conversation and the message box"); await t.snap("on");
+    t.check(await seen("#foot select[name=mode]") === 1 && await seen("#topaction button") === 2, "what Claude may do, the menu and the way out stay"); t.check(await inBox(), "the cursor stays in the message box"); t.check(await t.page.locator(".unfocus").evaluate((e) => innerWidth - e.getBoundingClientRect().right < 20), "the way out is at the right edge");
+    t.check(await t.page.locator(".top .show small").innerText() === "6" && (await t.page.locator(".top .show").getAttribute("aria-label"))!.endsWith("6 need you"), "how many others need you");
+    await toggle(); t.check(!await on() && await parts() === before && await saved() === choices, `the page is as before: ${before}, not ${await parts()}`); await t.snap("off");
+    // What you open in it does not count for the normal page.
+    await toggle(); await t.key("Control+b"); t.check(await seen("#side") === 1 && await on(), "the list opens in it"); await t.snap("with-list"); await t.key("Escape"); t.check(!await seen("#side") && await on(), "Esc closes only the list");
+    await t.click(".top .show"); await t.click(`#list [data-id="${ID.idle}"] a`); await t.settle(400); t.check(t.page.url().includes(ID.idle) && await on() && !await seen("#side"), "the list hides again when you choose a session");
+    if (t.wide) { await t.key("Control+."); await t.settle(300); t.check(await kind() === "side" && await on(), "the details open in it"); await t.key("Control+."); await t.settle(300); t.check(await kind() === "", "and close"); }
+    t.check(await saved() === choices, `the choices are the same: ${choices}, not ${await saved()}`);
+    // The open session does not count itself, and nobody waiting is no number.
+    await t.go(session(ID.bash)); await t.settle(400); t.check(await on(), "it stays on after a reload"); t.check(await t.page.locator(".top .show small").innerText() === "5", "the open session is not in the number"); await t.snap("asks");
+    t.fx.sessions = t.fx.sessions.map((s) => (s.status === "needs-you" && s.id !== ID.waits ? { ...s, status: "idle" as const } : s)); await t.settle(6000); t.check((await t.page.locator(".top .show").getAttribute("aria-label"))!.endsWith("1 needs you"), "one needs you"); t.fx.sessions = t.fx.sessions.map((s) => (s.status === "needs-you" ? { ...s, status: "idle" as const } : s)); await t.settle(6000); t.check(!await t.page.locator(".top .show small").count(), "no number when nobody waits");
+    // A limit that is almost used up shows, the others do not. Without one there is no empty bar.
+    t.fx.snapshot[ID.idle] = { meter: data.meter }; await t.go(session(ID.idle)); await t.settle(400); t.check(await seen(".stats > *") === 1 && await seen(".stats .bad") === 1, "only the limit that is almost used up"); await t.snap("limit");
+    t.fx.snapshot[ID.idle] = { meter: { ...data.meter, sevenDay: { ...data.meter.sevenDay, used: 20 } } }; await t.page.reload(); await t.settle(500); t.check(await t.page.locator(".stats > *").count() === 4, "the limits are there"); t.check(!await seen(".stats"), "no empty bar"); await t.snap("no-limit");
+    // The settings and all sessions look as always.
+    await t.go("#/settings/look"); t.check(!await on() && await seen("#side") === 1, "not in the settings"); await t.go(); t.check(!await on() && await seen("#side") === 1, "not on the page with all sessions");
+    // The other ways in and out.
+    await t.go(session(ID.prs)); await t.settle(400); t.check(await on(), "on in the next session"); await t.page.locator(box).focus(); await t.key("Escape"); await t.settle(300); t.check(!await on() && t.page.url().includes(ID.prs), "Esc leaves it, not the session"); if (t.wide) t.check(await kind() === "side", "a session opened in it gets its right sidebar"); await t.key("Escape"); await t.settle(300); t.check(!t.page.url().includes(ID.prs), "the next Esc leaves the session");
+    await t.go(session(ID.idle)); await t.settle(400); await menu(t, "Focus mode"); await t.settle(300); t.check(await on(), "from the menu"); await t.click(".unfocus"); await t.settle(300); t.check(!await on() && await inBox(), "the button leaves it, and the cursor is in the message box");
+    await t.key("Control+k"); await t.page.keyboard.type("focus mode"); await t.settle(); await t.key("Enter"); await t.settle(300); t.check(await on(), "from the search of actions"); await toggle();
+    if (t.wide) { await open(t, "diff"); await toggle(); t.check(await kind() === "" && await on(), "it closes the changes"); await t.click("#log"); await toggle(); }
+  },
   async sideSize(t) {
     if (!t.wide) return;
     const size = (w: number) => t.page.setViewportSize({ width: w, height: t.size.height }), wide = (s: string) => t.page.locator(s).evaluate((e) => (e as HTMLElement).offsetWidth), sep = t.page.locator("#review > .sep"), kind = () => t.page.locator("#review").getAttribute("data-kind");

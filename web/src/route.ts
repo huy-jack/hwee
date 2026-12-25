@@ -1,7 +1,7 @@
 import { connect, disconnect, openView } from "./live.ts";
 import { refreshList, switchProfile } from "./api.ts";
 import { boxes } from "./boxes.ts";
-import { closeReview, placeList } from "./layout.tsx";
+import { closeReview, placePage } from "./layout.tsx";
 import { arrived } from "./motion.ts";
 import { dialog, fine, isLogin, shortPath, store } from "./lib.ts";
 import { serverPanel } from "./server.tsx";
@@ -21,7 +21,7 @@ export function route() {
   hideToast(); arrived();
   const closed = closeView(), { profile, setPage } = get();
   if (!inSettings) lastPage = inSession ? location.hash : "#/";
-  document.body.classList.toggle("detail", inSession || inSettings); document.body.classList.toggle("onset", inSettings); placeList();
+  document.body.classList.toggle("detail", inSession || inSettings); document.body.classList.toggle("onset", inSettings); placePage();
   setNow({ ...closed, reply: null, setPage: inSettings ? { key: id, profile: setPage?.profile ?? profile } : null, ...(inSession ? { picked: id, ...openView(id) } : inSettings ? {} : openHome()) });
   markSeen();
   if (inSession) connect();

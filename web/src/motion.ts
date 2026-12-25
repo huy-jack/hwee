@@ -3,7 +3,7 @@ import { slim } from "./lib.ts";
 /* The times and the movements are in the last part of `public/app.css`. A browser without view transitions just shows the new screen. */
 const root = document.documentElement, still = matchMedia("(prefers-reduced-motion: reduce)");
 /** Moves from the old screen to the new one that `change` draws. `change` runs a moment later, not at once. */
-export function glide(kind: "in" | "out" | "list" | "review", change: () => void) {
+export function glide(kind: "in" | "out" | "list" | "review" | "focus", change: () => void) {
   if (still.matches || lookOf("motion") === "off" || !document.startViewTransition) return change();
   root.dataset.glide = kind;
   const move = document.startViewTransition(change), done = () => { if (move === last) delete root.dataset.glide; };

@@ -3,7 +3,7 @@ import { attempt, call, message } from "./api.ts";
 import { changesPanel } from "./changes.tsx";
 import { openFile } from "./files.tsx";
 import { Icon } from "./icons.tsx";
-import { leaveReview, setSide } from "./layout.tsx";
+import { isFocused, leaveReview, setSide } from "./layout.tsx";
 import { ago, dialog, fileName, joined, plural, shortPath, store } from "./lib.ts";
 import { Markdown } from "./markdown.tsx";
 import { copyPanel, mcpPanel, promptsPanel, searchPanel, TodoList } from "./panels.tsx";
@@ -26,13 +26,18 @@ const hasMore = (v: View) => Boolean(v.work.length || v.todos.length || v.sum?.f
 let decided = 0, asked = 0, since = 0;
 /** Only while a session opens, and only when there is something to see. What comes later never moves the conversation. `last`: everything is loaded, so this was the last chance. */
 export function offerSide(v: View, last = false) {
-  if (decided === v.key || !isCurrent(v)) return;
+  if (decided === v.key || !isCurrent(v) || isFocused()) return;
   if (asked !== v.key) { asked = v.key; since = Date.now(); }
   const now = get();
   if (Date.now() - since > 2000) decided = v.key; // a very long conversation took its time, and now you read
   else if (now.review || dialog().open) decided = v.key; // you opened something yourself
   else if (roomForSide() && store.get("panel:side", "open") !== "closed" && hasMore(now.view!)) { decided = v.key; sidePanel(true); }
   if (last) decided = v.key;
+}
+/** After focus mode. `was`: it was open before. Undefined: this session was opened in focus mode, so it is asked only now. */
+export function sideAgain(v: View, was?: boolean) {
+  if (!isCurrent(v)) return;
+  if (was === undefined) { decided = asked = 0; offerSide(v, true); } else if (was && matchMedia("(min-width: 1100px)").matches) sidePanel(true);
 }
 
 /* ---------- the narrow sidebar ---------- */

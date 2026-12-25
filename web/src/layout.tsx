@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useRef } from "react";
-import { $, slim, store } from "./lib.ts";
+import { boxes } from "./boxes.ts";
+import { $, fine, slim, store } from "./lib.ts";
 import { glide } from "./motion.ts";
-import { sidePanel } from "./side.tsx";
+import { sideAgain, sidePanel } from "./side.tsx";
 import { get, setNow, useApp } from "./state.ts";
 
 /* ---------- the place in the conversation ---------- */
@@ -97,24 +98,49 @@ const wide = matchMedia("(min-width: 1700px)"), roomy = matchMedia("(min-width: 
 const tight = () => (has("reviewing") && !wide.matches) || (has("sided") && !roomy.matches);
 const listKey = () => (has("reviewing") ? "panel:list:review" : has("sided") && !roomy.matches ? "panel:list:side" : "panel:list");
 const listHidden = () => (store.get(listKey(), "") || (tight() ? "hidden" : "shown")) === "hidden";
+/** Only the conversation and the message box, in every session on this device until you leave it. A phone always looks like that. */
+export const isFocused = () => store.get("panel:focus", "") === "on" && has("detail") && !has("onset") && !slim();
+/** In focus mode the list shows only until you choose a session, and nothing you open there counts as your choice for the normal page. */
+let peeks = false;
 /** The choice, not what is on the screen: that changes a moment later. */
-export const isListHidden = () => has("detail") && !has("onset") && listHidden();
-export function placeList() { document.body.classList.toggle("nolist", isListHidden()); }
+export const isListHidden = () => has("detail") && !has("onset") && (isFocused() ? !peeks : listHidden());
+export function placeList() { document.body.classList.toggle("focused", isFocused()); document.body.classList.toggle("nolist", isListHidden()); }
+/** Another page or session is on the screen. */
+export function placePage() { peeks = false; placeList(); }
+function slideIn(on: boolean) { const side = $("#side")!; side.classList.toggle("comes", on); side.onanimationend = () => side.classList.remove("comes"); }
 export function showList(on: boolean) {
   if (!get().view || slim()) return;
-  store.set(listKey(), on ? "shown" : "hidden");
-  const side = $("#side")!, place = () => { placeList(); (on ? $("#hide") : $(".top .show"))?.focus(); };
-  side.classList.toggle("comes", on); side.onanimationend = () => side.classList.remove("comes");
+  if (isFocused()) peeks = on; else store.set(listKey(), on ? "shown" : "hidden");
+  const place = () => { placeList(); (on ? $("#hide") : $(".top .show"))?.focus(); };
+  slideIn(on);
   if (on) place(); else glide("list", place);
 }
-for (const m of [wide, roomy]) m.addEventListener("change", placeList);
+for (const m of [wide, roomy, matchMedia("(max-width: 800px)")]) m.addEventListener("change", placeList);
+
+/** The session where focus mode began, and if the right sidebar was open there. */
+let began = { key: 0, side: false };
+export function toggleFocus() {
+  const v = get().view, r = get().review, on = !isFocused();
+  if (!v || slim()) return;
+  if (on) began = { key: v.key, side: r?.kind === "side" || r?.back !== undefined };
+  store.set("panel:focus", on ? "on" : ""); peeks = false;
+  /** Asks again how it is: this can run after the next press. */
+  const place = () => {
+    const near = isNear();
+    if (isFocused()) closeReview(); else { placeList(); if (!get().review) sideAgain(v, began.key === v.key ? began.side : undefined); }
+    if (near) toBottom(true);
+    if (!document.activeElement?.getClientRects().length) (fine() && boxes.session ? boxes.session.text : $("#topaction button"))?.focus(); // it was in a part that is gone
+  };
+  slideIn(!on && has("nolist") && !isListHidden());
+  if (on) glide("focus", place); else place();
+}
 
 export function closeReview() {
   document.body.classList.remove("reviewing", "sided"); placeList();
   if (get().review) setNow({ review: null });
 }
 /** If the right sidebar opens by itself with a session: what you did last on this device. */
-export const setSide = (to: "open" | "closed") => store.set("panel:side", to);
+export const setSide = (to: "open" | "closed") => { if (!isFocused()) store.set("panel:side", to); };
 /** One step back, after a press of the user. What came from the right sidebar goes back to it. Else the panel slides out. A focus that was in it goes to the row or the button that opens it, or the keys start again at the top of the page. */
 export function leaveReview() {
   const r = get().review, inside = $("#review")!.contains(document.activeElement);

@@ -4,8 +4,8 @@ import { DiffView } from "./asks.tsx";
 import { openFile } from "./files.tsx";
 import { Foot } from "./foot.tsx";
 import { Icon } from "./icons.tsx";
-import { showList, toBottom } from "./layout.tsx";
-import { $, KEY, toolName } from "./lib.ts";
+import { showList, toBottom, toggleFocus } from "./layout.tsx";
+import { $, FOCUS_KEY, KEY, toolName } from "./lib.ts";
 import { QuoteButton } from "./quote.tsx";
 import { loadEarlier } from "./live.ts";
 import { STEP_ICON, stepsText, type Block, type ShellBlock, type StepsBlock, type Tool } from "./log.ts";
@@ -31,13 +31,15 @@ export function SessionView() {
 const STATE: Partial<Record<string, string>> = { busy: "Working", "needs-you": "Needs you" };
 function Top() {
   const s = useView((v) => v.session), lost = useView((v) => v.lost), where = useApp(() => (s ? place(s.cwd) : "")), state = STATE[s?.status ?? ""] ?? "";
+  /** The other sessions that need you. With the list hidden, nothing else on the page says it. */
+  const waiting = useApp((x) => x.sessions.filter((y) => y.status === "needs-you" && y.id !== x.view?.id).length), says = `Show the session list${waiting ? `, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : ""}`;
   return <div className="top">
-    <button className="ico show" type="button" aria-label="Show the session list" title={`Show the session list (${KEY}B)`} onClick={() => showList(true)}><Icon name="side" /></button>
+    <button className="ico show" type="button" aria-label={says} title={`${says} (${KEY}B)`} onClick={() => showList(true)}><Icon name="side" />{waiting > 0 && <small>{waiting}</small>}</button>
     <a className="ico back" href="#/" aria-label="Back to all sessions" title="Back to all sessions (← or Esc)"><Icon name="back" /></a>
     <div className="name"><b>{s?.title ?? "Loading…"}</b><small>{lost ? "Connection lost. Trying again…" : s && <><span className="where">{where && state ? `${where} · ` : where}</span>{state}</>}</small></div>
     <span className="dot busy" hidden={s?.status !== "busy"} />
     <nav id="views" aria-label="Tools of this session">{s && <ViewButtons place="top" />}</nav>
-    <div id="topaction">{s && <button className="ico" type="button" aria-label="Session menu" title="Session menu" onClick={sessionMenu}><Icon name="dots" /></button>}</div>
+    <div id="topaction">{s && <button className="ico" type="button" aria-label="Session menu" title="Session menu" onClick={sessionMenu}><Icon name="dots" /></button>}<button className="ico unfocus" type="button" aria-label="Leave focus mode" title={`Leave focus mode (Esc or ${FOCUS_KEY})`} onClick={toggleFocus}><Icon name="shrink" /></button></div>
   </div>;
 }
 /** Above the message box. The way to the browser is always there. */

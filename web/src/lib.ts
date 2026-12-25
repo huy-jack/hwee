@@ -2,6 +2,9 @@ export const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 /** ⌘ on a Mac, Ctrl elsewhere. On a Mac, Ctrl with a letter moves the text cursor. */
 export const command = (e: KeyboardEvent) => (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey;
 export const KEY = MAC ? "⌘" : "Ctrl ";
+/** The place of the key and not its sign: with Shift, a keyboard types another one. */
+export const isFocusKey = (e: KeyboardEvent) => e.code === "Period" && e.shiftKey && !e.altKey && (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
+export const FOCUS_KEY = MAC ? "⌘⇧." : "Ctrl Shift .";
 export type Options = readonly (readonly [value: string, label: string])[];
 export const MODES: Options = [["default", "Ask before each action"], ["acceptEdits", "Accept file edits"], ["plan", "Plan only"], ["auto", "Auto (Claude checks risk)"]];
 export const SHORT_MODES: Options = [["default", "Ask first"], ["acceptEdits", "Accept edits"], ["plan", "Plan only"], ["auto", "Auto mode"]];

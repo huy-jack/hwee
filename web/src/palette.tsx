@@ -4,8 +4,8 @@ import { boxes } from "./boxes.ts";
 import { changesPanel } from "./changes.tsx";
 import { docsPanel } from "./files.tsx";
 import { Icon } from "./icons.tsx";
-import { isListHidden, showList } from "./layout.tsx";
-import { $, dialog } from "./lib.ts";
+import { isFocused, isListHidden, showList, toggleFocus } from "./layout.tsx";
+import { $, dialog, slim } from "./lib.ts";
 import { Dot, dotOf } from "./list.tsx";
 import { allPanel, askClose, contextPanel, copyPanel, mcpPanel, promptsPanel, renameDialog, searchPanel, tasksPanel } from "./panels.tsx";
 import { prsPanel } from "./prs.tsx";
@@ -35,7 +35,7 @@ function hereEntries(): Entry[] {
   if (!v || !s) return [];
   const full = s.control === "full";
   return [s.status === "busy" && full && here("stop", "Stop what Claude does now", () => $("#act .stop")?.click(), "interrupt cancel"), here("diff", "Changes", () => changesPanel(), "diff files review"), prNumbers(v).length > 0 && here("pull", "Pull requests", prsPanel, "pr github checks"), hasTicket(v.ticket) && here("ticket", v.ticket.main ? `Ticket ${v.ticket.main.id}` : "Choose a ticket", openTicket, "linear issue status"), here("read", "Markdown files", () => docsPanel(), "docs"),
-    here("panel", get().review?.kind === "side" ? "Hide the details" : "Show the details", toggleSide, "right sidebar panel finished screenshots links results"), here("tasks", "Tasks", tasksPanel), full && here("gauge", "Context", contextPanel, "tokens compact clear"), full && here("plug", "MCP servers", mcpPanel), here("search", "Search this conversation", searchPanel, "find"), boxes.session && here("history", "Earlier prompts", promptsPanel),
+    here("panel", get().review?.kind === "side" ? "Hide the details" : "Show the details", toggleSide, "right sidebar panel finished screenshots links results"), !slim() && here("focus", isFocused() ? "Leave focus mode" : "Focus mode", toggleFocus, "zen simple quiet hide panels only conversation"), here("tasks", "Tasks", tasksPanel), full && here("gauge", "Context", contextPanel, "tokens compact clear"), full && here("plug", "MCP servers", mcpPanel), here("search", "Search this conversation", searchPanel, "find"), boxes.session && here("history", "Earlier prompts", promptsPanel),
     here("copy", "Copy conversation", copyPanel, "fork branch"), here("pin", isPinned(s.id) ? "Unpin" : "Pin to the top", () => void setPin(s, !isPinned(s.id))), full && here("pencil", "Rename", renameDialog), full && here("close", "Close session", askClose)].filter((x) => x !== false && x !== null);
 }
 /** The choices under the message box on the screen. */

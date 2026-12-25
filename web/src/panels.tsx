@@ -6,8 +6,8 @@ import { boxes, write } from "./boxes.ts";
 import { changesPanel } from "./changes.tsx";
 import { docsPanel } from "./files.tsx";
 import { Icon } from "./icons.tsx";
-import { leaveReview } from "./layout.tsx";
-import { $, ago, joined, plural, shortPath } from "./lib.ts";
+import { isFocused, leaveReview, toggleFocus } from "./layout.tsx";
+import { $, ago, FOCUS_KEY, joined, plural, shortPath, slim } from "./lib.ts";
 import { say } from "./live.ts";
 import { Markdown } from "./markdown.tsx";
 import { checksOf, Mark, prsPanel } from "./prs.tsx";
@@ -49,6 +49,7 @@ function Menu() {
     <div className="choices">
       <Choice sign="panel" label="Details" note="What runs, what ended and what Claude made" fn={() => sidePanel()} />
       <Choice sign="tasks" label="Tasks" value={line || "None"} fn={tasksPanel} />
+      {!slim() && <Choice sign="focus" label={isFocused() ? "Leave focus mode" : "Focus mode"} note="Only the conversation and the message box" value={FOCUS_KEY} fn={() => { closeDialog(); toggleFocus(); }} />}
       {full && <Choice sign="gauge" label="Context" value={context == null ? "" : `${Math.round(context)}% used`} fn={contextPanel} />}
       {full && <Choice sign="plug" label="MCP servers" fn={mcpPanel} />}
       <hr />

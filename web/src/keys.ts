@@ -3,8 +3,8 @@ import { refreshList } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { canEnd, endSession } from "./actions.tsx";
 import { cancelEdit } from "./edit.tsx";
-import { isListHidden, leaveReview, showList } from "./layout.tsx";
-import { $, command, dialog, isLogin } from "./lib.ts";
+import { isFocused, isListHidden, leaveReview, showList, toggleFocus } from "./layout.tsx";
+import { $, command, dialog, isFocusKey, isLogin } from "./lib.ts";
 import { answerOrReply, closeReply } from "./list.tsx";
 import { turnPage } from "./motion.ts";
 import { togglePalette } from "./palette.tsx";
@@ -47,6 +47,7 @@ addEventListener("keydown", (e) => {
     if (reply) { done(); closeReply(); }
     else if (view?.edit && !(get().review && get().review!.kind !== "side")) { done(); cancelEdit(); }
     else if (get().review && get().review!.kind !== "side") { done(); leaveReview(); } // the narrow sidebar is a part of the page, so Esc does not stop at it
+    else if (view && isFocused()) { done(); if (isListHidden()) toggleFocus(); else showList(false); }
     else if (view) { done(); location.hash = "#/"; }
     else if (setPage) { done(); location.hash = lastPage; }
     return;
@@ -80,7 +81,9 @@ addEventListener("keydown", (e) => {
   else if (e.key === " " && !search) { done(); answerOrReply(picked); }
 }, true);
 addEventListener("keydown", (e) => {
-  if (!command(e) || e.isComposing || isLogin() || inBrowser()) return;
+  if (e.isComposing || isLogin() || inBrowser()) return;
+  if (isFocusKey(e) && get().view && !dialog().open) { e.preventDefault(); if (!e.repeat) toggleFocus(); return; }
+  if (!command(e)) return;
   const key = e.key.toLowerCase(), at = document.activeElement ?? document.body, { view, setPage, reply } = get();
   if (key === "k") { e.preventDefault(); togglePalette(); }
   else if (key === "b" && get().view && !dialog().open) { e.preventDefault(); showList(isListHidden()); }
