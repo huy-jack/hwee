@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, existsSync } from "node:fs";
+import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
-import { holderOf, type Holder } from "./holder.ts";
+import { holderOf, OTHER, type Holder } from "./holder.ts";
+import { DIR } from "./paths.ts";
 import { claudeEnv, dirOf, HOME, nameOf, profileIds, type Profile } from "./profile.ts";
 import { FILLER, findTranscript, parseLines, statusLine } from "./transcript.ts";
 
@@ -67,9 +68,14 @@ export async function claude(profile: Profile, args: string[]): Promise<string> 
   return stdout;
 }
 
+/** The folder where Hwee runs its own Claude Code, the one for the tickets (connect.ts). A program names its folder without links. */
+export const isOwnFolder = (cwd: string): boolean => { try { return cwd === DIR || cwd === realpathSync(DIR); } catch { return false; } };
+
+/** Without the ones that are no conversation of yours: those of claude-mem, and Hwee's own. A session that you open in Hwee's folder yourself stays. */
 async function agents(profile: Profile): Promise<Running[]> {
   const all = (JSON.parse(await claude(profile, ["agents", "--json"])) as Running[]).filter((s) => s.sessionId && !s.cwd.includes("/.claude-mem/"));
-  return Promise.all(all.map(async (s) => ({ ...s, on: profile, ...(s.kind !== "background" && s.pid ? { held: await holderOf(profile, s.pid) } : {}) })));
+  const running = await Promise.all(all.map(async (s): Promise<Running> => ({ ...s, on: profile, ...(s.kind !== "background" && s.pid ? { held: await holderOf(profile, s.pid) } : {}) })));
+  return running.filter((s) => s.held?.app !== OTHER || !isOwnFolder(s.cwd));
 }
 
 const cache = new Map<Profile, { at: number; value: Promise<Running[]> }>();
