@@ -72,7 +72,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 You need [Node.js](https://nodejs.org) 24 or newer, and [Claude Code](https://claude.com/claude-code), logged in with `claude auth login`. Good to have: `git`, and `gh` for pull requests.
 
 ```sh
-npm install -g https://github.com/huy-jack/hwee/releases/download/v1.13.0/hwee-1.13.0.tgz
+npm install -g https://github.com/huy-jack/hwee/releases/download/v1.14.0/hwee-1.14.0.tgz
 hwee init
 ```
 
