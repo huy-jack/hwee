@@ -24,8 +24,8 @@ test("commands that ask first", () => {
   assert.deepEqual(risky.filter((c) => !risksOf(c).length), []);
   const calm = ["pnpm test", "git status --short", "git push", "git push -u origin fix/main-menu", "git checkout -b fix", "git checkout main", "git diff main", "ls -la", "grep -rn 'form' src", "echo done", "npm run build", "docker ps", "systemctl --user status claude-dashboard", "git log --format=%h", "node env.js", "cat environment.md", "git branch -d x", "warm up", "pnpm run clean", "# rm -rf x\nls", "chmod +x a.sh", "cat a | sort", "python3 -m http.server"];
   assert.deepEqual(calm.filter((c) => risksOf(c).length).map((c) => [c, risksOf(c)[0].says]), []);
-  assert.match(risksOf("systemctl --user restart claude-dashboard")[0].says, /this dashboard/);
-  assert.match(risksOf("systemctl --user restart hwee-sessions hwee")[0].says, /this dashboard/);
+  assert.match(risksOf("systemctl --user restart claude-dashboard")[0].says, /restarts Hwee/);
+  assert.match(risksOf("systemctl --user restart hwee-sessions hwee")[0].says, /restarts Hwee/);
   assert.equal(risksOf("rm a; rm b").length, 1);
 });
 

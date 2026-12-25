@@ -98,7 +98,7 @@ addEventListener("appinstalled", () => { installPrompt = null; set({ installed: 
 function install() {
   if (installPrompt) { const ask = installPrompt; installPrompt = null; return void ask.prompt(); }
   const agent = navigator.userAgent, apple = /iPhone|iPad/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
-  const steps = !isSecureContext ? ["Open the dashboard at its https:// address on this device. On the computer that runs it, \"tailscale serve status\" shows the address.", "Log in there once.", "Press this button again."]
+  const steps = !isSecureContext ? ["Open Hwee at its https:// address on this device. On the computer that runs it, \"tailscale serve status\" shows the address.", "Log in there once.", "Press this button again."]
     : apple ? ["In Safari, tap Share.", "Tap Add to Home Screen, then Add.", "Open Hwee from the Home Screen and log in once."]
     : /Safari/.test(agent) && !/Chrom/.test(agent) ? ["In the menu bar, click File, then Add to Dock.", "Open Hwee from the Dock and log in once."]
     : ["Open the menu of your browser.", "Choose Install, or Add to Home Screen.", "If you do not see it, Hwee can be installed already. Look in your apps."];

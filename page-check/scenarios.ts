@@ -277,7 +277,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.page.locator(`${row(ID.halted)} button:text-is("Continue")`).click(); await t.snap("continue-fails");
     await t.page.locator(`${row(ID.halted)} button:text-is("Not now")`).click(); await t.snap("not-now");
     await t.settle(6000); await t.snap("toast-gone");
-    t.fx.fail(`GET /api/sessions/${ID.plan}/pending`, "This session is not open in the dashboard.");
+    t.fx.fail(`GET /api/sessions/${ID.plan}/pending`, "This session is not open in the dashboard."); // the session service still says this, and the page says Hwee
     await t.page.locator(`${row(ID.plan)} button:text-is("Review")`).click(); await t.snap("review-fails");
     if (t.phone) { await t.page.locator(row(ID.waits)).tap({ position: { x: 20, y: 12 } }); await t.snap("card-opens"); }
   },
@@ -1457,5 +1457,23 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
       t.fx.snapshot[ID.idle] = { items: [{ kind: "text", uuid: name, text }] };
       await t.go("#/"); await t.go(session(ID.idle)); await t.page.waitForSelector(".drawn img, .diagram pre", { timeout: 15_000 }); t.check(await t.page.locator(".drawn img").count() === 1, `${name} is drawn`); await t.snap(name);
     }
+  },
+  /** A long request on a low screen: the buttons stay in view, and Allow goes on to the part they cover before it allows. */
+  async longAsk(t) {
+    const plan = Array.from({ length: 24 }, (_, i) => `## Part ${i + 1}\n\nDo the step ${i + 1}.`).join("\n\n"), answers = () => t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${ID.bash}/answer`)).length;
+    t.fx.snapshot[ID.bash] = { pending: [{ requestId: "long", tool: "ExitPlanMode", input: { plan }, always: [] }] };
+    if (t.phone) await t.page.setViewportSize({ width: 390, height: 430 }); // the keyboard is up
+    await t.go(session(ID.bash)); await t.settle(800); await t.snap("start");
+    const allow = '#foot button:text-is("Allow once")', low = await t.page.locator(allow).boundingBox(); t.check(low && low.y + low.height <= t.page.viewportSize()!.height, `Allow is on the screen: ${JSON.stringify(low)}`);
+    await t.click(allow); await t.settle(200); t.check(!answers(), "the first press goes on to the next part, and allows nothing"); await t.snap("next-part");
+    for (let i = 0; i < 25 && !answers(); i++) { await t.settle(800); await t.click(allow); await t.settle(200); }
+    t.check(answers() === 1, "at the end it allows");
+  },
+  /** One pull request has its number in the button, and no answer about its checks is not "0". */
+  async onePull(t) {
+    const s = t.fx.get(ID.idle); s.prs = [41]; await t.go(session(ID.idle));
+    if (t.phone) await menu(t); t.check((await t.page.locator(t.phone ? ".tiles [data-kind=pull]" : "#views [data-kind=pull]").evaluate((b) => `${b.textContent} ${b.getAttribute("title")} ${b.getAttribute("aria-label")}`)).includes("41") && !(await t.page.content()).includes("[object"), "the number of the pull request is there"); await t.snap("one"); if (t.phone) await shutAny(t);
+    t.fx.on.set(`GET /api/sessions/${ID.idle}/prs`, { prs: [{ ...data.bitbucketPrs()[0], checks: [], unread: true as const }], more: 0 }); await open(t, "pull"); await t.settle(200);
+    const tab = await t.page.locator('button:has-text("Checks"), [role=tab]:has-text("Checks")').first().innerText(); t.check(!/\d/.test(tab), `no number when nobody knows it: ${tab}`); await t.snap("checks-not-known");
   },
 };

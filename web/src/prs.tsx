@@ -70,7 +70,7 @@ function One({ p, tab, setTab }: { p: Pr; tab: Tab; setTab: (tab: Tab) => void }
   useLayoutEffect(() => { $('[aria-selected="true"]', tabs.current ?? document.createElement("i"))?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tab]);
   if (p.error) return <><h2 className="prtitle">{p.title}</h2><ErrorLine>{p.error}</ErrorLine><Connect p={p} /></>;
   const into = <>{` ${plural(p.commits.length, "commit")} into `}<code>{p.base}</code> from <code>{p.head}</code></>;
-  const TABS: [Tab, string, number | null][] = [["talk", "Conversation", p.talk.length], ["commits", "Commits", p.commits.length], ["checks", "Checks", p.checks.length], ["files", "Files", p.files]];
+  const TABS: [Tab, string, number | null][] = [["talk", "Conversation", p.talk.length], ["commits", "Commits", p.commits.length], ["checks", "Checks", p.unread && !p.checks.length ? null /* not known is not 0 */ : p.checks.length], ["files", "Files", p.files]];
   return <>
     {p.old && <ErrorLine>{`${p.old.why} This is from ${before(p.old.at)}.`}</ErrorLine>}<Connect p={p} />
     <h2 className="prtitle">{p.title} <span>{`#${p.number}`}</span></h2>

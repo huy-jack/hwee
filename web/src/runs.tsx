@@ -18,7 +18,7 @@ export function RunButtons({ code }: { code: Block }) {
 }
 function Parts({ r }: { r: Run }) {
   const first = useRef(r.state).current, fresh = r.state !== first ? " fresh" : ""; // a run that ended while you look comes in softly
-  if (r.why) return <small title="The dashboard cannot run this one. Copy it.">{r.why}</small>;
+  if (r.why) return <small title="Hwee cannot run this one. Copy it.">{r.why}</small>;
   if (r.wait) return <Small key="wait" className="copy wait" label="Starting…" disabled />;
   const edit = <Small label="Edit" sign="pencil" title="Put it in the message box" aria-label="Edit" onClick={() => editRun(r.command)} />; // on a phone only its icon has room after a run
   if (r.state === "running") return <><small className="wait">Running</small><Small key="stop" label="Stop" sign="stop" onClick={(e) => attempt(e.currentTarget, () => call(`/api/sessions/${get().view!.id}/stopshell`, { id: r.id }))} /></>;

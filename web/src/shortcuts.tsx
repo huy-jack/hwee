@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { boxes } from "./boxes.ts";
 import { $, fine, FOCUS_KEY, KEY, MAC } from "./lib.ts";
-import { get } from "./state.ts";
+import { get, toast } from "./state.ts";
 import { talkKeyName, talkSends } from "./talk.ts";
 import { panel, Soft } from "./ui.tsx";
 
@@ -22,8 +22,27 @@ export const keysPanel = () => void panel("Keys", <>
 let moved = 0;
 export const askMoved = () => { moved = Date.now(); };
 
+/** The buttons of a request lie over its end. This goes on to the next part under them. Gives false when nothing is under them. */
+function showCovered(card: HTMLElement): boolean {
+  const what = [...card.querySelectorAll<HTMLElement>(":scope > :is(pre, .md)")].at(-1), bar = card.querySelector<HTMLElement>(":scope > .actions");
+  if (!what || !bar || what.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top + 2) return false;
+  let box: HTMLElement | null = card;
+  while (box && (box.scrollHeight - box.clientHeight < 3 || getComputedStyle(box).overflowY === "visible")) box = box.parentElement;
+  const was = box?.scrollTop;
+  box?.scrollBy(0, Math.max(40, bar.getBoundingClientRect().top - Math.max(0, box.getBoundingClientRect().top) - 40));
+  return box?.scrollTop !== was;
+}
+let shown = 0;
+/** What you allow, you have seen. A press on Allow first goes on to the part of the request that the buttons cover. */
+export function sawAll(button: HTMLElement): boolean {
+  if (Date.now() - shown < 700) return false; // the second tap of a double tap
+  const more = showCovered(button.closest<HTMLElement>(".ask")!);
+  if (more) { shown = Date.now(); toast("There was more to read. Press Allow again when you saw all."); }
+  return !more;
+}
 /** Brings a part of the request on the screen that you did not see yet. Gives false when there is none. */
 function showMore(card: HTMLElement): boolean {
+  if (showCovered(card)) return true;
   const rest = [...card.querySelectorAll<HTMLElement>("pre"), card].find((x) => x.scrollHeight - x.clientHeight > 2 && x.scrollHeight - x.scrollTop - x.clientHeight > 2 && getComputedStyle(x).overflowY !== "visible");
   const at = card.getBoundingClientRect(), box = card.closest("#list, #dialog")?.getBoundingClientRect(), top = Math.max(0, box?.top ?? 0), bottom = Math.min(innerHeight, box?.bottom ?? innerHeight);
   if (at.bottom > bottom + 2 || (at.top < top - 2 && at.height <= bottom - top)) { card.scrollIntoView({ block: at.height > bottom - top ? "end" : "nearest" }); return true; }
@@ -40,6 +59,7 @@ export function answerByKey(allow: boolean): boolean {
   // What you allow, you have seen: a long request first goes on to its next part. A question checks its answers itself.
   if (allow && !card.matches("form") && showMore(card)) return true;
   const buttons = [...card.querySelectorAll<HTMLButtonElement>(".actions button")];
+  shown = 0; // the key already looked
   (allow ? buttons.at(-1) : buttons[0])?.click(); // a card with only "Review" or "Answer" opens the whole request
   return true;
 }

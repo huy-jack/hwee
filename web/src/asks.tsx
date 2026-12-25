@@ -4,7 +4,7 @@ import { attempt, call, refreshList } from "./api.ts";
 import { browserPanel, freeBrowser } from "./browser.tsx";
 import { Code, Coloured, useColours } from "./colour.tsx";
 import { KEY, shortPath, toolName } from "./lib.ts";
-import { askMoved } from "./shortcuts.tsx";
+import { askMoved, sawAll } from "./shortcuts.tsx";
 import { Icon } from "./icons.tsx";
 import { isNear, toBottom } from "./layout.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -29,7 +29,7 @@ export function AskCard({ p, id, after }: { p: Pending; id: string; after?: () =
   return <section className="ask" data-request={p.requestId}><h3>{`Allow ${toolName(p.tool)}?`}</h3>{(i.description || i.file_path) && <p>{i.description ?? shortPath(i.file_path!)}</p>}
     {p.diff ? <DiffView diff={p.diff} path={i.file_path ?? ""} /> : i.plan ? <Markdown text={i.plan} /> : <Code text={i.command ?? JSON.stringify(i, null, 2)} language={i.command ? "shellscript" : "json"} />}
     <input ref={reason} placeholder="Reason, if you deny (optional)" aria-label="Reason for denying" />
-    <div className="actions"><button className="btn bad" title={`Deny (${KEY}Backspace)`} onClick={(e) => reply(e.currentTarget, { decision: "deny", reason: reason.current!.value })}>Deny</button><button className="btn primary" title={`Allow once (${KEY}Enter)`} onClick={(e) => reply(e.currentTarget, { decision: "allow" })}>Allow once</button></div>
+    <div className="actions"><button className="btn bad" title={`Deny (${KEY}Backspace)`} onClick={(e) => reply(e.currentTarget, { decision: "deny", reason: reason.current!.value })}>Deny</button><button className="btn primary" title={`Allow once (${KEY}Enter)`} onClick={(e) => { if (sawAll(e.currentTarget)) reply(e.currentTarget, { decision: "allow" }); }}>Allow once</button></div>
     {p.always.length > 0 && <button className="btn wide" onClick={(e) => reply(e.currentTarget, { decision: "always" })}>Always allow in this session<small>{p.always.join("\n")}</small></button>}
   </section>;
 }
@@ -69,7 +69,7 @@ export function HaltedButtons({ id, ready = () => true }: { id: string; ready?: 
   return <><button className="btn" type="button" onClick={act("leave")}>Not now</button><button className="btn primary" type="button" onClick={act("continue")}>Continue</button></>;
 }
 export function HaltedCard({ of: { unsent }, id }: { of: NonNullable<Halted>; id: string }) {
-  return <section className="ask"><h3>Stopped by a restart</h3><p>The dashboard restarted while Claude was working. With Continue, Claude first checks what is done, then goes on.</p>
+  return <section className="ask"><h3>Stopped by a restart</h3><p>Hwee restarted while Claude was working. With Continue, Claude first checks what is done, then goes on.</p>
     {unsent.length > 0 && <><Soft>Continue also sends what Claude had not read yet:</Soft><pre>{unsent.join("\n\n")}</pre></>}
     <div className="actions"><HaltedButtons id={id} /></div></section>;
 }

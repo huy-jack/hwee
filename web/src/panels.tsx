@@ -24,7 +24,7 @@ export function ViewButtons({ place }: { place: "top" | "strip" | "menu" }) {
   const marks = (prs ?? []).filter((p) => !p.error && (p.state === "open" || p.state === "draft") && p.checks.length).map((p) => checksOf(p).mark), state = (["bad", "wait", "good"] as const).find((k) => marks.includes(k));
   const all: (ViewButton | false)[] = [
     { kind: "diff", title: sum?.files ? plural(sum.files, "changed file") : "What this session changed", label: place === "strip" && sum ? plural(sum.files, "file") : "Changes", fn: () => changesPanel(), end: sum && sum.files > 0 && <small><ins>{`+${sum.plus}`}</ins> <del>{`−${sum.minus}`}</del></small> },
-    numbers.length > 0 && { kind: "pull", title: [numbers.length === 1 ? "Pull request" : "Pull requests", state && { bad: "checks failing", wait: "checks running", good: "checks passed" }[state]].filter(Boolean).join(", "), label: numbers.length === 1 ? `PR #${numbers[0]}` : `${numbers.length} PRs`, fn: prsPanel, end: state && <Mark kind={state} /> },
+    numbers.length > 0 && { kind: "pull", title: [numbers.length === 1 ? "Pull request" : "Pull requests", state && { bad: "checks failing", wait: "checks running", good: "checks passed" }[state]].filter(Boolean).join(", "), label: numbers.length === 1 ? `PR #${numbers[0].number}` : `${numbers.length} PRs`, fn: prsPanel, end: state && <Mark kind={state} /> },
     // Always there: a button that comes and goes is one that you cannot find.
     { kind: "web", title: browsing ? (asks ? "Browser, Claude waits for you" : "Browser, a page is open") : "Browser, no page is open", label: "Browser", fn: browserPanel, state: browsing ? (asks ? "need" : "on") : "off" },
     { kind: "page", title: "Find and read a Markdown file", label: "Markdown", fn: () => docsPanel() },
@@ -130,7 +130,7 @@ function Copy() {
 
 /* ---------- MCP servers ---------- */
 const MCP: [McpServer["status"], string][] = [["failed", "Failed"], ["pending", "Connecting"], ["connected", "Connected"], ["needs-auth", "Needs login"], ["disabled", "Off"]];
-const MCP_FROM: Record<string, string> = { user: "Your settings", project: "This project", local: "This project, only you", claudeai: "claude.ai", plugin: "Plugin", managed: "Managed", enterprise: "Managed", sdk: "This dashboard" };
+const MCP_FROM: Record<string, string> = { user: "Your settings", project: "This project", local: "This project, only you", claudeai: "claude.ai", plugin: "Plugin", managed: "Managed", enterprise: "Managed", sdk: "Hwee" };
 export const mcpPanel = () => void panel("MCP servers", <Mcp />);
 function Mcp() {
   const [v] = useState(() => get().view!), [servers, setServers] = useState<McpServer[] | null>(null), [error, setError] = useState(""), [asking, setAsking] = useState(true), end = useRef<HTMLDivElement>(null);

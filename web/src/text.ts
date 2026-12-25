@@ -37,7 +37,7 @@ const runs = (names: string, rest = "") => new RegExp(`${START}(?:${names})(?=\\
 const LINE = String.raw`[^\n;&|]*`;
 /** [what it looks for, what it does, the word on the button] */
 const RISKS: [RegExp, string, string][] = [
-  [/\bsystemctl\b[^\n;&|]*\b(?:stop|restart|kill|disable)\b[^\n;&|]*\b(?:claude-dashboard|hwee)\b/i, "It stops or restarts this dashboard. All its open sessions close for a moment.", "stop it"],
+  [/\bsystemctl\b[^\n;&|]*\b(?:stop|restart|kill|disable)\b[^\n;&|]*\b(?:claude-dashboard|hwee)\b/i, "It stops or restarts Hwee. All its open sessions close for a moment.", "stop it"],
   [runs("rm|rmdir|unlink|shred|dd|mkfs\\S*"), "It deletes or overwrites files. They do not come back.", "delete"],
   [new RegExp(`${runs("find").source}${LINE}\\s-delete\\b`, "im"), "It deletes files. They do not come back.", "delete"],
   [runs("git", `${LINE}\\sclean\\b`), "It deletes files that Git does not keep.", "delete"],

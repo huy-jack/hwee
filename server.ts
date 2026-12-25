@@ -196,7 +196,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const [, id, what] = match;
     if (what === "screen") {
       const name = await browserOf(id);
-      if (!name) throw new HttpError(409, "This session is not open in the dashboard.");
+      if (!name) throw new HttpError(409, "This session is not open in Hwee.");
       pages.add(res); res.on("close", () => pages.delete(res));
       return showScreen(res, id, name);
     }
@@ -338,7 +338,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     case "pin": setPin(parseProfile(body.profile), id, body.on === true); return json(res, 200, {});
     case "browser": {
       const name = await browserOf(id);
-      if (!name) throw new HttpError(409, "This session is not open in the dashboard.");
+      if (!name) throw new HttpError(409, "This session is not open in Hwee.");
       if (body.do !== "close" && body.do !== "clear") throw new HttpError(400, "Choose close or clear.");
       await (body.do === "close" ? closeBrowser(name) : clearLogins(name));
       return json(res, 200, {});

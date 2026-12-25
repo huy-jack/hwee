@@ -56,11 +56,9 @@ export function weak(limit = (n: number, _look: Record<string, string>) => n) {
   }
   return out;
 }
-/** Quiet is the look from before the themes, and it stays as it was: these four are a little under 4.5. */
-const KNOWN = /^quiet \w+ (green|blue) (light|dark): (soft on (on|add|del)|ins on on) 4\.[2-4]\d$/;
 test("a box has one of three corner sizes: a control 8, a card 12, a window or the message box 20", () => {
   const known = ["8px", "12px", "20px", "20px 20px 0 0", "calc(20px - 1px)", /* round, and no box */ "0", "50%", "99px", /* inside a line, or a bar */ "2px", "3px", "4px", "5px"];
   assert.deepEqual([...css.matchAll(/border-radius:\s*([^;}]+)/g)].map((m) => m[1].trim()).filter((r) => !known.includes(r)), []);
 });
 test("the settings and the styles name the same themes that are always dark", () => assert.deepEqual(JSON.parse(readFileSync(`${import.meta.dirname}/../public/look.js`, "utf8").match(/^const LOOK_DARK = (\[.*\]);$/m)![1]), DARK));
-test("every theme and main colour is readable, light and dark (WCAG AA)", () => assert.deepEqual(weak().filter((w) => !KNOWN.test(w)), []));
+test("every theme and main colour is readable, light and dark (WCAG AA)", () => assert.deepEqual(weak(), []));

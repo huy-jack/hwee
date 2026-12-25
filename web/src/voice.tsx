@@ -34,7 +34,7 @@ async function plain(recorded: Blob): Promise<ArrayBuffer> {
   return out.buffer;
 }
 async function words(sound: ArrayBuffer): Promise<string> {
-  const res = await fetch("/api/voice", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: sound }).catch(() => { throw new Error("The dashboard does not answer. Your recording is still here: press the button to send it again."); });
+  const res = await fetch("/api/voice", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: sound }).catch(() => { throw new Error("Hwee does not answer. Your recording is still here: press the button to send it again."); });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Server error ${res.status}`);
   return data.text;

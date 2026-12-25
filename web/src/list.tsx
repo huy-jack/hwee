@@ -162,7 +162,7 @@ function Reply({ first }: { first: Session }) {
   const { id, profile, title } = first, draft = `draft:${id}`, found = useApp((x) => x.sessions.find((y) => y.id === id)), last = useRef(first), files = useRef<Attached[]>([]), send = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { if (found) last.current = found; });
   const now = found ?? last.current, busy = now.status === "busy";
-  const note = { background: busy ? "It works in the background now. A reply stops that work first." : "It runs in the background. Your reply opens it in the dashboard first.", resume: "It is stopped. Your reply starts it again.", full: busy ? "Claude is working. It reads your reply next." : "", view: "" }[now.control];
+  const note = { background: busy ? "It works in the background now. A reply stops that work first." : "It runs in the background. Your reply opens it in Hwee first.", resume: "It is stopped. Your reply starts it again.", full: busy ? "Claude is working. It reads your reply next." : "", view: "" }[now.control];
   const deliver = () => attempt(send.current, async () => {
     const mode = store.get("mode", "default"), body = outgoing(boxes.reply!.text.value, files.current);
     try {

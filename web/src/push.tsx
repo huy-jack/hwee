@@ -25,7 +25,7 @@ export const pushPanel = () => void panel("Notifications", <Push />);
 /** In the panel of the bell, and in the settings. */
 export function Push() {
   const warnAt = useApp((s) => s.settings.warnAt), profiles = useApp((s) => s.profiles), [found, setFound] = useState<{ key: string; sub: PushSubscription | null } | null>(null), [, setAnswer] = useState("");
-  const blocked = !isSecureContext ? "Notifications need a secure address. Open the dashboard at its https:// address on this device, and log in there once. On the computer that runs it, \"tailscale serve status\" shows the address."
+  const blocked = !isSecureContext ? "Notifications need a secure address. Open Hwee at its https:// address on this device, and log in there once. On the computer that runs it, \"tailscale serve status\" shows the address."
     : !canPush ? "On an iPhone, notifications work only in the Home Screen app. In Safari, tap Share, then Add to Home Screen. Open Hwee from the Home Screen, log in once, and come back here."
     : Notification.permission === "denied" ? "Notifications are blocked for this page. Allow them in the settings of this device or browser, then come back here." : "";
   const load = () => attempt(null, async () => { const [{ key }, sub] = await Promise.all([call<{ key: string }>("/api/push"), subscription()]); setFound({ key, sub: sub ?? null }); });
