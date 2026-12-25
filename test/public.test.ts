@@ -138,7 +138,8 @@ test("a request that waits with its body ends together with its login", async ()
   const held = raw(["POST /api/logout-others HTTP/1.1", ...Object.entries(HEADERS.tailnet).map(([n, v]) => `${n}: ${v}`), `cookie: ${thief}`, "content-type: application/json", "content-length: 2"]);
   await new Promise((done) => setTimeout(done, 300)); // the server has the headers now
   assert.equal((await send("tailnet", "POST", "/api/logins/end", { body: { id }, cookie: me })).status, 200);
-  assert.equal(await held, "", "cut, without an answer"); assert.equal((await send("tailnet", "GET", "/api/logins", { cookie: me })).status, 200);
+  // Node itself ends it after 5 minutes, and that is too late.
+  assert.equal(await Promise.race([held, new Promise((done) => setTimeout(done, 5_000, "it still waits").unref())]), "", "cut at once, without an answer"); assert.equal((await send("tailnet", "GET", "/api/logins", { cookie: me })).status, 200);
 });
 
 test("a stranger sees the login page and nothing else", async () => {
