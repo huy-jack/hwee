@@ -22,7 +22,9 @@ export const details = (): { profiles: Detail[]; found: string[] } => ({
   found: foundDirs().map(tilde),
 });
 /** You log in with Claude Code itself, in a terminal. This app never sees a password or a token. */
-export const loginCommand = (p: Pick<ProfileInfo, "dir">) => `${p.dir ? `CLAUDE_CONFIG_DIR=${/^[\w./~-]+$/.test(tilde(p.dir)) ? tilde(p.dir) : `'${p.dir.replaceAll("'", `'\\''`)}'`} ` : ""}claude auth login`;
+export const loginCommand = (p: Pick<ProfileInfo, "dir">) => inFolder(p, "claude auth login");
+/** The same command for the folder of this profile. */
+export const inFolder = (p: Pick<ProfileInfo, "dir">, command: string) => `${p.dir ? `CLAUDE_CONFIG_DIR=${/^[\w./~-]+$/.test(tilde(p.dir)) ? tilde(p.dir) : `'${p.dir.replaceAll("'", `'\\''`)}'`} ` : ""}${command}`;
 
 /** A free id from the name. */
 function freeId(name: string): Profile {

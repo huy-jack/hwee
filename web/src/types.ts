@@ -15,7 +15,7 @@ export type { Done, Output, Results } from "../../src/results.ts";
 export type { Change, Check, FileDiff, Folder, Pr, PrFile, Scope } from "../../src/work.ts";
 export type { Health, Leftover, Point, Used } from "../../src/health.ts";
 export type { TokenUse, Tokens, Use } from "../../src/tokens.ts";
-export type { Group, KeyState, Named, Ticket, TicketLook, Why } from "../../src/tickets.ts";
+export type { Group, Link, Named, Service, Ticket, TicketLook, Why } from "../../src/tickets.ts";
 export type { User, Users } from "../../src/usage.ts";
 export type { Shown as Update, UpdateNow } from "../../src/update.ts";
 export type { Profile, ProfileInfo } from "../../src/profile.ts";

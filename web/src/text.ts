@@ -78,6 +78,13 @@ export function quoted(before: string, part: string): string {
   const all = part.trim(), short = all.length > MAX_QUOTE ? `${all.slice(0, MAX_QUOTE).trimEnd()} …` : all;
   return `${before.trim() && `${before.trimEnd()}\n\n`}${short.split("\n").map((l) => `> ${l}`.trimEnd()).join("\n")}\n\n`;
 }
+const MAX_TICKET = 20_000;
+/** A ticket as a message to Claude. Other people wrote it, so it stands there as a quote: you and Claude see what is not from you. */
+export function ticketText(before: string, t: { id: string; url: string; title: string; service: string; text: string; talk: { who: string; at: number; text: string }[] }): string {
+  const all = [t.text.trim(), ...t.talk.map((c) => `**${c.who}** commented on ${new Date(c.at).toISOString().slice(0, 10)}:\n\n${c.text.trim()}`)].filter(Boolean).join("\n\n");
+  const some = all.length > MAX_TICKET ? `${all.slice(0, MAX_TICKET).trimEnd()} …\n\n(The rest is in ${t.service}.)` : all;
+  return `${before.trim() && `${before.trimEnd()}\n\n`}Work on this ${t.service} ticket: ${t.id}, ${t.title.replace(/\s+/g, " ").trim()}\n${t.url}\n${some && `\nThis is its text in ${t.service}:\n\n${some.split("\n").map((l) => `> ${l}`.trimEnd()).join("\n")}\n`}\n`;
+}
 /** The first block that you have not read, by the times that the server gave. What came before a later message of yours you know already. Null: nothing. */
 export function firstNew<T extends { kind: string; at?: number }>(blocks: T[], readTo: number): T | null {
   let first: T | null = null;

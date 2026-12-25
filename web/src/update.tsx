@@ -6,7 +6,7 @@ import { Markdown } from "./markdown.tsx";
 import { Chips } from "./settings.tsx";
 import { get, useApp } from "./state.ts";
 import type { Update } from "./types.ts";
-import { confirmDialog, CopyButton, ErrorLine, Soft } from "./ui.tsx";
+import { Command, confirmDialog, ErrorLine, Soft } from "./ui.tsx";
 
 /* New versions of Hwee: one line under the header when there is something to know, and a part of the settings page. */
 const HERE = "#/settings/updates", day = (t: string | number) => new Date(t).toLocaleDateString([], { dateStyle: "medium" }), moment = (t: number) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -32,7 +32,6 @@ function Progress({ job }: { job: NonNullable<Update["job"]> }) {
     <ol className="steps">{STEPS.map(([k, text], i) => <li key={k} className={i < at ? "done" : i === at ? "now" : undefined}><Icon name={i < at ? "yes" : i === at ? "doing" : "todo"} />{text}</li>)}</ol>
     <small>The page has no connection for some seconds. You can close it, the update goes on.</small></section>;
 }
-const Command = ({ text }: { text: string }) => <div className="command"><code>{text}</code><CopyButton text={() => text} /></div>;
 /** What is left to do by hand. A command in it can be copied. */
 function Rest({ text }: { text: string }) { const [says, command] = text.split(/(?=npm install)/); return <><small>{says}</small>{command && <Command text={command} />}</>; }
 /** What the update does to your open sessions. */

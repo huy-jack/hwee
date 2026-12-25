@@ -1,28 +1,30 @@
 import { useEffect, useRef, useState } from "react";
 import { attempt, call, message } from "./api.ts";
+import { boxes, write } from "./boxes.ts";
 import { Icon } from "./icons.tsx";
-import { joined, plural } from "./lib.ts";
+import { joined, plural, store } from "./lib.ts";
 import { Markdown } from "./markdown.tsx";
 import { before, Comment, Outside } from "./prs.tsx";
 import { go } from "./route.ts";
 import { Card, offerSide, Row } from "./side.tsx";
 import { get, isCurrent, setView, toast, useApp, useView, type View } from "./state.ts";
-import type { Group, KeyState, Named, TicketLook, Why } from "./types.ts";
-import { Choice, closeDialog, ErrorLine, panel, Small, Soft } from "./ui.tsx";
+import { ticketText } from "./text.ts";
+import type { Group, Link, Named, Ticket, TicketLook, Why } from "./types.ts";
+import { Choice, closeDialog, Command, confirmDialog, ErrorLine, panel, Small, Soft } from "./ui.tsx";
 
 /* The ticket that the session works on: a part of the right sidebar, and the whole of it when you open that. */
 const address = (v: View, what: string) => `/api/sessions/${v.id}/${what}?profile=${v.session!.profile}`;
-/** When a session opens, the number and what the server still has come first, so the sidebar does not wait for Linear. */
+/** When a session opens, the number and what the server still has come first, so the sidebar does not wait for Linear or Jira. */
 export async function loadTicket(fresh = false) {
   const v = get().view!, put = (ticket: TicketLook | null) => { if (isCurrent(v)) { setView({ ticket: ticket ?? get().view!.ticket ?? null }); offerSide(v); } };
   if (v.ticket === undefined) put(await call<TicketLook>(`${address(v, "ticket")}&peek=1`).catch(() => null));
   const now = isCurrent(v) && get().view!.ticket;
-  if (now && !now.main && !fresh && v.ticket === undefined) return; // the first answer was the whole one
+  if (now && !now.main && !now.wait && !fresh && v.ticket === undefined) return; // the first answer was the whole one
   // Hwee itself can fail here too: then what is known stays, and it says so.
   if (isCurrent(v)) put(await call<TicketLook>(`${address(v, "ticket")}${fresh ? "&fresh=1" : ""}`).catch((e) => { const old = isCurrent(v) && get().view!.ticket; return old && old.main ? { ...old, problem: message(e), trouble: "down" as const } : null; }));
 }
-/** With a key you can always choose one. Without it, only when the session names one. */
-export const hasTicket = (t: TicketLook | null | undefined): t is TicketLook => Boolean(t && (t.main || t.others || t.set));
+/** When Claude is connected you can always choose one. Else only when the session names one. */
+export const hasTicket = (t: TicketLook | null | undefined): t is TicketLook => Boolean(t && (t.main || t.others || (t.set && !t.wait)));
 
 const LOOK: Record<Group, [kind: string, sign: string]> = { todo: ["off", "todo"], doing: ["wait", "doing"], done: ["good", "yes"], dropped: ["skip", "skip"] };
 const StatusMark = ({ of }: { of: Group }) => <i className={`mark ${LOOK[of][0]}`}><Icon name={LOOK[of][1]} /></i>;
@@ -41,27 +43,92 @@ export function TicketCard({ t }: { t: TicketLook }) {
 const FOUND: Record<Why, string> = { you: "You chose this ticket", branch: "Found in the branch name", message: "Found in your first message", only: "The only ticket named here" };
 export const openTicket = () => (get().view!.ticket?.main ? ticketPanel : choosePanel)();
 const ticketPanel = () => void panel("Ticket", <Whole />, { kind: "ticket", doc: true });
-const toKeys = () => { closeDialog(); go("#/settings/tickets"); };
+const toLinks = () => { closeDialog(); go("#/settings/tickets"); };
 function Whole() {
-  const look = useView((v) => v.ticket), [asks, setAsks] = useState(false), alive = useRef(true), top = useRef<HTMLDivElement>(null);
+  const look = useView((v) => v.ticket), control = useView((v) => v.session?.control), writes = control === "full" || control === "resume" /* else another program has it, and there is no message box */, [asks, setAsks] = useState(false), alive = useRef(true), top = useRef<HTMLDivElement>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   if (!look?.main) return <Soft>This session has no ticket.</Soft>;
-  const { main, ticket: t, problem } = look, url = t?.url || main.url, reload = async () => { setAsks(true); await loadTicket(true); if (!alive.current) return; setAsks(false); top.current?.parentElement?.scrollTo(0, 0); /* why it failed shows there */ };
+  const { main, ticket: t, problem } = look, url = t?.url || main.url, name = main.service, can = look.trouble !== "login" && look.trouble !== "gone", reload = async () => { setAsks(true); await loadTicket(true); if (!alive.current) return; setAsks(false); top.current?.parentElement?.scrollTo(0, 0); /* why it failed shows there */ };
   return <>
-    <div className="dochead" ref={top}><small>{FOUND[main.why]}</small><span><Small label="Change" sign="ticket" onClick={choosePanel} />{look.set && (asks ? <button className="copy" type="button" disabled>Loading…</button> : <Small label="Reload" sign="reload" onClick={reload} />)}{url && <Outside className="copy" href={url}><Icon name="out" />Open in Linear</Outside>}</span></div>
+    <div className="dochead" ref={top}><small>{FOUND[main.why]}</small><span><Small label="Switch" sign="ticket" onClick={choosePanel} />{look.set && (asks ? <button className="copy" type="button" disabled>Loading…</button> : <Small label="Reload" sign="reload" onClick={reload} />)}{url && <Outside className="copy" href={url}><Icon name="out" />{`Open in ${name}`}</Outside>}</span></div>
     {problem && <ErrorLine>{t ? `${problem} This is from ${before(look.at)}.` : problem}</ErrorLine>}
     <h2 className="prtitle">{t ? <>{t.title} <span>{t.id}</span></> : main.id}</h2>
-    {look.trouble === "key" && <div className="actions tokeys"><button className="btn" type="button" onClick={toKeys}>Change the Linear key</button></div>}
-    {!look.set ? <><Soft>With a Linear key, its title, status, description and comments show here.</Soft><div className="actions tokeys"><button className="btn primary" type="button" onClick={toKeys}>Add a Linear key</button></div></>
-      : !t ? !problem && <Soft>Asking Linear…</Soft> : <>
-        <p className="prline"><span className="tstate"><StatusMark of={t.status.group} /><b>{t.status.name}</b></span><span>{joined(t.priority && `${t.priority} priority`, t.person || "Assigned to nobody", `changed ${before(t.changed)}`)}</span></p>
+    {look.trouble === "login" && <div className="actions tokeys"><button className="btn" type="button" onClick={toLinks}>{`Connect ${name} again`}</button></div>}
+    {!look.set ? <><Soft>{`When Claude is connected to ${name}, its title, status, description and comments show here.`}</Soft><div className="actions tokeys"><button className="btn primary" type="button" onClick={toLinks}>{`Connect ${name}`}</button></div></>
+      : !t ? !problem && <Soft>{`Asking ${name}…`}</Soft> : <>
+        <p className="prline">{can ? <button className="tstate" type="button" aria-label={`Status: ${t.status.name}. Change it`} onClick={statusPanel}><StatusMark of={t.status.group} /><b>{t.status.name}</b><Icon name="down" /></button> : <span className="tstate"><StatusMark of={t.status.group} /><b>{t.status.name}</b></span>}<span>{joined(t.priority && `${t.priority} priority`, t.person || "Assigned to nobody", `changed ${before(t.changed)}`)}</span></p>
+        {writes && <div className="actions tokeys"><button className="btn" type="button" onClick={() => give(t)}>Give to Claude</button></div>}
         {t.pulls.length > 0 && <ul className="prbox">{t.pulls.map((p) => <li key={p.url}><Icon name="pull" /><div><Outside href={p.url}><b>{p.title}</b></Outside></div></li>)}</ul>}
         {t.text.trim() ? <Markdown text={t.text} base={null} /> : <Soft>No description.</Soft>}
         <h4 className="tickettalk">{t.older ? `The latest ${t.talk.length} comments` : t.talk.length ? plural(t.talk.length, "comment") : "No comments"}</h4>
-        {t.older && <Soft>The older ones are in Linear.</Soft>}
-        {t.talk.map((c, i) => <Comment key={i} who={c.who} at={c.at} said="commented" text={c.text} />)}
+        {t.older && <Soft>{`The older ones are in ${name}.`}</Soft>}
+        {t.talk.map((c, i) => <Comment key={c.id || i} who={c.who} at={c.at} said="commented" text={c.text} />)}
+        {can && <Say key={main.id} id={main.id} t={t} />}
       </>}
   </>;
+}
+
+/** It only fills the message box: you read it, and you send it. */
+function give(t: Ticket) {
+  const box = boxes.session;
+  if (!box) return toast("Close the question first, then try again.");
+  const had = box.text.value.trimEnd().length;
+  closeDialog(); write(box, ticketText(box.text.value, t));
+  box.text.setSelectionRange(had && had + 2, had && had + 2); if (!had) box.text.scrollTop = 0; // to read it from its start
+  toast("The ticket is in the message box. Read it before you send it.");
+}
+
+/* ---------- changes: everybody who can see the ticket sees them ---------- */
+/** Sends one change. Gives false when it did not work. When the login is over, a notice is not enough. */
+async function change(v: View, what: "ticketstatus" | "ticketcomment", body: object): Promise<boolean> {
+  try {
+    const ticket = await call<TicketLook>(`/api/sessions/${v.id}/${what}`, { profile: v.session!.profile, ...body });
+    if (isCurrent(v)) setView({ ticket });
+    return true;
+  } catch (e) {
+    if ((e as { status?: number }).status === 403) confirmDialog("Claude is not connected any more", `${message(e)} The settings say how. Your change is not saved.`, "Open the settings", toLinks);
+    else toast(message(e));
+    return false;
+  }
+}
+const statusPanel = () => void panel("Change the status", <Statuses />);
+function Statuses() {
+  const [v] = useState(() => get().view!), look = useView((v) => v.ticket), t = look?.ticket;
+  if (!t) return <Soft>This session has no ticket.</Soft>;
+  // The new one shows at once. When it is not saved, the old one comes back.
+  const pick = async (id: string) => {
+    if (get().review?.kind === "ticket") closeDialog(); else ticketPanel();
+    if (id === t.statusId) return;
+    const { name, group } = t.statuses.find((s) => s.id === id)!, next = { ...look!, ticket: { ...t, statusId: id, status: { name, group } } };
+    setView({ ticket: next });
+    if (await change(v, "ticketstatus", { ticket: look!.main!.id, status: id })) toast(`${t.id} is ${name} now.`); else if (isCurrent(v) && get().view!.ticket === next) setView({ ticket: look });
+  };
+  return <><Soft>{`Everybody who can see ${t.id} in ${t.service} sees this.`}</Soft><div className="choices tickets">{t.statuses.map((s) => <button key={s.id} type="button" aria-current={s.id === t.statusId || undefined} onClick={() => void pick(s.id)}><StatusMark of={s.group} /><b>{s.name}</b>{s.id === t.statusId && <small>now</small>}</button>)}</div></>;
+}
+type Draft = { text: string; /** When you tried to send exactly this text the first time. */ tried?: number };
+/** Two profiles can have two tickets with the same number. */
+const nameOf = (v: View, id: string, t: Ticket) => `${v.session!.profile}:${t.service}:${id}`;
+const draftOf = (name: string): Draft => { try { return JSON.parse(store.get(`draft:ticket:${name}`, "") || '{"text":""}'); } catch { return { text: "" }; } };
+const keep = (name: string, d: Draft) => store.set(`draft:ticket:${name}`, d.text ? JSON.stringify(d) : "");
+/** The comments on their way. You can close the ticket and open it again before the answer is there. */
+const sending = new Map<string, Promise<boolean>>();
+/** What you write stays on this device until the ticket has it. */
+function Say({ id, t }: { id: string; t: Ticket }) {
+  const [v] = useState(() => get().view!), name = nameOf(v, id, t), [text, setText] = useState(() => draftOf(name).text), [sends, setSends] = useState(() => sending.has(name));
+  const wait = () => void sending.get(name)?.then(() => { setText(draftOf(name).text); setSends(false); });
+  useEffect(wait, []);
+  const send = () => {
+    if (!text.trim() || sending.has(name)) return;
+    const was = draftOf(name), tried = (was.text === text && was.tried) || 0; // then Hwee looks first if it is there already
+    keep(name, { text, tried: tried || Date.now() }); setSends(true);
+    sending.set(name, change(v, "ticketcomment", { ticket: id, text, tried }).then((ok) => { sending.delete(name); if (ok) keep(name, { text: "" }); return ok; }));
+    wait();
+  };
+  return <form className="ticketsay" onSubmit={(e) => { e.preventDefault(); send(); }}>
+    <textarea value={text} rows={3} maxLength={20_000} readOnly={sends} placeholder="Write a comment" aria-label={`Comment on ${t.id}`} onChange={(e) => { setText(e.target.value); keep(name, { text: e.target.value }); }} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
+    <small>{t.desk ? "It is an internal note: your team sees it, with your name. The customer does not." : `Everybody who can see ${t.id} in ${t.service} sees it, with your name.`}</small>
+    <div className="actions"><button className="btn primary" type="submit" disabled={sends || !text.trim()}>{sends ? "Sending…" : `Send to ${t.service}`}</button></div>
+  </form>;
 }
 
 /* ---------- another ticket ---------- */
@@ -88,21 +155,25 @@ function Choose() {
 }
 
 /* ---------- Settings, Tickets ---------- */
-export function Keys() {
+export function Links() {
   const all = useApp((s) => s.profiles);
-  return <><small>Hwee shows the Linear ticket of a session in its details. For this it needs a key that you make in Linear. Each profile has its own.</small>
-    <ol className="keysteps"><li>Open <Outside href="https://linear.app/settings/account/security">Security &amp; access in Linear</Outside> and make a personal API key.</li><li>Give it only the permission <b>Read</b>, and only your teams. Hwee changes nothing in Linear.</li><li>Paste it below.</li></ol>
-    {all.map((p) => <Key key={p.id} id={p.id} name={p.name} />)}
-    <small>The key is in a file on your computer that only you can read. Programs that run as you, such as Claude, can read it too. It never goes to this page again.</small></>;
+  return <><small>Hwee shows the ticket of a session in its details. It uses the connections to Linear and Jira that Claude has already, so there is no key to make here.</small>
+    {all.map((p) => <Place key={p.id} id={p.id} name={p.name} />)}
+    <small>Hwee changes a ticket only when you press a button. It can read a ticket, change its status and add a comment, with your name. Everything else that these connections can do stays off.</small></>;
 }
-function Key({ id, name }: { id: string; name: string }) {
-  const [is, setIs] = useState<KeyState | null>(null), [error, setError] = useState(""), [text, setText] = useState(""), send = useRef<HTMLButtonElement>(null);
-  useEffect(() => { call<KeyState>(`/api/tickets/key?profile=${id}`).then(setIs, (e) => setError(message(e))); }, [id]);
-  const save = (button: HTMLButtonElement | null, key: string) => attempt(button, async () => { const next = await call<KeyState>("/api/tickets/key", { profile: id, key }); setIs(next); setError(""); setText(""); toast(next.set ? `${name} is connected to ${next.name}.` : `The Linear key of ${name} is removed.`); });
-  return <form className="set ticketkey" onSubmit={(e) => { e.preventDefault(); void save(send.current, text); }}>
-    <h3>{name}</h3>
-    <small role="status">{error || (!is ? "Loading…" : is.set ? `Connected to ${is.name} as ${is.who}.` : "No key yet.")}</small>
-    {is && <><label>{is.set ? "Another Linear key" : "Linear key"}<input type="password" value={text} onChange={(e) => setText(e.target.value)} required maxLength={200} autoComplete="off" spellCheck={false} /></label>
-      <div className="actions"><button ref={send} className={`btn ${is.set ? "" : "primary"}`} type="submit" aria-label={`Save the key of ${name}`}>Save</button>{is.set && <button className="btn bad" type="button" aria-label={`Remove the key of ${name}`} onClick={(e) => void save(e.currentTarget, "")}>Remove the key</button>}</div></>}
-  </form>;
+const SAYS: Record<Link["state"], [kind: string, sign: string, text: string]> = { on: ["good", "yes", "Connected"], login: ["wait", "alert", "Log in again"], none: ["off", "todo", "Not connected"], odd: ["wait", "alert", "This version of Hwee does not know its tools"], down: ["wait", "alert", "Does not answer now"] };
+function Place({ id, name }: { id: string; name: string }) {
+  const [links, setLinks] = useState<Link[] | null>(null), [error, setError] = useState(""), [looks, setLooks] = useState(true), alive = useRef(true);
+  const read = (fresh: boolean) => call<{ links: Link[] | null }>(`/api/tickets/links?profile=${id}${fresh ? "&fresh=1" : ""}`).then((r) => { if (alive.current && r.links) setLinks(r.links); });
+  const look = async () => { setLooks(true); setError(""); await read(true).catch((e) => { if (alive.current) setError(message(e)); }); if (alive.current) setLooks(false); };
+  // What was true the last time comes first. A new look starts Claude Code, and that takes some seconds.
+  useEffect(() => { alive.current = true; void read(false).catch(() => {}).then(() => { if (alive.current) void look(); }); return () => { alive.current = false; }; }, [id]);
+  return <section className="set ticketlinks"><h3>{name}</h3>
+    {error && <ErrorLine>{error}</ErrorLine>}
+    {links?.map((l) => { const [kind, sign, text] = SAYS[l.state]; return <div key={l.service}>
+      <p><i className={`mark ${kind}`}><Icon name={sign} /></i><b>{l.service}</b><span>{l.state === "on" && l.where.length ? `Connected to ${l.where.join(", ")}` : text}</span></p>
+      {(l.state === "none" || l.state === "login") && <details open={l.state === "login" || undefined}><summary>{l.state === "none" ? `How to connect ${l.service}` : "How to log in"}</summary><small>{l.state === "none" ? "Run this in a terminal on the computer. Then start claude there, write /mcp and log in." : "Run this in a terminal on the computer, write /mcp and log in."}</small><Command text={l.how} /><small>A connection of your Claude account counts too. You find it in claude.ai, in the settings, at Connectors.</small></details>}
+    </div>; })}
+    <div className="actions"><small role="status">{looks && "Looking at the connections of Claude…"}</small><button className="btn" type="button" disabled={looks} aria-label={`Look again at the connections of ${name}`} onClick={() => void look()}>Look again</button></div>
+  </section>;
 }

@@ -42,7 +42,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **See the work of a session** | The right sidebar shows what runs, what ended, the changes, the pull requests, and the screenshots, links and files that Claude made. Click one to see all of it |
 | **Read the changes** | Every changed file beside the conversation. Click a line to comment, and Claude gets your comments as one message |
 | **Follow pull requests** | Checks, reviews and conversation, with the login of `gh` |
-| **See the ticket** | The Linear ticket that the session works on: status, description and comments. Hwee finds it from the branch or your first message. Needs a Linear key in Settings |
+| **See the ticket** | The Linear or Jira ticket that the session works on: status, description and comments. Change its status, write a comment, or give it to Claude. Hwee finds it from the branch or your first message. It uses the connection that Claude has already |
 | **Change your mind** | A message that waits can go now, be edited or be cancelled. Stop gives back what waits. Edit a message that Claude has answered: a new session goes on from there, and your files stay as they are. Copy, use again or save what you wrote |
 | **Talk instead of typing** | Hold a key or a button, speak, release. The words are made on your own computer |
 | **Run a command** | Commands in an answer have a Run button. The ones known as risky ask first |

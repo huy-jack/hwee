@@ -11,7 +11,7 @@ import { endpointHere, Push } from "./push.tsx";
 import { firstFolder, knownFolders, lastPage } from "./route.ts";
 import { savedPanel } from "./saved.tsx";
 import { get, set, startWith, toast, useApp } from "./state.ts";
-import { Keys } from "./ticket.tsx";
+import { Links } from "./ticket.tsx";
 import { canTalk, listen, PHONE, talkKey, talkKeyName, talkSends } from "./talk.ts";
 import { FIRST_KEY } from "./talkkey.ts";
 import type { Profile } from "./types.ts";
@@ -22,7 +22,7 @@ import { Updates } from "./update.tsx";
 /* The settings page. A choice counts at once: there is no Save button. The look and the Enter key belong to this device, the rest to the server. */
 const SECTIONS: Record<string, [name: string, sign: string, note: string, part: () => ReactNode]> = {
   look: ["Look", "eye", "Theme, fonts and sizes", Look], profiles: ["Profiles", "plug", "Claude logins and their folders", Profiles], start: ["New sessions", "plus", "Folder, model and mode", Start], messages: ["Messages", "reply", "Enter key, speech and Run", Messages],
-  notifications: ["Notifications", "bell", "What you hear, and when", Notices], sessions: ["Sessions", "side", "Restart, idle time and more", Sessions], tickets: ["Tickets", "ticket", "Your Linear key", Keys], usage: ["Usage", "tokens", "Tokens for each session", Usage], updates: ["Updates", "install", "New versions of Hwee", () => <Updates />], security: ["Security", "default", "Password and devices", Security],
+  notifications: ["Notifications", "bell", "What you hear, and when", Notices], sessions: ["Sessions", "side", "Restart, idle time and more", Sessions], tickets: ["Tickets", "ticket", "Linear and Jira", Links], usage: ["Usage", "tokens", "Tokens for each session", Usage], updates: ["Updates", "install", "New versions of Hwee", () => <Updates />], security: ["Security", "default", "Password and devices", Security],
 };
 /** `at` is "" on the list of the sections, which only a phone shows alone. */
 export function SettingsPage({ at }: { at: string }) {

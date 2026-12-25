@@ -1,0 +1,73 @@
+/*
+ * A made-up Linear and a made-up Jira for the tests, with the answers of the real tools in September 2026. They refuse an input that the real ones refuse,
+ * so a wrong name of a field fails here and not at your ticket.
+ */
+export type Ask = { on: string; tool: string; args: any };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, uid = (n: number) => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
+const bad = (why: string): never => { throw new Error(`Input validation error: ${why}`); };
+const only = (o: any, must: string[], may: string[] = []) => { for (const k of Object.keys(o)) if (![...must, ...may].includes(k)) bad(`Unrecognized key ${k}`); for (const k of must) if (o[k] === undefined) bad(`${k} is required`); };
+
+/** What the changes made of a ticket. "lose": the change is made, but its answer gets lost. "late": the service shows a change only later. */
+export const world: { lose: boolean; late: boolean; state: Record<string, string>; talk: Record<string, { id: string; text: string; at: string; internal?: boolean }[]>; /** So many comments a ticket has at the start. */ many: number; n: number } = { lose: false, late: false, state: {}, talk: {}, many: 2, n: 0 };
+export const PLACES = { space: "shop", teams: ["ENG", "OPS"], site: "acme.atlassian.net", cloud: uid(77), projects: [["SHOP", "software"], ["HELP", "service_desk"]] };
+
+/* ---------- Linear ---------- */
+export const STATES = [["s-done", "Done", "completed", 1], ["s-dup", "Duplicate", "duplicate", 1], ["s-review", "In Review", "started", 2], ["s-doing", "In Progress", "started", 1], ["s-triage", "Triage", "triage", 0], ["s-back", "Backlog", "backlog", 0]].map(([, name, stateType, position], i) => ({ id: uid(i + 1), name: name as string, stateType: stateType as string, position: position as number }));
+export const stateId = (name: string) => STATES.find((s) => s.name === name)!.id;
+/** The id of a ticket in Linear, and back. */
+export const refOf = (id: string) => uid(id.split("").reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 90_000_000, 7)); const byRef = new Map<string, string>();
+const linearTalk = (id: string) => [...(world.many === 2 ? [{ id: uid(501), createdAt: "2026-12-21T08:00:00.000Z", author: { id: "u2", type: "user", name: "dev-two" }, authorName: "dev-two", botActor: null, body: "First", replies: [{ id: uid(503), createdAt: "2026-12-22T09:30:00.000Z", author: { id: "u1", type: "user", name: "dev-one" }, body: "An answer", replies: [] }] }, { id: uid(502), createdAt: "2026-12-22T08:00:00.000Z", author: null, authorName: null, botActor: { name: "GitHub" }, body: "Second", replies: [] }]
+  : Array.from({ length: world.many }, (_, i) => ({ id: uid(1_000 + i), createdAt: new Date(Date.UTC(2026, 10, 1) + i * 3_600_000).toISOString(), author: { name: "dev-two" }, authorName: "dev-two", botActor: null, body: `Number ${i + 1}`, replies: [] }))), ...(world.late ? [] : world.talk[id] ?? []).map((c) => ({ id: c.id, createdAt: c.at, author: { name: "dev-one" }, authorName: "dev-one", botActor: null, body: c.text, replies: [] }))];
+export function issue(id: string, more: object = {}): any {
+  const ref = refOf(id), now = STATES.find((s) => s.name === (world.late ? "In Review" : world.state[id] ?? "In Review"))!; byRef.set(ref, id);
+  return { id: ref, identifier: id, url: `https://linear.app/shop/issue/${id}/make-the-total-right`, title: "Make the total right", description: `It is **wrong**, see <issue id="${uid(9)}" label="ENG-9" href="https://linear.app/shop/issue/ENG-9/other" />.`, status: now.name, statusType: now.stateType, priority: "High", assignee: { id: uid(8), name: "dev-one" }, team: { id: uid(7), key: id.split("-")[0], issueStates: STATES }, updatedAt: "2026-12-22T09:00:00.000Z",
+    attachments: [{ title: "Fix the total", url: "https://github.com/me/shop/pull/42" }, { title: "A page", url: "https://example.com/pull/1x" }, { title: "Bad", url: "javascript:alert(1)//pull/1" }], ...more };
+}
+const linear: Record<string, (a: any) => unknown> = {
+  ListTeams: (a) => { only(a, [], ["limit", "skip", "select"]); const all = PLACES.teams.map((key, i) => ({ id: uid(60 + i), key, url: `https://linear.app/${PLACES.space}/team/${key}/all` })), from = a.skip ?? 0; return { totalCount: all.length, page: { offset: from, count: all.length - from, hasMore: false }, teams: all.slice(from) }; },
+  RetrieveEntities: (a) => {
+    only(a, ["entities"], ["selectByType"]); if (a.entities.length > 10) bad("Too many entities");
+    const pick = a.selectByType.Issue; for (const k of Object.keys(pick)) if (!(k in issue("ENG-1")) && k !== "comments") bad(`Unknown field ${k}`);
+    return { entities: a.entities.map((e: any) => (only(e, ["type", "id"]), e.id)).filter((id: string) => !/-(404|9)$/.test(id)).map((id: string) => {
+      const all = issue(id), out: any = { id: all.id }; for (const k of Object.keys(pick)) out[k] = all[k];
+      if (pick.comments) { const talk = linearTalk(id), { offset, limit } = pick.comments; out.comments = { page: { offset, count: Math.min(limit, talk.length - offset), totalCount: talk.length, hasMore: talk.length > offset + limit }, items: talk.slice(offset, offset + limit) }; }
+      return out;
+    }) };
+  },
+  UpdateIssue: (a) => { only(a, ["issue"], ["state"]); if (!UUID.test(a.issue.id) || !UUID.test(a.state.id)) bad("Invalid uuid"); world.state[byRef.get(a.issue.id)!] = STATES.find((s) => s.id === a.state.id)!.name; return { ok: true }; },
+  // It writes the address of a ticket in its own way, as the real one does.
+  PostComment: (a) => { only(a, ["body", "target"]); only(a.target, ["type", "id"]); if (a.target.type !== "Issue" || !UUID.test(a.target.id)) bad("Invalid target"); (world.talk[byRef.get(a.target.id)!] ??= []).push({ id: uid(2_000 + ++world.n), at: new Date().toISOString(), text: a.body.replace(/https:\/\/linear\.app\/shop\/issue\/([A-Z]+-\d+)\S*/g, '<issue id="x" label="$1" href="$&" />') }); return { ok: true }; },
+};
+
+/* ---------- Jira ---------- */
+const JSTATES: Record<string, [name: string, group: string]> = { "11": ["To Do", "new"], "21": ["In Progress", "indeterminate"], "22": ["In Progress", "indeterminate"], "31": ["Done", "done"], "41": ["In Review", "indeterminate"] };
+const jstate = (name: string) => { const [, group] = Object.values(JSTATES).find(([n]) => n === name)!; return { id: "1", name, statusCategory: { key: group } }; };
+const jnow = (key: string) => jstate(world.late ? "In Review" : world.state[key] ?? "In Review");
+const at = (a: any, may: string[], must: string[] = []) => { only(a, ["cloudId", ...must], may); if (a.cloudId !== PLACES.cloud) throw new Error(JSON.stringify({ error: true, message: "Unknown site", statusCode: 404 })); };
+const exists = (key: string) => { if (/-404$/.test(key)) throw new Error(JSON.stringify({ error: true, message: `Issue "${key}" not found`, statusCode: 404 })); };
+const jnode = (key: string) => ({ key, webUrl: `https://${PLACES.site}/browse/${key}`, fields: { summary: "The basket is empty", description: "After **login**", status: jnow(key), priority: { name: "Medium" }, assignee: { displayName: "dev-one" }, updated: "2026-12-22T09:00:00.000+0100", project: { key: key.split("-")[0], projectTypeKey: PLACES.projects.find(([k]) => k === key.split("-")[0])?.[1] ?? "software" } } });
+const jira: Record<string, (a: any) => unknown> = {
+  getAccessibleAtlassianResources: (a) => { only(a, []); return { data: { resources: [{ cloudId: uid(78), url: "https://docs-only.atlassian.net", products: [{ id: "confluence" }] }, { cloudId: PLACES.cloud, url: `https://${PLACES.site}`, products: [{ id: "jira" }, { id: "confluence" }] }] } }; },
+  executeRead: (a) => {
+    at(a, [], ["name", "inputs"]);
+    if (a.name === "listJiraProjects") { only(a.inputs, [], ["maxResults", "startAt"]); return { data: { values: PLACES.projects.map(([key, projectTypeKey]) => ({ id: "1", key, name: key, projectTypeKey })), isLast: true, total: 2 } }; }
+    if (a.name === "listJiraIssueTransitions") { only(a.inputs, ["issueIdOrKey"]); exists(a.inputs.issueIdOrKey); return { data: { transitions: Object.entries(JSTATES).map(([id, [name]]) => ({ id, name: `To ${name}`, to: jstate(name), hasScreen: false, isAvailable: true })) } }; }
+    return bad(`Unknown operation ${a.name}`);
+  },
+  getJiraIssue: (a) => { at(a, ["view"], ["issueIdOrKey"]); exists(a.issueIdOrKey); return { issues: { nodes: [jnode(a.issueIdOrKey)] } }; },
+  listJiraIssueComments: (a) => { at(a, ["maxResults", "orderBy"], ["issueIdOrKey"]); exists(a.issueIdOrKey); if (a.orderBy !== "-created") bad("orderBy"); const all = [{ id: "100", author: { displayName: "dev-two" }, body: "I see it too", created: "2026-12-21T08:00:00.000+0100" }, ...(world.late ? [] : world.talk[a.issueIdOrKey] ?? []).map((c) => ({ id: c.id, author: { displayName: "dev-one" }, body: c.text, created: c.at }))].reverse(); return { data: { total: all.length, isLast: true, comments: all.slice(0, a.maxResults) } }; },
+  searchJiraIssuesUsingJql: (a) => { at(a, ["maxResults", "fields"], ["jql"]); const keys = /^key in \(((?:[A-Z][A-Z0-9_]*-\d+(?:, )?)+)\)$/.exec(a.jql)?.[1].split(", ") ?? bad("jql"); return { issues: { nodes: keys.filter((k) => !/-404$/.test(k)).map(jnode) } }; },
+  transitionJiraIssue: (a) => { at(a, ["transition"], ["issueIdOrKey"]); only(a.transition, ["id"]); world.state[a.issueIdOrKey] = JSTATES[a.transition.id][0]; return { ok: true }; },
+  addOrEditJiraIssueComment: (a) => { at(a, ["jsmCommentType"], ["issueIdOrKey", "commentBody"]); (world.talk[a.issueIdOrKey] ??= []).push({ id: String(200 + ++world.n), at: new Date().toISOString(), text: a.commentBody, internal: a.jsmCommentType === "internalNote" }); return { ok: true }; },
+};
+export const WRITES = ["UpdateIssue", "PostComment", "transitionJiraIssue", "addOrEditJiraIssueComment"];
+/** The answer of the tool, as Claude Code gives it. */
+export function claude({ tool, args }: Ask): unknown {
+  const run = linear[tool] ?? jira[tool];
+  if (!run) throw new Error(`Tool ${tool} not found`);
+  const out = run(args);
+  if (world.lose && WRITES.includes(tool)) throw new Error("fetch failed");
+  return JSON.parse(JSON.stringify(out));
+}
+/** Every tool, for a server that must have a list. */
+export const TOOLS = { linear: Object.keys(linear), jira: Object.keys(jira) };

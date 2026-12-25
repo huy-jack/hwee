@@ -1,10 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { showScreen, touchScreen, withBrowsers } from "./src/browser.ts";
 import { clearLogins, closeBrowser, closeQuiet, sweepUnused } from "./src/tidy.ts";
+import { endHelpers } from "./src/connect.ts";
 import { earlier, promptAt } from "./src/earlier.ts";
 import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
 import { lookFolder } from "./src/folders.ts";
@@ -25,7 +26,7 @@ import { BUILD } from "./src/part.ts";
 import { readOutput, readResults, readShot } from "./src/results.ts";
 import { DIR } from "./src/state.ts";
 import { readPage, sendFile } from "./src/static.ts";
-import { chooseTicket, keyState, listTickets, lookTicket, removeKey, setKey } from "./src/tickets.ts";
+import { addComment, chooseTicket, forgetTickets, linksOf, listTickets, lookAgain, lookTicket, setStatus } from "./src/tickets.ts";
 import { findTranscript } from "./src/transcript.ts";
 import { tokenUse } from "./src/tokens.ts";
 import { look, shownUpdate, skip, startUpdate, updateNow, watchUpdates } from "./src/update.ts";
@@ -115,7 +116,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
   if (req.method === "GET" && url.pathname === "/api/folders") return json(res, 200, await lookFolder(parseProfile(url.searchParams.get("profile")), (url.searchParams.get("path") ?? "").slice(0, 1_000)));
   if (req.method === "GET" && url.pathname === "/api/profiles") return json(res, 200, details());
   if (req.method === "GET" && url.pathname === "/api/profiles/check") return json(res, 200, await checkProfile(parseProfile(url.searchParams.get("profile"))));
-  if (req.method === "GET" && url.pathname === "/api/tickets/key") return json(res, 200, keyState(parseProfile(url.searchParams.get("profile"))));
+  if (req.method === "GET" && url.pathname === "/api/tickets/links") { const p = parseProfile(url.searchParams.get("profile")); return json(res, 200, { links: url.searchParams.has("fresh") ? await lookAgain(p) : linksOf(p) }); }
   if (req.method === "GET" && url.pathname === "/api/version") return json(res, 200, { ...VERSION, started: STARTED });
   if (req.method === "GET" && url.pathname === "/api/update") return json(res, 200, await shownUpdate());
   if (req.method === "GET" && url.pathname === "/api/usage") return json(res, 200, await tokenUse(parseProfile(url.searchParams.get("profile")), Number(url.searchParams.get("from")) || 0));
@@ -263,10 +264,9 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     case "/api/profiles/remove": {
       // When the open sessions are not known, this fails: one of them could be in that profile.
       removeProfile(body.id, (await openSessions()).sessions.map((s) => s.profile));
-      removeKey(body.id); // a new profile with this name must not get it
+      forgetTickets(body.id); // a new profile with this name must not get it
       return json(res, 200, { profiles: shown() });
     }
-    case "/api/tickets/key": return json(res, 200, await setKey(parseProfile(body.profile), body.key));
     case "/api/server/end": {
       const pids: unknown[] = Array.isArray(body.pids) ? body.pids : [];
       if (!pids.length || pids.length > 200 || !pids.every((p): p is number => Number.isInteger(p) && (p as number) > 1)) throw new HttpError(400, "Choose what to end first.");
@@ -335,6 +335,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       await chooseTicket(profile, id, path, body.ticket);
       return json(res, 200, await lookTicket(profile, id, path));
     }
+    case "ticketstatus": { const profile = parseProfile(body.profile); return json(res, 200, await setStatus(profile, id, await findTranscript(profile, id), body.ticket, body.status)); }
+    case "ticketcomment": { const profile = parseProfile(body.profile); return json(res, 200, await addComment(profile, id, await findTranscript(profile, id), body.ticket, body.text, body.tried)); }
     case "tell": setTell(id, body.on === true); return json(res, 200, {});
     default: throw new HttpError(404, "Not found.");
   }
@@ -371,6 +373,7 @@ await new Promise<void>((done) => server.listen(PORT, HOST, done));
 console.log(`Hwee on http://${HOST}:${PORT}, token in ${TOKEN_FILE}`);
 host?.begin();
 void sweepFiles().catch(console.error);
+rmSync(join(DIR, "linear.json"), { force: true }); // the key of an older version: nothing needs it now
 // The session service may still start. Then the first look is in a day.
 const sweep = () => void sweepUnused().catch((e: Error) => console.error(`Browser profiles: ${e.message}`));
 setTimeout(sweep, 60_000); setInterval(sweep, 86_400_000);
@@ -380,6 +383,7 @@ void watch();
 watchUpdates();
 setInterval(() => { if (settings().idleHours) closeUnused(settings().idleHours).catch((e: Error) => console.error(`Unused sessions: ${e.message}`)); }, Number(process.env.DASHBOARD_IDLE_POLL_MS ?? 60_000));
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
+  endHelpers();
   if (host) { host.stop(); process.exit(0); }
   // What was asked already still gets its answer. An open page connects again by itself.
   server.close(() => process.exit(0));

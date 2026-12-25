@@ -16,7 +16,7 @@ export async function call<T = any>(path: string, body?: object | null, signal?:
     else if (await askAnyway(data.error)) return call(`${path}?anyway=1`, body);
     throw new Kept("Not started.");
   }
-  if (!res.ok) throw new Error(data.error || `Server error ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Server error ${res.status}`), { status: res.status });
   return data;
 }
 /** Shows an error as a notice. The button cannot be pressed again while it waits. */

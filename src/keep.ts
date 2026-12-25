@@ -21,6 +21,8 @@ export class Keep<T> {
     slot.asks = ask().then((value) => { slot.value = value; slot.at = Date.now(); return { value, at: slot.at }; }, (error: unknown) => ({ value: slot.value, at: slot.at, error })).finally(() => { slot.asks = undefined; });
     return slot.asks;
   }
+  /** An answer that came with a change. A request that still runs is older, so it does not get this place back. */
+  put(key: string, value: T): void { this.#slots.delete(key); this.#slots.set(key, { value, at: Date.now() }); }
   /** Forgets every answer whose name starts so. */
   drop(start: string): void { for (const key of [...this.#slots.keys()]) if (key.startsWith(start)) this.#slots.delete(key); }
 }

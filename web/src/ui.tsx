@@ -64,6 +64,8 @@ export function CopyButton({ text, label = "Copy", title }: { text: () => string
   };
   return <Small label={done === null ? label : done ? "Copied" : "Could not copy"} sign={done === null ? "copy" : done ? "check" : "no"} title={title} onClick={copy} />;
 }
+/** A command for a terminal. */
+export const Command = ({ text }: { text: string }) => <div className="command"><code>{text}</code><CopyButton text={() => text} /></div>;
 type ChoiceProps = { sign: string; label: string; note?: string; /** How it is now, at the end of the row. */ value?: string; fn: (button: HTMLButtonElement) => void; bad?: boolean; /** Makes it a switch that stays open. */ on?: boolean; name?: string };
 /** A row in a menu: an icon, a name, a note. */
 export function Choice({ sign, label, note, value, fn, bad, on, name }: ChoiceProps) {

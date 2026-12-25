@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { toItems } from "../src/transcript.ts";
-import { blankOf, firstNew, handOnly, isCommand, looksLikeFile, promptParts, quoted, risksOf } from "../web/src/text.ts";
+import { blankOf, firstNew, handOnly, isCommand, looksLikeFile, promptParts, quoted, risksOf, ticketText } from "../web/src/text.ts";
 
 const named = (t: string, attached?: boolean) => promptParts(t, attached).filter(([, kind]) => kind).map(([text, kind, name]) => (kind === "cmd" ? `cmd ${text}` : `${kind} ${name}`));
 
@@ -66,4 +66,11 @@ test("your own message stays whole, so you can copy it and send it again", () =>
   const long = "x".repeat(400_000), of = (content: unknown) => (toItems({ type: "user", message: { content } })[0] as { text: string }).text;
   assert.equal(of(long), long); assert.equal(of([{ type: "text", text: long }]), long);
   assert.match((toItems({ type: "assistant", message: { content: [{ type: "text", text: long }] } })[0] as { text: string }).text, /more characters\)$/);
+});
+
+test("a ticket for Claude: a quote with its address, after what you wrote, and not too long", () => {
+  const t = { id: "ENG-1", url: "https://linear.app/shop/issue/ENG-1", title: "Make the\n total right", service: "Linear", text: "It is **wrong**.\n\n## Steps", talk: [{ who: "dev-two", at: Date.UTC(2026, 11, 21), text: "I see\nit too." }] };
+  assert.equal(ticketText("", t), "Work on this Linear ticket: ENG-1, Make the total right\nhttps://linear.app/shop/issue/ENG-1\n\nThis is its text in Linear:\n\n> It is **wrong**.\n>\n> ## Steps\n>\n> **dev-two** commented on 2026-12-21:\n>\n> I see\n> it too.\n\n");
+  assert.ok(ticketText("First the tests. \n", t).startsWith("First the tests.\n\nWork on this")); assert.equal(ticketText("", { ...t, text: " ", talk: [] }), "Work on this Linear ticket: ENG-1, Make the total right\nhttps://linear.app/shop/issue/ENG-1\n\n");
+  const long = ticketText("", { ...t, text: "x".repeat(50_000) }); assert.ok(long.length < 20_300 && long.endsWith("> (The rest is in Linear.)\n\n"));
 });

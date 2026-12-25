@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import * as data from "./data.ts";
 
-import type { KeyState, TicketLook } from "../src/tickets.ts";
+import type { Link, TicketLook } from "../src/tickets.ts";
 export type Files = (path: string, req: IncomingMessage, res: ServerResponse) => boolean;
 type Answer = unknown | ((body: any, url: URL) => unknown);
 
@@ -30,8 +30,8 @@ export class Fixture {
   snapshot: Record<string, object> = {};
   /** What a session made. Most made nothing. */
   results: Record<string, object> = {};
-  /** The ticket of a session, the ones to choose from, and the profiles with a Linear key. */
-  tickets: Record<string, TicketLook> = {}; named = data.named; keys: Record<string, KeyState> = {};
+  /** The ticket of a session, the ones to choose from, and what Claude is connected to in each profile. */
+  tickets: Record<string, TicketLook> = {}; named = data.named; links: Record<string, Link[]> = {};
   /** Answers for one address, for example "POST /api/sessions". They win over the normal ones. */
   on = new Map<string, Answer>();
   log: string[] = [];
@@ -132,8 +132,7 @@ export class Fixture {
       }
       case "GET /api/folder": return { git: q.get("cwd")!.includes("acme") };
       case "GET /api/folders": return data.look(profile, q.get("path")!);
-      case "GET /api/tickets/key": return this.keys[profile] ?? { set: false, name: "", who: "" };
-      case "POST /api/tickets/key": return (this.keys[profile] = body.key ? { set: true, name: "The shop", who: "dev-one" } : { set: false, name: "", who: "" });
+      case "GET /api/tickets/links": return { links: this.links[profile] ?? (q.has("fresh") ? data.links : null) };
       case "GET /api/prompts": return { prompts: this.prompts[profile] };
       case "POST /api/prompts/add": return { prompts: (this.prompts[profile] = [...this.prompts[profile], body.text]) };
       case "POST /api/prompts/remove": return { prompts: (this.prompts[profile] = this.prompts[profile].filter((p) => p !== body.text)) };
@@ -149,6 +148,10 @@ export class Fixture {
     if (m?.[1] === "GET" && (m[2] === "shot" || m[2] === "photo")) return data.PNG;
     if (m?.[1] === "GET" && m[2] === "output") { const out = data.outputs[q.get("work")!]; if (!out) throw Object.assign(new Error("The output is no longer there. The computer deletes temporary files after some time."), { status: 404 }); return out; }
     if (m?.[1] === "GET") return { ticket: this.#ticket(what.split("/")[3], q.has("peek")), tickets: this.named, results: this.results[what.split("/")[3]] ?? { done: [], shots: [], links: [], files: [] }, pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: { prs: data.prs(), more: 2 }, search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
+    if (m && (m[2] === "ticketstatus" || m[2] === "ticketcomment")) {
+      const look = this.tickets[what.split("/")[3]], t = look.ticket!, to = t.statuses.find((s) => s.id === body.status);
+      return (this.tickets[what.split("/")[3]] = { ...look, at: data.NOW, ticket: to ? { ...t, statusId: to.id, status: { name: to.name, group: to.group } } : { ...t, talk: [...t.talk, { id: `c${t.talk.length + 1}`, who: "dev-one", at: data.NOW, text: body.text }] } });
+    }
     if (m) return m[2] === "copy" ? this.get(data.ID.idle) : {};
     return what.startsWith("POST ") ? {} : undefined;
   }
