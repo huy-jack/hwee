@@ -1,4 +1,4 @@
-/* The choices of Settings, Look. A theme gives only its own greys: what means "needs you" or "failed" stays the same colour.
+/* The choices of Settings, Look. A theme gives its own greys. It may give other shades of what means "needs you" or "failed", but orange stays orange and red stays red.
    test/look.test.ts measures every combination. */
 /* A browser loads a font only when the page uses it. Each has its Vietnamese letters in a second file. */
 @font-face { font-family: "Inter"; src: url("/fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
@@ -24,17 +24,21 @@
 [data-theme="slate"] { --bg: light-dark(#f1f4f8, #10151d); --panel: light-dark(#ffffff, #161c26); --sunk: light-dark(#edf1f6, #222b38); --hover: light-dark(#e6ebf2, #1d2531); --on: light-dark(#dce3ec, #28323f); --line: light-dark(#e1e7ef, #28323f); --line2: light-dark(#c8d1dd, #3c4858); --text: light-dark(#1a2230, #e5eaf2); --soft: light-dark(#525d70, #9ba7b8); --accent: var(--text); --on-accent: var(--panel); }
 [data-theme="black"] { color-scheme: dark; --bg: #000000; --panel: #000000; --sunk: #1a1a1a; --hover: #141414; --on: #232323; --line: #232323; --line2: #3d3d3d; --text: #f0f0ee; --soft: #a3a3a0; --accent: var(--text); --on-accent: var(--panel); }
 [data-theme="contrast"] { --bg: light-dark(#ffffff, #000000); --panel: light-dark(#ffffff, #000000); --sunk: light-dark(#f0f0f0, #1c1c1c); --hover: light-dark(#e8e8e8, #262626); --on: light-dark(#e2e2e2, #303030); --line: light-dark(#8a8a8a, #7a7a7a); --line2: light-dark(#595959, #a8a8a8); --text: light-dark(#000000, #ffffff); --soft: light-dark(#3a3a3a, #d2d2d2); --accent: var(--text); --on-accent: var(--panel); }
+/* Dracula: the colours of its VS Code theme, draculatheme.com/spec, licence in LICENSE-dracula.txt. Its comment grey and its red are too weak for small text here, so --soft, --bad and --dels are lighter.
+   --hover is its see-through selection made solid. --add and --del are its green and red, mixed into a dark background. */
+[data-theme="dracula"] { color-scheme: dark; --bg: #21222c; --panel: #282a36; --sunk: #191a21; --hover: #313341; --on: #44475a; --line: #343746; --line2: #565a75; --text: #f8f8f2; --soft: #afb7d1; --accent: var(--text); --on-accent: var(--panel); }
+:root[data-theme="dracula"] { --brand: #50fa7b; --on-brand: #21222c; --hue-blue: #8be9fd; --hue-purple: #bd93f9; --hue-green: #50fa7b; --hue-orange: #ffb86c; --hue-pink: #ff79c6; --link: #8be9fd; --warn: #ffb86c; --new: #ff79c6; --bad: #ff6e6e; --plus: #50fa7b; --mark: #5c5a3a; --cmd: #ffb86c; --skill: #bd93f9; --file: #8be9fd; --dels: #ff9c9c; --add: #2b4a3c; --del: #533039; }
 :root[data-theme="paper"] { --link: light-dark(#1955bd, #7db0ff); --warn: light-dark(#8a4600, #f0a94b); --bad: light-dark(#a02d24, #f08b80); --plus: light-dark(#145c31, #6fcf97); --file: light-dark(#184fae, #7db0ff); --cmd: light-dark(#863d00, #ffab5e); }
 :root[data-theme="slate"] { --ins: light-dark(#17693a, #6fd09a); --dels: light-dark(#a3302a, #f08b80); }
 :root[data-theme="contrast"] { --link: light-dark(#0a3f9e, #a8caff); --warn: light-dark(#743a00, #ffc46b); --bad: light-dark(#8f140b, #ffb0a8); --ins: light-dark(#0b5227, #8be5b0); --dels: light-dark(#8f140b, #ffb0a8); --plus: light-dark(#0b5227, #8be5b0); --ghok: light-dark(#0b5227, #6fdc8c); --cmd: light-dark(#743a00, #ffc48a); --skill: light-dark(#4d1fa8, #d0bcff); --file: light-dark(#0a3f9e, #a8caff); }
-/* The main button: the green of the app icon, in every theme. "None" makes it as dark as the text. The test of these reads only plain selectors, so there is no :not() here. */
-:root, [data-accent="normal"] { --main: light-dark(#1f6b4a, #4fae85); --on-main: light-dark(#fff, #151514); }
+/* The main button: the green of the app icon, or the green of the theme. "None" makes it as dark as the text. The test of these reads only plain selectors, so there is no :not() here. */
+:root, [data-accent="normal"] { --main: var(--brand); --on-main: var(--on-brand); }
 [data-accent="none"], [data-accent="blue"], [data-accent="purple"], [data-accent="green"], [data-accent="orange"], [data-accent="pink"] { --main: var(--accent); --on-main: var(--on-accent); }
-[data-accent="blue"] { --tone: light-dark(#1d5fd0, #7db0ff); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
-[data-accent="purple"] { --tone: light-dark(#6b3bd0, #b79bff); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
-[data-accent="green"] { --tone: light-dark(#17693a, #6fd09a); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
-[data-accent="orange"] { --tone: light-dark(#9c4700, #ffab5e); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
-[data-accent="pink"] { --tone: light-dark(#b01f68, #ff93c2); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
+[data-accent="blue"] { --tone: var(--hue-blue); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
+[data-accent="purple"] { --tone: var(--hue-purple); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
+[data-accent="green"] { --tone: var(--hue-green); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
+[data-accent="orange"] { --tone: var(--hue-orange); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
+[data-accent="pink"] { --tone: var(--hue-pink); --accent: var(--tone); --on-accent: light-dark(#fff, #151514); }
 :root[data-accent="blue"], :root[data-accent="purple"], :root[data-accent="green"], :root[data-accent="orange"], :root[data-accent="pink"] { --link: var(--accent); --on: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 :root[data-accent="blue"][data-theme="contrast"], :root[data-accent="purple"][data-theme="contrast"], :root[data-accent="green"][data-theme="contrast"], :root[data-accent="orange"][data-theme="contrast"], :root[data-accent="pink"][data-theme="contrast"] { --accent: light-dark(color-mix(in srgb, var(--tone) 72%, #000), color-mix(in srgb, var(--tone) 72%, #fff)); }
 [data-font="inter"] { --sans: "Inter", system-ui, sans-serif; } [data-font="vietnam"] { --sans: "Be Vietnam", system-ui, sans-serif; } [data-font="serif"] { --sans: "Source Serif", ui-serif, Georgia, serif; } [data-font="lexend"] { --sans: "Lexend", system-ui, sans-serif; }
@@ -45,8 +49,8 @@
 [data-spacing="compact"] { --sp: .85; --gap: .6; --lh: 1.45; } [data-spacing="relaxed"] { --sp: 1.2; --gap: 1.5; --lh: 1.75; }
 [data-width="narrow"] { --col: 620px; } [data-width="wide"] { --col: 900px; } [data-width="full"] { --col: 100%; }
 /* A small mark for each profile, off by default. */
-[data-who="pink"] { --who: light-dark(#b01f68, #ff93c2); } [data-who="teal"] { --who: light-dark(#0b6e6e, #5cc8c0); } [data-who="blue"] { --who: light-dark(#1d5fd0, #7db0ff); }
-[data-who="orange"] { --who: light-dark(#9c4700, #ffab5e); } [data-who="purple"] { --who: light-dark(#6b3bd0, #b79bff); } [data-who="green"] { --who: light-dark(#17693a, #6fd09a); }
+[data-who="pink"] { --who: var(--hue-pink); } [data-who="teal"] { --who: var(--hue-teal); } [data-who="blue"] { --who: var(--hue-blue); }
+[data-who="orange"] { --who: var(--hue-orange); } [data-who="purple"] { --who: var(--hue-purple); } [data-who="green"] { --who: var(--hue-green); }
 [data-mark="on"] #profile-name::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--who); vertical-align: 1px; }
 [data-mark="on"] .frame { position: relative; } [data-mark="on"] .frame::before { content: ""; position: absolute; z-index: 1; inset: 16px auto 16px -1px; width: 3px; border-radius: 2px; background: var(--who); }
 /* The samples in the settings. */

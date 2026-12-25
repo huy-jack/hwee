@@ -15,6 +15,9 @@
   --add: light-dark(#dcf1e3, #1d3d2c); --del: light-dark(#f9e0dc, #47231f); --ins: var(--plus); --dels: var(--bad);
   /* What the prompt box sends: a command, a skill, a file. */
   --cmd: light-dark(#8f4100, #ffab5e); --skill: light-dark(#6536c6, #b79bff); --file: light-dark(#1955bd, #7db0ff);
+  /* The main button, and the hues that the main colours, the marks of the profiles and the diagrams share. A theme can give its own. */
+  --brand: light-dark(#1f6b4a, #4fae85); --on-brand: light-dark(#fff, #151514);
+  --hue-blue: light-dark(#1d5fd0, #7db0ff); --hue-purple: light-dark(#6b3bd0, #b79bff); --hue-green: light-dark(#17693a, #6fd09a); --hue-orange: light-dark(#9c4700, #ffab5e); --hue-pink: light-dark(#b01f68, #ff93c2); --hue-teal: light-dark(#0b6e6e, #5cc8c0);
   --sans: system-ui, sans-serif; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; --col: 700px;
   /* Steps of the Look settings. 1 is normal: `fs` text, `cs` code, `sp` rows, `gap` between messages. */
   --fs: 1; --cs: 1; --sp: 1; --gap: 1; --lh: 1.6;

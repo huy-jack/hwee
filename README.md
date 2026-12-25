@@ -50,6 +50,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **See diagrams** | A diagram in an answer is a picture. Zoom in, copy it or save it |
 | **Watch the browser** | See the page that Claude has open, and take over for a login |
 | **Keep work and private apart** | A profile for each Claude login, with its own folders |
+| **Choose the look** | Six themes, one of them in the colours of Dracula, and your own main colour, fonts and sizes. Each device keeps its own |
 | **Hear when it is done** | A notification when a session needs you, or when one that you chose is finished |
 
 ### The changes beside the conversation
