@@ -11,15 +11,16 @@ import { $, ago, joined, plural, shortPath } from "./lib.ts";
 import { say } from "./live.ts";
 import { Markdown } from "./markdown.tsx";
 import { checksOf, Mark, prsPanel } from "./prs.tsx";
+import { sidePanel, toggleSide } from "./side.tsx";
 import { nameOf, get, isCurrent, place, prNumbers, sawUntil, toast, useApp, useView } from "./state.ts";
 import type { Match, McpServer, Todo, Work } from "./types.ts";
 import { Choice, closeDialog, confirmDialog, ErrorLine, openDialog, panel, Soft } from "./ui.tsx";
 
 /* ---------- the views used most ---------- */
-type ViewButton = { kind: "diff" | "pull" | "page" | "web"; title: string; label: React.ReactNode; end?: React.ReactNode; fn: () => void; /** Of the browser: Claude waits for you there, a page is open, or none is. */ state?: "need" | "on" | "off" };
+type ViewButton = { kind: "side" | "diff" | "pull" | "page" | "web"; title: string; label: React.ReactNode; end?: React.ReactNode; fn: () => void; /** Of the browser: Claude waits for you there, a page is open, or none is. */ state?: "need" | "on" | "off" };
 /** Buttons in the header on a wide screen; on a phone, pills above the message box and tiles in the menu. */
 export function ViewButtons({ place }: { place: "top" | "strip" | "menu" }) {
-  const v = useView((v) => v), numbers = useApp((s) => (s.view?.session ? prNumbers(s.view) : null)) ?? [], shown = useApp((s) => s.review?.kind), browsing = useApp((s) => s.sessions.find((x) => x.id === s.view?.id)?.browsing) === true, asks = useView((v) => v.pending.some((p) => p.tool === "AskUserQuestion")), { sum, prs } = v;
+  const v = useView((v) => v), numbers = useApp((s) => (s.view?.session ? prNumbers(s.view) : null)) ?? [], shown = useApp((s) => s.review?.kind), browsing = useApp((s) => s.sessions.find((x) => x.id === s.view?.id)?.browsing) === true, asks = useView((v) => v.pending.some((p) => p.tool === "AskUserQuestion")), { sum, prs } = v, line = useWorkLine();
   const marks = (prs ?? []).filter((p) => !p.error && (p.state === "open" || p.state === "draft") && p.checks.length).map((p) => checksOf(p).mark), state = (["bad", "wait", "good"] as const).find((k) => marks.includes(k));
   const all: (ViewButton | false)[] = [
     { kind: "diff", title: sum?.files ? plural(sum.files, "changed file") : "What this session changed", label: place === "strip" && sum ? plural(sum.files, "file") : "Changes", fn: () => changesPanel(), end: sum && sum.files > 0 && <small><ins>{`+${sum.plus}`}</ins> <del>{`−${sum.minus}`}</del></small> },
@@ -27,22 +28,17 @@ export function ViewButtons({ place }: { place: "top" | "strip" | "menu" }) {
     // Always there: a button that comes and goes is one that you cannot find.
     { kind: "web", title: browsing ? (asks ? "Browser, Claude waits for you" : "Browser, a page is open") : "Browser, no page is open", label: "Browser", fn: browserPanel, state: browsing ? (asks ? "need" : "on") : "off" },
     { kind: "page", title: "Find and read a Markdown file", label: "Markdown", fn: () => docsPanel() },
+    place === "top" && { kind: "side", title: line, label: "Details", fn: toggleSide, end: v.work.length > 0 && <small>{v.work.length}</small> },
   ];
   const press = (b: ViewButton) => { if (place === "menu") closeDialog(); if (get().review?.kind === b.kind) leaveReview(); else b.fn(); };
+  const here = (b: ViewButton) => (place === "top" ? b.kind !== "page" /* it is in the menu */ : place === "menu" || (b.kind === "diff" ? sum : b.kind !== "page"));
   // On a phone this row is wider than the screen, so an open browser comes first.
   const first = (b: ViewButton) => (place === "strip" && b.state && b.state !== "off" ? 0 : 1);
-  return all.filter((b) => b !== false).filter((b) => place !== "strip" || (b.kind === "diff" ? sum : b.kind !== "page")).sort((a, b) => first(a) - first(b)).map((b) => <button key={b.kind} type="button" className={place === "strip" ? "pill" : undefined} title={place === "top" ? undefined : b.title} data-kind={b.kind} data-state={b.state} aria-pressed={place === "top" ? shown === b.kind : undefined} onClick={() => press(b)}><Icon name={SIGN[b.kind]} />{place === "top" ? <Tip name={b.label} more={b.kind === "page" ? "" : b.title.split(", ").slice(b.kind === "pull" || b.kind === "web" ? 1 : 0).join(", ")} /> : <span>{b.label}</span>}{b.end}</button>);
+  return all.filter((b) => b !== false).filter(here).sort((a, b) => first(a) - first(b)).map((b) => <button key={b.kind} type="button" className={place === "strip" ? "pill" : undefined} title={place === "top" ? undefined : b.title} data-kind={b.kind} data-state={b.state} aria-pressed={place === "top" ? shown === b.kind : undefined} onClick={() => press(b)}><Icon name={SIGN[b.kind]} />{place === "top" ? <Tip name={b.label} more={b.title.split(", ").slice(b.kind === "pull" || b.kind === "web" ? 1 : 0).join(", ")} /> : <span>{b.label}</span>}{b.end}</button>);
 }
-const SIGN: Record<ViewButton["kind"], string> = { diff: "diff", pull: "pull", page: "read", web: "web" };
+const SIGN: Record<ViewButton["kind"], string> = { side: "panel", diff: "diff", pull: "pull", page: "read", web: "web" };
 /** The name of a button that shows only a sign: under the mouse and at the focus. A screen reader reads it as the name. */
 const Tip = ({ name, more }: { name: React.ReactNode; more?: string }) => <span className="tip">{name}{more && <small>{` ${more}`}</small>}</span>;
-/** The parts of the menu that you open often, one press away on a wide screen. Context is not here: it is under the message box. */
-export function Tools() {
-  const control = useView((v) => v.session!.control), line = useWorkLine();
-  const tool = (sign: string, name: string, fn: () => void, more = "") => <button type="button" data-tool={sign} onClick={fn}><Icon name={sign} /><Tip name={name} more={more} /></button>;
-  return <>{tool("tasks", "Tasks", tasksPanel, line)}{tool("search", "Search this conversation", searchPanel)}{(control === "full" || control === "resume") && tool("history", "Earlier prompts", promptsPanel)}{tool("copy", "Copy conversation", copyPanel)}{control === "full" && tool("plug", "MCP servers", mcpPanel)}<hr /></>;
-}
-
 /* ---------- the session's menu ---------- */
 export const sessionMenu = () => void panel("Session", <Menu />);
 function Menu() {
@@ -51,6 +47,7 @@ function Menu() {
     <Soft>{joined(holderOf(s), nameOf(s.profile), shortPath(s.cwd))}</Soft>
     <div className="tiles"><ViewButtons place="menu" /></div>
     <div className="choices">
+      <Choice sign="panel" label="Details" note="What runs, what ended and what Claude made" fn={() => sidePanel()} />
       <Choice sign="tasks" label="Tasks" value={line || "None"} fn={tasksPanel} />
       {full && <Choice sign="gauge" label="Context" value={context == null ? "" : `${Math.round(context)}% used`} fn={contextPanel} />}
       {full && <Choice sign="plug" label="MCP servers" fn={mcpPanel} />}
@@ -58,6 +55,7 @@ function Menu() {
       <Choice sign="search" label="Search this conversation" fn={searchPanel} />
       {boxes.session && <Choice sign="history" label="Earlier prompts" fn={promptsPanel} />}
       <Choice sign="copy" label="Copy conversation" note="Go on from an earlier answer, in a new session" fn={copyPanel} />
+      <Choice name="docs" sign="read" label="Markdown files" fn={() => docsPanel()} />
       <hr />
       <PinChoice s={s} /><TellChoice s={s} />
       {full && <Choice sign="pencil" label="Rename" fn={renameDialog} />}
@@ -84,13 +82,14 @@ export function useWorkLine(): string {
   return joined(work.length > 0 && `${work.length} running`, done < todos.length && `${done} of ${todos.length} tasks done`);
 }
 const TODO: Record<Todo["status"], [sign: string, says: string]> = { pending: ["todo", "To do"], in_progress: ["doing", "Now"], completed: ["yes", "Done"] };
+export const TodoList = ({ todos }: { todos: Todo[] }) => <ul className="todos">{todos.map((t) => <li key={t.id} className={t.status}><i role="img" title={TODO[t.status][1]} aria-label={TODO[t.status][1]}><Icon name={TODO[t.status][0]} /></i><span>{t.title}</span></li>)}</ul>;
 export const tasksPanel = () => void panel("Tasks", <Tasks />);
 function Tasks() {
   const work = useView((v) => v.work), todos = useView((v) => v.todos), full = useView((v) => v.session!.control) === "full";
   const stop = (w: Work) => (e: React.MouseEvent<HTMLButtonElement>) => attempt(e.currentTarget, () => call(`/api/sessions/${get().view!.id}/stopwork`, { id: w.id }));
   return <>
     {work.length > 0 && <><h4>Running now</h4>{work.map((w) => <div key={w.id} className="work"><div><b>{w.title}</b><small>{joined(w.kind, w.detail)}</small></div><button className="btn bad" type="button" aria-label={`Stop: ${w.title}`} onClick={stop(w)}>Stop</button></div>)}</>}
-    {todos.length > 0 && <><h4>Task list</h4><ul className="todos">{todos.map((t) => <li key={t.id} className={t.status}><i role="img" title={TODO[t.status][1]} aria-label={TODO[t.status][1]}><Icon name={TODO[t.status][0]} /></i><span>{t.title}</span></li>)}</ul></>}
+    {todos.length > 0 && <><h4>Task list</h4><TodoList todos={todos} /></>}
     {!work.length && !todos.length && <Soft>{full ? "Nothing runs in the background, and Claude has no task list." : "Claude has no task list. Background work shows only for sessions that are open here."}</Soft>}
   </>;
 }

@@ -27,6 +27,8 @@ export class Fixture {
   update: any = null; updates: any = null;
   /** What a session says when its page opens. */
   snapshot: Record<string, object> = {};
+  /** What a session made. Most made nothing. */
+  results: Record<string, object> = {};
   /** Answers for one address, for example "POST /api/sessions". They win over the normal ones. */
   on = new Map<string, Answer>();
   log: string[] = [];
@@ -137,7 +139,9 @@ export class Fixture {
       case "GET /api/push": return { key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" };
     }
     const m = what.match(/^(GET|POST) \/api\/sessions\/[^/]+\/(\w+)$/);
-    if (m?.[1] === "GET") return { pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: { prs: data.prs(), more: 2 }, search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
+    if (m?.[1] === "GET" && m[2] === "shot") return data.PNG;
+    if (m?.[1] === "GET" && m[2] === "output") { const out = data.outputs[q.get("work")!]; if (!out) throw Object.assign(new Error("The output is no longer there. The computer deletes temporary files after some time."), { status: 404 }); return out; }
+    if (m?.[1] === "GET") return { results: this.results[what.split("/")[3]] ?? { done: [], shots: [], links: [], files: [] }, pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: { prs: data.prs(), more: 2 }, search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
     if (m) return m[2] === "copy" ? this.get(data.ID.idle) : {};
     return what.startsWith("POST ") ? {} : undefined;
   }

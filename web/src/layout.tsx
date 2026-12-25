@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef } from "react";
 import { $, slim, store } from "./lib.ts";
 import { glide } from "./motion.ts";
+import { sidePanel } from "./side.tsx";
 import { get, setNow, useApp } from "./state.ts";
 
 /* ---------- the place in the conversation ---------- */
@@ -78,10 +79,11 @@ export function Splitter({ label, controls, range, now, set, reset, hide, flip =
 
 /* ---------- the session list can hide ---------- */
 const has = (name: string) => document.body.classList.contains(name);
-/** While you review, the list has its own choice: below 1700 px there is no room for three. */
-const wide = matchMedia("(min-width: 1700px)");
-const listKey = () => (has("reviewing") ? "panel:list:review" : "panel:list");
-const listHidden = () => (store.get(listKey(), "") || (has("reviewing") && !wide.matches ? "hidden" : "shown")) === "hidden";
+/** While you review, the list has its own choice: below 1700 px there is no room for three. The narrow sidebar needs less. */
+const wide = matchMedia("(min-width: 1700px)"), roomy = matchMedia("(min-width: 1360px)");
+const tight = () => (has("reviewing") && !wide.matches) || (has("sided") && !roomy.matches);
+const listKey = () => (has("reviewing") ? "panel:list:review" : has("sided") && !roomy.matches ? "panel:list:side" : "panel:list");
+const listHidden = () => (store.get(listKey(), "") || (tight() ? "hidden" : "shown")) === "hidden";
 /** The choice, not what is on the screen: that changes a moment later. */
 export const isListHidden = () => has("detail") && !has("onset") && listHidden();
 export function placeList() { document.body.classList.toggle("nolist", isListHidden()); }
@@ -92,23 +94,31 @@ export function showList(on: boolean) {
   side.classList.toggle("comes", on); side.onanimationend = () => side.classList.remove("comes");
   if (on) place(); else glide("list", place);
 }
-wide.addEventListener("change", placeList);
+for (const m of [wide, roomy]) m.addEventListener("change", placeList);
 
 export function closeReview() {
-  document.body.classList.remove("reviewing"); placeList();
+  document.body.classList.remove("reviewing", "sided"); placeList();
   if (get().review) setNow({ review: null });
 }
-/** The same, after a press of the user: the panel slides out. A focus that was in it goes to the button in the header that opens it, or the keys start again at the top of the page. */
-export const leaveReview = () => glide("review", () => {
-  const kind = get().review?.kind, inside = $("#review")!.contains(document.activeElement);
-  closeReview();
-  if (inside) $(`#views [data-kind="${kind}"]`)?.focus();
-});
+/** If the right sidebar opens by itself with a session: what you did last on this device. */
+export const setSide = (to: "open" | "closed") => store.set("panel:side", to);
+/** One step back, after a press of the user. What came from the right sidebar goes back to it. Else the panel slides out. A focus that was in it goes to the row or the button that opens it, or the keys start again at the top of the page. */
+export function leaveReview() {
+  const r = get().review, inside = $("#review")!.contains(document.activeElement);
+  if (!r) return;
+  if (r.back !== undefined) {
+    sidePanel();
+    if (inside) ((r.back && $(`#review [data-go="${CSS.escape(r.back)}"]`)) || $(`#views [data-kind="${r.kind}"]`) || $("#review .panel"))!.focus();
+    return;
+  }
+  if (r.kind === "side") setSide("closed");
+  glide("review", () => { closeReview(); if (inside) $(`#views [data-kind="${r.kind}"]`)?.focus(); });
+}
 matchMedia("(min-width: 1100px)").addEventListener("change", (e) => { if (!e.matches) closeReview(); });
 const both = () => $("#main")!.offsetWidth + $("#review")!.offsetWidth;
 export function Review() {
   const shown = useApp((s) => s.review);
-  return <aside id="review" aria-label="Review" hidden={!shown} data-kind={shown?.kind ?? ""}>{shown && <>
-    <Splitter label="Review width" controls="review" flip range={() => [both() * .3, both() * .75]} now={() => $("#review")!.offsetWidth} set={(px) => setSize("review", px / both() * 100)} reset={() => setSize("review", null)} hide={leaveReview} />
+  return <aside id="review" aria-label={shown?.kind === "side" ? "Details" : "Review"} hidden={!shown} data-kind={shown?.kind ?? ""} data-still={shown?.still || undefined}>{shown && <>
+    {shown.kind !== "side" && <Splitter label="Review width" controls="review" flip range={() => [both() * .3, both() * .75]} now={() => $("#review")!.offsetWidth} set={(px) => setSize("review", px / both() * 100)} reset={() => setSize("review", null)} hide={leaveReview} />}
     <Fragment key={shown.key}>{shown.body}</Fragment></>}</aside>;
 }

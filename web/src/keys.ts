@@ -10,6 +10,7 @@ import { togglePalette } from "./palette.tsx";
 import { lastPage, pick, pickables, route } from "./route.ts";
 import { keepCursor } from "./runs.tsx";
 import { answerByKey, canShowKeys, keysPanel } from "./shortcuts.tsx";
+import { toggleSide } from "./side.tsx";
 import { get, set, toast } from "./state.ts";
 import { talkDown, talkUp } from "./talk.ts";
 
@@ -43,7 +44,7 @@ addEventListener("keydown", (e) => {
     if ([boxes.session, boxes.reply, boxes.home].some((box) => box?.hush())) return done();
     if ($(".menu:not([hidden])") || search || at.closest(".remark")) return;
     if (reply) { done(); closeReply(); }
-    else if (get().review) { done(); leaveReview(); }
+    else if (get().review && get().review!.kind !== "side") { done(); leaveReview(); } // the narrow sidebar is a part of the page, so Esc does not stop at it
     else if (view) { done(); location.hash = "#/"; }
     else if (setPage) { done(); location.hash = lastPage; }
     return;
@@ -81,6 +82,7 @@ addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase(), at = document.activeElement ?? document.body, { view, setPage, reply } = get();
   if (key === "k") { e.preventDefault(); togglePalette(); }
   else if (key === "b" && get().view && !dialog().open) { e.preventDefault(); showList(isListHidden()); }
+  else if (key === "." && get().view?.session && !dialog().open) { e.preventDefault(); if (!e.repeat) toggleSide(); }
   else if ((key === "enter" || key === "backspace") && !e.repeat && !setPage && !reply && !(view && at.closest("#list"))) {
     const box = dialog().open ? null : view ? boxes.session : boxes.home;
     const typed = (box && !box.isEmpty()) || (box?.text !== at && at.matches("textarea, select, input:not([type=radio], [type=checkbox])"));

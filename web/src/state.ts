@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { fileName, store } from "./lib.ts";
 import type { Log } from "./log.ts";
 import type { Remark } from "./remarks.tsx";
-import type { Halted, Health, Item, Meter, Pending, Pr, Profile, Session, Settings, ShownProfile, StartWith, Todo, UpdateNow, Work } from "./types.ts";
+import type { Halted, Health, Item, Meter, Pending, Pr, Profile, Results, Session, Settings, ShownProfile, StartWith, Todo, UpdateNow, Work } from "./types.ts";
 
 /** A file you added to a message. `data` is a photo inside the message, `path` is a file that was sent before it. */
 export type Attached = { id: number; name: string; busy: boolean; photo: boolean; data?: string; thumb?: string; path?: string };
@@ -20,7 +20,9 @@ export type View = {
   /** Until when you read this session here. */ readTo: number; /** The first block that came after that. 0: none. */ firstNew: number;
   /** What is before the conversation on the screen. Null: nothing, or not asked yet. */ past: Past | null;
   /** Changed files. Undefined: not asked yet. Null: none. */ sum: { files: number; plus: number; minus: number } | null | undefined;
+  /** The branch of its folder. Empty: not known. */ branch: string;
   prs: Pr[] | null;
+  /** What it made. Undefined: not asked yet. Null: the server did not say. */ results: Results | null | undefined;
   /** Comments on changed lines that are not sent yet. */ remarks: Remark[];
   /** The message box fills this list itself. */ files: Attached[];
 };
@@ -36,7 +38,7 @@ export type State = {
   login: boolean; view: View | null;
   /** The box for a new session. It stays while you look at a session, with its text and files. */ home: { id: number; key: string; profile: Profile; start: StartWith; known: string[] } | null; homeVisit: number; homeOpen: boolean; /** On a phone: a button to hold in the place of an empty message box. */ talks: boolean;
   /** The settings page. `key` is "" on the list of its sections, which only a phone shows alone. */ setPage: { key: string; profile: Profile } | null;
-  dialog: Shown | null; review: (Shown & { kind: string }) | null;
+  dialog: Shown | null; /** Beside the conversation. `kind` "side" is the narrow right sidebar. `back`: this view came from there and goes back there; its value is the row that opened it. `still`: it came by itself, so nothing slides. */ review: (Shown & { kind: string; back?: string; still?: boolean }) | null;
   toast: { text: string; shown: boolean };
   /** By profile. Undefined: not asked yet. */ saved: Partial<Record<Profile, string[]>>;
   installed: boolean;

@@ -10,9 +10,10 @@ import { QuoteButton } from "./quote.tsx";
 import { loadEarlier } from "./live.ts";
 import { STEP_ICON, stepsText, type Block, type ShellBlock, type StepsBlock, type Tool } from "./log.ts";
 import { Markdown, Page, SHOWN } from "./markdown.tsx";
-import { sessionMenu, tasksPanel, Tools, useWorkLine, ViewButtons } from "./panels.tsx";
+import { sessionMenu, useWorkLine, ViewButtons } from "./panels.tsx";
 import { User } from "./prompt.tsx";
 import { RunButtons } from "./runs.tsx";
+import { sidePanel } from "./side.tsx";
 import { get, place, useApp, useView } from "./state.ts";
 import { Small } from "./ui.tsx";
 
@@ -35,14 +36,14 @@ function Top() {
     <a className="ico back" href="#/" aria-label="Back to all sessions" title="Back to all sessions (← or Esc)"><Icon name="back" /></a>
     <div className="name"><b>{s?.title ?? "Loading…"}</b><small>{lost ? "Connection lost. Trying again…" : s && <><span className="where">{where && state ? `${where} · ` : where}</span>{state}</>}</small></div>
     <span className="dot busy" hidden={s?.status !== "busy"} />
-    <nav id="views" aria-label="Tools of this session">{s && <><Tools /><ViewButtons place="top" /></>}</nav>
+    <nav id="views" aria-label="Tools of this session">{s && <ViewButtons place="top" />}</nav>
     <div id="topaction">{s && <button className="ico" type="button" aria-label="Session menu" title="Session menu" onClick={sessionMenu}><Icon name="dots" /></button>}</div>
   </div>;
 }
 /** Above the message box. The way to the browser is always there. */
 function Strip() {
   const line = useWorkLine(), some = useView((v) => Boolean(v.session));
-  return <div id="strip" hidden={!line && !some}>{some && <ViewButtons place="strip" /> /* shown on a phone only */}{line && <button type="button" onClick={tasksPanel}>{line}</button>}</div>;
+  return <div id="strip" hidden={!line && !some}>{some && <ViewButtons place="strip" /> /* shown on a phone only */}{line && <button type="button" onClick={() => sidePanel()}>{line}</button>}</div>;
 }
 
 /* ---------- the conversation ---------- */

@@ -15,9 +15,10 @@ const METER = "#server, #meter";
 const quiet = async (t: Test) => { if (await t.page.locator("#toast").isVisible()) await t.settle(5100); };
 /** Opens the menu of a session, and one line of it. */
 async function menu(t: Test, line?: string) { await quiet(t); await t.click("#topaction button"); if (line) await t.click(`.choices button:has(b:text-is("${line}"))`); }
-const shut = (t: Test) => t.click('.panelhead button:visible');
-/** Changes, pull requests or Markdown files: a button on a wide screen, a tile on a phone. */
-async function open(t: Test, kind: "diff" | "pull" | "page") { await quiet(t); if (t.phone) { await menu(t); await t.click(`.tiles [data-kind=${kind}]`); } else await t.click(`#views [data-kind=${kind}]`); }
+/** Closes the window, or what is open beside the conversation: a window can lie over the right sidebar. */
+const shut = async (t: Test) => t.click(`${await t.page.locator("#dialog[open]").count() ? "#dialog" : "#review"} .panelhead button:not(.toside)`);
+/** Changes, pull requests or Markdown files: a button on a wide screen, a tile on a phone. Markdown files are a line of the menu on a wide screen. */
+async function open(t: Test, kind: "diff" | "pull" | "page") { await quiet(t); if (t.phone) { await menu(t); await t.click(`.tiles [data-kind=${kind}]`); } else if (kind === "page") await menu(t, "Markdown files"); else await t.click(`#views [data-kind=${kind}]`); }
 const shutAny = async (t: Test) => { await t.key("Escape"); await t.settle(100); };
 const type = async (t: Test, where: string, text: string) => { await t.page.locator(where).first().focus(); await t.page.keyboard.type(text); await t.settle(200); };
 
@@ -594,7 +595,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.go(session(ID.prs)); await menu(t); await t.snap("menu");
     await t.click('.choices button:has(b:text-is("Tasks"))'); await t.snap("tasks");
     t.fx.send(ID.prs, { type: "work", work: data.work.slice(1) }, { type: "todos", todos: data.todos.map((x) => ({ ...x, status: "completed" })) }); await t.snap("tasks-live");
-    t.fx.fail(`POST /api/sessions/${ID.prs}/stopwork`, "It already ended."); await t.click('.work button'); await t.snap("stopwork-fails");
+    t.fx.fail(`POST /api/sessions/${ID.prs}/stopwork`, "It already ended."); await t.click('#dialog .work button'); await t.snap("stopwork-fails");
     t.fx.send(ID.prs, { type: "work", work: [] }, { type: "todos", todos: [] }); await t.snap("no-tasks"); await shut(t);
     t.fx.hold = /context/; await menu(t, "Context"); await t.snap("context-loading"); t.fx.release(); await t.snap("context");
     await t.click('#dialog button:text-is("Clear")'); await t.snap("clear-ask"); await t.click('#dialog button:text-is("Clear")'); await t.snap("cleared");
@@ -644,7 +645,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.key("Control+Enter"); await t.settle(200); await t.snap("added"); t.check(await t.page.locator(".remark button, .remarkbar button").evaluateAll((all) => all.every((b) => b.scrollWidth <= b.clientWidth)), "each button is as wide as its text");
     await line(1); await t.page.keyboard.type("Keep this line."); await t.click('.remark button:text-is("Add comment")'); await t.snap("two");
     await line(3); await t.page.keyboard.type("Not finished"); t.check((await all()).includes("Not finished"), "an open box is saved");
-    await t.page.reload(); await t.settle(800); if (!await t.page.locator(".lines").isVisible()) { if (!t.wide || !await t.page.locator("#review").isVisible()) await open(t, "diff"); await file("total.ts"); }
+    await t.page.reload(); await t.settle(800); if (!await t.page.locator(".lines").isVisible()) { if (!await t.page.locator("#review[data-kind=diff]").isVisible()) await open(t, "diff"); await file("total.ts"); }
     t.check(await field.inputValue() === "Not finished", "the open box is there after a reload"); await t.snap("after-reload");
     await field.fill(""); await t.click('.remark button:text-is("Cancel")'); t.check(await t.page.locator(".remark").count() === 2, "Cancel takes an empty box away");
     await t.page.locator('.remark button:has-text("Edit")').first().click(); await t.page.keyboard.press("End"); await t.page.keyboard.type(" Please."); await t.snap("edit"); await t.click('.remark button:text-is("Save")');
@@ -842,7 +843,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
       await t.page.locator("#review > .sep").focus(); await t.key("ArrowLeft"); await t.snap("review-wider"); await t.key("End"); await t.snap("review-widest");
       await t.page.locator("#review .split > .sep").focus(); await t.key("ArrowRight"); await t.snap("tree-wider"); await t.key("Enter"); await t.snap("tree-hidden"); await t.click(".treeshow");
       await t.click(".top .show:visible, #hide:visible"); await t.snap("list-while-reviewing");
-      await t.click("#views [data-kind=page]"); await t.snap("other-kind"); await t.click("#views [data-kind=page]"); await t.snap("same-button-closes");
+      await open(t, "page"); await t.snap("other-kind"); await open(t, "diff"); await open(t, "diff"); await t.snap("same-button-closes");
       await open(t, "diff"); await t.page.setViewportSize({ width: 1000, height: 800 }); await t.snap("too-narrow"); await t.page.setViewportSize({ width: t.size.width, height: t.size.height }); await open(t, "diff"); await t.page.locator("#log").click({ position: { x: 5, y: 5 } }); await t.key("Escape"); await t.snap("escape-closes-the-review");
       await open(t, "diff"); await t.page.locator("#review > .sep").focus(); await t.key("Enter"); await t.snap("enter-closes-the-review");
     }
@@ -934,16 +935,68 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.click(".offer"); await t.snap("long-taken"); await t.click("#act [type=submit]"); await t.settle(); t.check(sent() === 1 && await grey() === "Message Claude", "after sending, the old one does not come back");
     t.fx.snapshot[ID.bash] = { pending: [data.bash], suggestion: idea }; await t.go(session(ID.bash)); await t.settle(); t.check(await grey() !== idea, "not while a request waits");
   },
+  /** The right sidebar: what runs, what ended and what Claude made. */
+  async side(t) {
+    const kind = () => t.page.locator("#review").getAttribute("data-kind"), focus = () => t.page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.go ?? document.activeElement?.localName), size = (w: number) => t.page.setViewportSize({ width: w, height: t.size.height }), wide = (s: string) => t.page.locator(s).evaluate((e) => (e as HTMLElement).offsetWidth);
+    const where = t.wide ? "#review" : "#dialog", go = (name: string) => t.click(`${where} [data-go="${name}"]`), head = () => t.page.locator(`${where} .panelhead h3`).textContent();
+    t.fx.results[ID.prs] = data.results; t.fx.snapshot[ID.prs] = { work: data.work, todos: data.todos };
+    if (t.wide) await size(1360);
+    await t.go(session(ID.prs)); await t.settle(400);
+    if (t.wide) {
+      t.check(await kind() === "side" && await wide("#review") === 320 && await wide("#side") === 300, "at 1360 px it opens by itself, beside the list and the conversation"); await t.snap("opens");
+      t.check(await t.page.locator(box).evaluate((e) => e === document.activeElement), "the cursor stays in the message box");
+    } else {
+      t.check(!await t.page.locator("#dialog[open]").count(), "it never opens by itself on a small screen");
+      if (t.phone) await menu(t, "Details"); else await t.click("#views [data-kind=side]"); await t.settle(200); await t.snap("window");
+    }
+    t.check(await head() === "Details", "its name");
+    await go("done d1"); await t.snap("output"); t.check(await head() === "npm test" && await t.page.locator(`${where} .panel`).evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight < 2), "the output of a command shows its end");
+    const back = async () => { if (t.wide) await t.key("Escape"); else await t.click("#dialog .toside"); await t.settle(200); t.check(await head() === "Details", "back to the narrow sidebar"); };
+    await back();
+    await go("done d2"); await t.snap("report"); t.check(await t.page.locator(`${where} .panel .md h2`).count() || await t.page.locator(`${where} .panel h2`).count(), "the report of a subagent is formatted"); await back();
+    await go("done d3"); await t.snap("output-gone"); await back();
+    await go("done w2"); await t.snap("output-runs"); await back();
+    await t.click(`${where} .siderow.more`); t.check(await t.page.locator(`${where} [data-go="done d6"]`).count() === 1, "all finished work shows");
+    await go("shots"); await t.snap("shots"); await t.click(`${where} .shots button >> nth=1`); await t.snap("one-shot"); await t.click(`${where} .dochead button:has-text("Next")`); await t.click(`${where} .dochead button:has-text("All screenshots")`); await back();
+    await go("links"); await t.snap("links"); t.check(await t.page.locator(`${where} .links a`).first().getAttribute("rel") === "noopener noreferrer", "a link cannot reach this page"); await back();
+    await go("docs"); await t.snap("doc"); await back();
+    await go("diff"); await t.snap("changes"); await back();
+    await go("pull 42"); await t.snap("pull"); await back();
+    if (t.wide) {
+      await t.page.locator('#review [data-go="shots"]').focus(); await t.key("Enter"); await t.key("Tab"); await t.key("Escape"); await t.settle(200); t.check(await focus() === "shots", `the focus goes back to the row, not to ${await focus()}`);
+    }
+    t.fx.fail(`POST /api/sessions/${ID.prs}/stopwork`, "It already ended."); await t.click(`${where} .work .btn`); await t.settle(); t.check(t.fx.log.some((l) => l.includes('/stopwork {"id":"w1"}')), "Stop ends that work");
+    t.fx.results[ID.prs] = { ...data.results, done: [{ id: "w1", kind: "agent", title: "Looks for the cause", state: "good", note: "", at: data.NOW }, ...data.results.done] };
+    t.fx.send(ID.prs, { type: "work", work: data.work.slice(1) }); await t.settle(1600); await t.settle(100); t.check(await t.page.locator(`${where} [data-go="done w1"]`).count() === 1, "work that ends moves to Finished");
+    t.fx.send(ID.prs, { type: "work", work: [] }, { type: "todos", todos: [] }); await t.settle(1600); await t.snap("nothing-runs");
+    // How it ended is written down late: the page looks once more.
+    const late = { id: "w2", kind: "command", title: "npm run build", background: true }; t.fx.send(ID.prs, { type: "work", work: [late] }); await t.settle(); await go("done w2"); t.fx.send(ID.prs, { type: "work", work: [] }); await t.settle(1600);
+    t.check((await t.page.locator(`${where} .dochead`).textContent())!.includes("Ended"), "work that ended does not say that it runs"); await back();
+    t.fx.results[ID.prs] = { ...data.results, done: [{ id: "w2", kind: "command", title: "npm run build", state: "good", note: "", at: data.NOW }, ...data.results.done] }; await t.settle(5100); await t.settle(100); t.check(await t.page.locator(`${where} [data-go="done w2"]`).count() === 1, "it still comes to Finished");
+    if (!t.wide) return;
+    await t.click('.sidetools [data-tool="search"]'); t.check(await t.page.locator("#dialog .panelhead h3").textContent() === "Search", "Search opens its window"); await t.click("#dialog .panelhead button:visible"); t.check(await kind() === "side", "and the sidebar stays");
+    // Closed: it stays closed, also in another session. Opened again: it stays open.
+    await t.click("#review .panelhead button"); await t.settle(300); t.check(await kind() === "", "it closes"); await t.page.reload(); await t.settle(500); t.check(await kind() === "", "and stays closed");
+    await t.key("Control+."); await t.settle(200); t.check(await kind() === "side", "the key opens it"); await t.click("#views [data-kind=side]"); await t.settle(300); t.check(await kind() === "", "the button closes it"); await t.click("#views [data-kind=side]"); await t.settle(200);
+    await t.click("#views [data-kind=diff]"); t.check(await kind() === "diff", "Changes takes its place"); await t.click("#views [data-kind=diff]"); t.check(await kind() === "side", "and gives it back");
+    await t.page.locator(box).focus(); await t.key("Escape"); await t.settle(300); t.check(!t.page.url().includes(ID.prs), "one Esc leaves the session, also with the sidebar open");
+    // A session with nothing to show, and one where something comes later.
+    await t.go(session(ID.pinned)); await t.settle(400); t.fx.on.set(`GET /api/sessions/${ID.seen}/changes`, { folders: [] }); await t.go(session(ID.seen)); await t.settle(400); t.check(await kind() === "", "an empty one stays closed"); await t.click("#views [data-kind=side]"); await t.snap("empty");
+    await t.go(); await t.page.evaluate(() => localStorage.removeItem("panel:side")); await t.go(session(ID.seen)); await t.settle(400); t.fx.send(ID.seen, { type: "work", work: data.work }); await t.settle(200); t.check(await kind() === "", "what comes later does not open it");
+    // Between: only after a press, and the list makes room.
+    await size(1200); await t.go(session(ID.prs)); await t.settle(400); t.check(await kind() === "", "at 1200 px it does not open by itself"); await t.click("#views [data-kind=side]"); await t.settle(200); t.check(await wide("#review") === 320 && await wide("#side") === 0, "the list hides"); await t.snap("between");
+    await t.click("#views [data-kind=side]"); await t.settle(300); t.check(await wide("#side") === 300, "the list comes back");
+    await t.click("#views [data-kind=side]"); await size(1000); await t.settle(200); t.check(await kind() === "" && !await t.page.locator("#dialog[open]").count(), "on a window that gets narrow it closes");
+  },
   /** The signs in the header: each opens its window, and its name shows under the mouse. */
   async tools(t) {
     if (t.phone) return;
     await t.go(session(ID.prs)); await t.snap("header");
-    for (const [sign, name, title] of [["tasks", "tasks", "Tasks"], ["search", "search", "Search"], ["history", "prompts", "Earlier prompts"], ["copy", "copy", "Copy conversation"], ["plug", "mcp", "MCP servers"]]) {
-      const b = t.page.locator(`#views [data-tool=${sign}]`); await b.hover(); await t.page.waitForTimeout(500); await t.snap(`${name}-name`);
-      t.check(await b.locator(".tip").evaluate((x) => getComputedStyle(x).opacity) === "1", `the name of ${name} shows`);
-      await b.click(); await t.settle(); t.check((await t.page.locator("#dialog .panelhead h3").textContent()) === title, `${name} opens its window`); await shut(t);
+    for (const [sign, name, title] of [["search", "search", "Search"], ["history", "prompts", "Earlier prompts"], ["copy", "copy", "Copy conversation"], ["plug", "mcp", "MCP servers"]]) {
+      if (!await t.page.locator(".sidetools:visible").count()) await t.click("#views [data-kind=side]");
+      await t.click(`.sidetools [data-tool=${sign}]`); t.check((await t.page.locator("#dialog .panelhead h3").textContent()) === title, `${name} opens its window`); await t.snap(name); await shut(t);
     }
-    for (const kind of ["diff", "pull", "page"]) { await t.page.locator(`#views [data-kind=${kind}]`).hover(); await t.page.waitForTimeout(500); await t.snap(`${kind}-name`); }
+    for (const kind of ["diff", "pull", "side"]) { await t.page.locator(`#views [data-kind=${kind}]`).hover(); await t.page.waitForTimeout(500); await t.snap(`${kind}-name`); }
     await open(t, "page"); await t.settle(400); await t.snap("beside-a-file");
     await t.go(session(ID.terminal)); await t.snap("in-a-terminal");
   },

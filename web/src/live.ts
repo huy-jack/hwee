@@ -5,8 +5,9 @@ import { dialog, fine, isLogin, store } from "./lib.ts";
 import { addItem, delivered, emptyLog, endSteps, joinEarlier, shellEnded, without } from "./log.ts";
 import { isOpen, savedRemarks } from "./remarks.tsx";
 import { get, isCurrent, lastSeen, newKey, prNumbers, sawUntil, setNow, setView, toast, withView, type View } from "./state.ts";
+import { offerSide } from "./side.tsx";
 import { firstNew } from "./text.ts";
-import type { Item, StreamEvent, Pr } from "./types.ts";
+import type { Item, StreamEvent, Pr, Results } from "./types.ts";
 
 /** The connection of the session on the screen: the server sends everything that happens in it. */
 let source: EventSource | null = null, retry: ReturnType<typeof setTimeout>;
@@ -65,13 +66,14 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
         log: next,
       }));
       if (!had) focusBox();
+      offerSide(v); // before the place in the conversation is set, because it makes the lines shorter
       if (!goesOn) { if (fresh) toFirstNew(); else toBottom(true); void findPast(e.items); }
       saw(e.items);
       void loadSums(); warnUsage(); return;
     }
     case "item": known.push(e.item); saw([e.item]); return follow({ log: addItem(log, e.item), ...(e.item.kind === "user" ? { firstNew: 0 } : {}), ...(e.item.kind === "text" ? { partial: "" } : {}) });
     case "shell": return follow({ log: shellEnded(log, e.id, e.output, e.failed) });
-    case "work": return follow({ work: e.work });
+    case "work": lookFor(v, v.work.filter((w) => !e.work.some((x) => x.id === w.id)).map((w) => w.id)); return follow({ work: e.work });
     case "todos": return follow({ todos: e.todos });
     case "meter": setView({ meter: e.meter }); return warnUsage();
     case "suggestion": return setView({ suggestion: e.text });
@@ -141,11 +143,22 @@ export async function loadEarlier() {
 export const review: { reload: (() => void) | null; waits: boolean } = { reload: null, waits: false };
 /** The numbers on the buttons: when a session opens, and each time Claude finishes. They come together, so the buttons move once. */
 async function loadSums() {
-  const v = get().view!, was = v.sum;
+  const v = get().view!, was = v.sum, results = loadResults();
   const [changes, pulls] = await Promise.all([readChanges(v).catch(() => null), prNumbers(v).length ? call<{ prs: Pr[] }>(`/api/sessions/${v.id}/prs?profile=${v.session!.profile}`).catch(() => null) : null]);
   if (!isCurrent(v)) return;
-  setView({ ...(changes && { sum: changes.sum }), ...(pulls && { prs: pulls.prs }) });
+  setView({ ...(changes && { sum: changes.sum, branch: changes.branch }), ...(pulls && { prs: pulls.prs }) });
   if (changes && was !== undefined && JSON.stringify(changes.sum) !== JSON.stringify(was) && get().review?.kind === "diff") { if (get().view!.remarks.some(isOpen)) review.waits = true; else review.reload?.(); }
+  await results; offerSide(v, true);
+}
+/** Claude Code writes down how work ended a moment after it ended: most of the time at once, sometimes after 2 seconds. So one more look when it is not there yet. */
+function lookFor(v: View, ended: string[], again = true) {
+  if (ended.length) setTimeout(async () => { if (!isCurrent(v)) return; await loadResults(); if (again && isCurrent(v) && ended.some((id) => !get().view!.results?.done.some((d) => d.id === id))) lookFor(v, ended, false); }, again ? 1500 : 5000);
+}
+/** What this session made. It comes from the saved conversation. */
+export async function loadResults() {
+  const v = get().view!, results = await call<Results>(`/api/sessions/${v.id}/results?profile=${v.session!.profile}`).catch(() => null);
+  if (!isCurrent(v)) return;
+  setView({ results: results ?? get().view!.results ?? null }); offerSide(v);
 }
 /** Once for each 5-hour window on this device. Two answers about one window can differ by a moment. */
 function warnUsage() {
@@ -156,5 +169,5 @@ function warnUsage() {
 }
 export const say = (text: string) => { const { view, profile } = get(); return call(`/api/sessions/${view!.id}/message`, { profile, mode: view!.mode, text }); };
 export function openView(id: string): Partial<ReturnType<typeof get>> {
-  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, prs: null, remarks: savedRemarks(id), files: [] } };
+  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, branch: "", prs: null, results: undefined, remarks: savedRemarks(id), files: [] } };
 }

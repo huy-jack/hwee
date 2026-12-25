@@ -22,6 +22,7 @@ import { addDevice, findDevice, keepDevice, parseDevice, publicKey, removeDevice
 import { describe } from "./src/sessions.ts";
 import { change, settings } from "./src/settings.ts";
 import { BUILD } from "./src/part.ts";
+import { readOutput, readResults, readShot } from "./src/results.ts";
 import { DIR } from "./src/state.ts";
 import { readPage, sendFile } from "./src/static.ts";
 import { findTranscript } from "./src/transcript.ts";
@@ -201,6 +202,19 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     if (what === "search") {
       const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
       return json(res, 200, { matches: path && q ? await searchConversation(path, q) : [] });
+    }
+    if (what === "results") return json(res, 200, path ? await readResults(path) : { done: [], shots: [], links: [], files: [] });
+    if (what === "shot") {
+      const shot = path ? await readShot(path, url.searchParams.get("key") ?? "") : null;
+      if (!shot) throw new HttpError(404, "This screenshot is not in the conversation any more.");
+      res.writeHead(200, { "content-type": shot.type, "content-length": shot.data.length, "cache-control": "private, max-age=86400" }).end(shot.data); // a conversation only grows, so one place keeps its picture
+      return;
+    }
+    if (what === "output") {
+      const output = path ? await readOutput(path, url.searchParams.get("work") ?? "") : null;
+      if (output === null) throw new HttpError(404, "This work is not in the conversation yet. Try again in a moment.");
+      if (output === "gone") throw new HttpError(404, "The output is no longer there. The computer deletes temporary files after some time.");
+      return json(res, 200, output);
     }
     if (what === "prompts") return json(res, 200, { prompts: await earlierPrompts(profile, (await openFolder(id)) ?? (path ? (await describe(path)).cwd : ""), path) });
   }

@@ -71,13 +71,15 @@ const tests: Record<string, () => Promise<void>> = {
   },
   async "side panels"() {
     const { page, done } = await open(MAC, `#/s/acme/${ID.idle}`), wide = () => page.evaluate(() => ["#side", "#main", "#review"].map((s) => (document.querySelector(s) as HTMLElement).offsetWidth));
-    const before = await wide();
+    assert.equal((await wide())[2], 320, "the right sidebar is open"); assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#review")!).animationName), "none", "it came by itself, so it did not slide");
+    has(await middle(page, "side-out", () => page.click("#views [data-kind=side]")), "right", /old\(review\)/, 150); const before = await wide(); assert.equal(before[2], 0);
+    has(await middle(page, "side-in", () => page.click("#views [data-kind=side]")), "right", /review/, 200); await page.click("#views [data-kind=side]"); await sleep(300); assert.deepEqual(await wide(), before);
     has(await middle(page, "review-in", () => page.click("#views [data-kind=diff]")), "right", /review/, 200);
     has(await middle(page, "review-out", () => page.keyboard.press("Escape")), "right", /old\(review\)/, 150); assert.deepEqual(await wide(), before, "the page is as before");
     has(await middle(page, "list-out", () => page.click("#hide")), "left", /old\(side\)/, 150); assert.equal((await wide())[0], 0); assert.equal(await page.evaluate(() => document.activeElement?.className), "ico show");
     has(await middle(page, "list-in", () => page.click(".top .show")), "left", /side/, 200); assert.deepEqual(await wide(), before);
     for (let n = 0; n < 6; n++) await page.keyboard.press("Control+b"); await sleep(500); assert.deepEqual(await wide(), before, "pressed six times: as before");
-    await page.click("#views [data-kind=diff]"); await sleep(250); none((await middle(page, "review-other", () => page.click("#views [data-kind=page]"))).filter((m) => m.name === "right"), "another content does not slide");
+    await page.click("#views [data-kind=diff]"); await sleep(250); none((await middle(page, "review-other", () => page.click("#views [data-kind=pull], #views [data-kind=side]"))).filter((m) => m.name === "right"), "another content does not slide");
     await done();
   },
   async "pages on a phone"() {

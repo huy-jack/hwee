@@ -79,6 +79,18 @@ export const items = (): Item[] => [
 export const meter = { model: "claude-opus-5-6", context: 42.4, cost: 1.234, fiveHour: { used: 61, resets: "2026-12-23T12:00:00Z" }, sevenDay: { used: 96, resets: "2026-12-27T12:00:00Z" } };
 export const work = [{ id: "w1", kind: "agent", title: "Looks for the cause", detail: "12 steps", background: true }, { id: "w2", kind: "command", title: "npm run dev", detail: "", background: true }];
 export const todos = [{ id: "1", title: "Read the code", status: "completed" }, { id: "2", title: "Change the total", status: "in_progress" }, { id: "3", title: "Run the tests", status: "pending" }];
+/** What a session made, for the right sidebar. */
+export const results = {
+  done: [{ id: "d1", kind: "command", title: "npm test", state: "good", note: "", at: NOW - 2 * MIN }, { id: "d2", kind: "agent", title: "Look for the cause of the wrong total in the basket", state: "good", note: "", at: NOW - 9 * MIN }, { id: "d3", kind: "command", title: "npm run lint", state: "bad", note: "exit code 1", at: NOW - 25 * MIN }, { id: "d4", kind: "command", title: "npm run dev", state: "end", note: "stopped", at: NOW - 3 * HOUR }, { id: "d5", kind: "workflow", title: "Review", state: "good", note: "", at: NOW - 4 * HOUR }, { id: "d6", kind: "command", title: "npm ci", state: "good", note: "", at: NOW - 5 * HOUR }],
+  shots: Array.from({ length: 4 }, (_, i) => ({ key: `${900 - i * 100}-0`, at: NOW - (i + 1) * 8 * MIN })),
+  links: [{ url: "https://example.com/guide/checkout", text: "The guide", at: NOW - 6 * MIN }, { url: "https://www.example.com/a-long-address/that/does-not-fit/on-one-line-of-the-list?with=words", text: "", at: NOW - HOUR }],
+  files: [{ path: `${REPO}/docs/plan.md`, at: NOW - HOUR }],
+};
+export const outputs: Record<string, object> = {
+  d1: { title: "npm test", kind: "command", text: `${"ok a test\n".repeat(80)}\n12 tests, all pass\n`, cut: true, markdown: false },
+  d2: { title: "Look for the cause", kind: "agent", text: "## Found it\n\nThe price of the **second** row is added twice. See `src/total.ts`.", cut: false, markdown: true },
+  w2: { title: "npm run dev", kind: "command", text: "Ready on port 5195\n", cut: false, markdown: false },
+};
 export const bash = { requestId: "p1", tool: "Bash", input: { command: "rm -r dist\nnpm run build", description: "Build again from nothing" }, always: ["Bash(npm run build:*)"] };
 export const edit = { requestId: "p2", tool: "Edit", input: { file_path: `${REPO}/src/total.ts` }, diff: "-a\n+b\n c", always: [] };
 export const tool = { requestId: "p3", tool: "mcp__mail__send", input: { to: "a", text: "b" }, always: [] };

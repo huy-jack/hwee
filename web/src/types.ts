@@ -11,6 +11,7 @@ export type { Catalog, Halted, McpServer, Meter, Pending, Work } from "../../src
 export type { ScreenEvent, Tab, Touch } from "../../src/browser.ts";
 export type { Doc, Match } from "../../src/extras.ts";
 export type { FolderLook } from "../../src/folders.ts";
+export type { Done, Output, Results } from "../../src/results.ts";
 export type { Change, Check, FileDiff, Folder, Pr, PrFile, Scope } from "../../src/work.ts";
 export type { Health, Leftover, Point, Used } from "../../src/health.ts";
 export type { TokenUse, Tokens, Use } from "../../src/tokens.ts";

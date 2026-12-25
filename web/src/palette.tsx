@@ -14,6 +14,7 @@ import { go, openNew, route } from "./route.ts";
 import { savedPanel } from "./saved.tsx";
 import { serverPanel } from "./server.tsx";
 import { keysPanel, openPick, pickOf } from "./shortcuts.tsx";
+import { toggleSide } from "./side.tsx";
 import { get, isOpen, isPinned, place, prNumbers } from "./state.ts";
 import { closeDialog, openDialog, Soft } from "./ui.tsx";
 
@@ -33,7 +34,7 @@ function hereEntries(): Entry[] {
   if (!v || !s) return [];
   const full = s.control === "full";
   return [s.status === "busy" && full && here("stop", "Stop what Claude does now", () => $("#act .stop")?.click(), "interrupt cancel"), here("diff", "Changes", () => changesPanel(), "diff files review"), prNumbers(v).length > 0 && here("pull", "Pull requests", prsPanel, "pr github checks"), here("read", "Markdown files", () => docsPanel(), "docs"),
-    here("tasks", "Tasks", tasksPanel), full && here("gauge", "Context", contextPanel, "tokens compact clear"), full && here("plug", "MCP servers", mcpPanel), here("search", "Search this conversation", searchPanel, "find"), boxes.session && here("history", "Earlier prompts", promptsPanel),
+    here("panel", get().review?.kind === "side" ? "Hide the details" : "Show the details", toggleSide, "right sidebar panel finished screenshots links results"), here("tasks", "Tasks", tasksPanel), full && here("gauge", "Context", contextPanel, "tokens compact clear"), full && here("plug", "MCP servers", mcpPanel), here("search", "Search this conversation", searchPanel, "find"), boxes.session && here("history", "Earlier prompts", promptsPanel),
     here("copy", "Copy conversation", copyPanel, "fork branch"), here("pin", isPinned(s.id) ? "Unpin" : "Pin to the top", () => void setPin(s, !isPinned(s.id))), full && here("pencil", "Rename", renameDialog), full && here("close", "Close session", askClose)].filter((x) => x !== false && x !== null);
 }
 /** The choices under the message box on the screen. */

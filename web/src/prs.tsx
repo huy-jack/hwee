@@ -19,7 +19,7 @@ type MarkKind = Check["state"] | "off";
 export const checksOf = (p: Pr) => { const n = (k: Check["state"]) => p.checks.filter((c) => c.state === k).length; return { bad: n("bad"), wait: n("wait"), good: n("good"), skip: n("skip"), mark: n("bad") ? "bad" : n("wait") ? "wait" : "good" } as const; };
 export const Mark = ({ kind }: { kind: MarkKind }) => <i className={`mark ${kind}`}><Icon name={{ good: "yes", bad: "no", wait: "wait", skip: "skip", off: "eye" }[kind]} /></i>;
 const StateMark = ({ p }: { p: Pr }) => <i className={`mark is-${p.state}`}><Icon name={p.state === "merged" ? "merge" : "pull"} /></i>;
-const Outside = (props: React.ComponentProps<"a">) => <a target="_blank" rel="noopener noreferrer" {...props} />;
+export const Outside = (props: React.ComponentProps<"a">) => <a target="_blank" rel="noopener noreferrer" {...props} />;
 
 type Tab = "talk" | "commits" | "checks" | "files";
 type Loaded = { key: number; prs: Pr[]; more: number };

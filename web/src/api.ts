@@ -90,10 +90,10 @@ export async function loadSaved(p: Profile) {
 export const exists = (path: string) => call<{ found: boolean | null }>(`/api/exists?cwd=~&name=${encodeURIComponent(path)}`).then((r) => r.found !== false, () => true);
 
 /** `sum` is the number on the button. Null: nothing changed. */
-export async function readChanges(v: View): Promise<{ folders: Folder[]; sum: View["sum"] }> {
+export async function readChanges(v: View): Promise<{ folders: Folder[]; sum: View["sum"]; branch: string }> {
   const { folders } = await call<{ folders: Folder[] }>(`/api/sessions/${v.id}/changes?profile=${v.session!.profile}`);
   const f = folders.find((x) => x.branchFiles.length || x.mine.length), own = !f?.branchFiles.length, files = f ? (own ? f.mine : f.branchFiles) : [], add = (k: "plus" | "minus") => files.reduce((n, x) => n + x[k], 0);
-  return { folders, sum: f ? { files: files.length + (own ? f.mineMore : f.more), plus: add("plus"), minus: add("minus") } : null };
+  return { folders, branch: folders.find((x) => x.path === v.session!.cwd)?.branch ?? "", sum: f ? { files: files.length + (own ? f.mineMore : f.more), plus: add("plus"), minus: add("minus") } : null };
 }
 
 /* ---------- photos and files ---------- */

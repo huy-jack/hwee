@@ -2,7 +2,8 @@ import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type React
 import { copyText } from "./api.ts";
 import { Icon } from "./icons.tsx";
 import { isNear, leaveReview, placeList, toBottom } from "./layout.tsx";
-import { $, dialog, type Options } from "./lib.ts";
+import { $, dialog, KEY, type Options } from "./lib.ts";
+import { sidePanel } from "./side.tsx";
 import { get, newKey, setNow, set, useApp } from "./state.ts";
 
 /* ---------- windows: one at a time ---------- */
@@ -28,19 +29,21 @@ export function Dialog() {
 export function confirmDialog(title: string, text: string, action: string, fn: () => unknown) {
   openDialog(<><h3>{title}</h3><p>{text}</p><div className="actions"><button className="btn" onClick={closeDialog}>Cancel</button><button className="btn primary" onClick={() => { closeDialog(); fn(); }}>{action}</button></div></>);
 }
-type PanelOptions = { /** Set for what can open beside the conversation. */ kind?: "diff" | "pull" | "page" | "web"; /** With the lines of a file: wide, and its own head stays on top. */ doc?: boolean };
+type PanelOptions = { /** Set for what can open beside the conversation. "side" is the narrow right sidebar. */ kind?: "side" | "diff" | "pull" | "page" | "web" | "out" | "shots" | "links"; /** It opens by itself. */ auto?: boolean; /** With the lines of a file: wide, and its own head stays on top. */ doc?: boolean };
 /** On a wide screen, files and pull requests open beside the conversation, so the message box stays usable. Gives the element with the content. */
-export function panel(title: string, content: ReactNode, { kind, doc = false }: PanelOptions = {}): HTMLElement {
+export function panel(title: string, content: ReactNode, { kind, doc = false, auto }: PanelOptions = {}): HTMLElement {
   const body = <div className={doc ? "panel doc" : "panel"} tabIndex={-1}>{content}</div>;
   if (kind && get().view && matchMedia("(min-width: 1100px)").matches) {
-    const near = isNear();
-    dialog().close(); document.body.classList.add("reviewing");
-    setNow({ dialog: null, review: { key: newKey(), kind, body: <><div className="panelhead"><h3>{title}</h3><button className="ico" type="button" aria-label="Close" title="Close (Esc)" onClick={() => leaveReview()}><Icon name="close" /></button></div>{body}</> } });
+    const near = isNear(), was = get().review, side = kind === "side", back = side ? undefined : was?.kind === "side" ? document.activeElement?.closest<HTMLElement>("#review [data-go]")?.dataset.go ?? "" : was?.back;
+    dialog().close(); document.body.classList.toggle("reviewing", !side); document.body.classList.toggle("sided", side);
+    setNow({ dialog: null, review: { key: newKey(), kind, back, still: was ? was.still : auto, body: <><div className="panelhead"><h3>{title}</h3><button className="ico" type="button" aria-label={back === undefined ? "Close" : "Back to the details"} title={side ? `Close (${KEY}.)` : back === undefined ? "Close (Esc)" : "Back to the details (Esc)"} onClick={() => leaveReview()}><Icon name={back === undefined ? "close" : "shrink"} /></button></div>{body}</> } });
     placeList();
     if (near) toBottom(true);
     return $("#review .panel")!;
   }
-  openDialog(<><div className="panelhead"><h3>{title}</h3><button className="ico" type="button" aria-label="Close" title="Close (Esc)" onClick={closeDialog}><Icon name="close" /></button></div>{body}</>);
+  // On a phone the sidebar is a window, and what you open from it takes its place.
+  const from = kind !== "side" && dialog().open && Boolean($("#dialog :is([data-side], .toside)"));
+  openDialog(<><div className="panelhead">{from && <button className="ico toside" type="button" aria-label="Back to the details" onClick={() => sidePanel()}><Icon name="back" /></button>}<h3>{title}</h3><button className="ico" type="button" aria-label="Close" title="Close (Esc)" onClick={closeDialog}><Icon name="close" /></button></div>{body}</>);
   const node = $("#dialog .panel")!;
   node.focus(); // else the browser marks the Close button, and the arrow keys do not scroll
   return node;

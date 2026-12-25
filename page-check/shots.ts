@@ -1,5 +1,5 @@
 /**
- * Draws the pictures of the README: `npm run shots` writes them in docs/. The page is the real one, the sessions are made up.
+ * Draws the pictures of the README: `npm run shots` writes them in docs/, or in the folder of --out. The page is the real one, the sessions are made up.
  * After a change that shows, run it again and commit the pictures.
  */
 import { mkdirSync } from "node:fs";
@@ -10,7 +10,7 @@ import type { Item } from "../src/transcript.ts";
 import * as data from "./data.ts";
 import { Fixture } from "./fixture.ts";
 
-const ROOT = join(import.meta.dirname, ".."), OUT = join(ROOT, "docs"), files = readPage(ROOT), MIN = 60_000, REPO = "/home/me/dev/shop";
+const ROOT = join(import.meta.dirname, ".."), OUT = process.argv.find((a) => a.startsWith("--out="))?.slice(6) ?? join(ROOT, "docs"), files = readPage(ROOT), MIN = 60_000, REPO = "/home/me/dev/shop";
 const id = (n: number) => data.id(n), row = (n: number, minutes: number, title: string, more: object) => ({ id: id(n), profile: "acme", title, cwd: REPO, control: "full", status: "idle", updatedAt: data.NOW - minutes * MIN, answeredAt: 0, line: "", prs: [], ...more });
 const sessions = () => [
   row(1, 1, "Fix the rounding in the checkout total", { status: "needs-you", ask: { requestId: "r1", tool: "Bash", text: "npm test -- --run checkout", whole: true, more: 0 } }),

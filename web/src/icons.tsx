@@ -1,6 +1,6 @@
 import {
   ArrowDown, ArrowUp, ArrowUpLeft, Ban, Bell, Bookmark, BookOpen, Bot, ChartNoAxesColumnIncreasing, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleDot, CircleQuestionMark, CircleX, Clock, Copy, Download, Ellipsis, ExternalLink, Eye,
-  FileDiff, FileText, Folder, Gauge, GitBranch, GitMerge, GitPullRequestArrow, Globe, History, House, Image, Keyboard, List, ChartColumn, ListChecks, LogIn, Maximize, MessageSquare, Mic, PanelLeft, Pencil, Trash2, Pin, Play, Plug, Plus, Reply, RotateCw, Search, Settings, Shield, Sparkle,
+  FileDiff, FileText, Folder, Gauge, GitBranch, GitMerge, GitPullRequestArrow, Globe, History, House, Image, Keyboard, List, ChartColumn, ListChecks, LogIn, Maximize, MessageSquare, Mic, Minimize2, PanelLeft, PanelRight, Pencil, Trash2, Pin, Play, Plug, Plus, Reply, RotateCw, Search, Settings, Shield, Sparkle,
   Square, SquareArrowRight, SquareDot, SquareMinus, SquarePlus, Terminal, TriangleAlert, Wrench, X, Zap, ZoomIn, ZoomOut, type LucideIcon,
 } from "lucide-react";
 
@@ -11,7 +11,7 @@ const ICONS: Record<string, LucideIcon> = {
   pull: GitPullRequestArrow, merge: GitMerge, branch: GitBranch, yes: CircleCheck, no: CircleX, wait: Clock, skip: Ban, eye: Eye,
   todo: Circle, doing: CircleDot, check: Check, tasks: ListChecks,
   run: Terminal, web: Globe, agent: Bot, ask: CircleQuestionMark, tool: Wrench, plug: Plug, gauge: Gauge, tokens: ChartColumn, history: History, alert: TriangleAlert,
-  home: House, side: PanelLeft, gear: Settings, bell: Bell, pin: Pin, search: Search, install: Download, out: ExternalLink, copy: Copy, save: Bookmark, pencil: Pencil, trash: Trash2, reload: RotateCw, reply: Reply, take: LogIn, note: MessageSquare, play: Play, stop: Square, close: X, plus: Plus, zoom: ZoomIn, zoomout: ZoomOut, fit: Maximize, dots: Ellipsis,
+  home: House, side: PanelLeft, panel: PanelRight, gear: Settings, bell: Bell, pin: Pin, search: Search, install: Download, out: ExternalLink, copy: Copy, save: Bookmark, pencil: Pencil, trash: Trash2, reload: RotateCw, reply: Reply, take: LogIn, note: MessageSquare, play: Play, stop: Square, close: X, shrink: Minimize2, plus: Plus, zoom: ZoomIn, zoomout: ZoomOut, fit: Maximize, dots: Ellipsis,
   mic: Mic, keyboard: Keyboard, up: ArrowUp, use: ArrowUpLeft, godown: ArrowDown, down: ChevronDown, right: ChevronRight, back: ChevronLeft,
 };
 /** Lucide has only outlines. These are filled in `public/app.css`: a result must be clear at 16 px, and a stop sign is a solid square. */
