@@ -11,6 +11,7 @@ export const labelOf = (options: Options, value: string) => options.find(([v]) =
 export const store = {
   get(k: string, d: string) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* private window */ } },
+  drop(k: string) { try { localStorage.removeItem(k); } catch { /* private window */ } },
 };
 
 export const $ = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNode = document) => root.querySelector<T>(s);

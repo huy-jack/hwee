@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { showScreen, touchScreen, withBrowsers } from "./src/browser.ts";
 import { clearLogins, closeBrowser, closeQuiet, sweepUnused } from "./src/tidy.ts";
-import { earlier } from "./src/earlier.ts";
+import { earlier, promptAt } from "./src/earlier.ts";
 import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
 import { lookFolder } from "./src/folders.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
@@ -78,10 +78,10 @@ function cookieToken(req: IncomingMessage): string {
 /** Every open page, to end them when their login ends. */
 const pages = new Set<ServerResponse>();
 /** What the session service answers. The rest is answered here, so it also works while that service restarts. */
-const THERE = new Set("stream pending context mcp message takeback run stopshell stopwork takeover stop end continue leave copy interrupt close mode model effort rename answer".split(" "));
+const THERE = new Set("stream pending context mcp message takeback run stopshell stopwork takeover stop end continue leave copy edit interrupt close mode model effort rename answer".split(" "));
 
 /** These can start a new Claude Code process. */
-const STARTS = new Set(["message", "run", "copy"]);
+const STARTS = new Set(["message", "run", "copy", "edit"]);
 /** 428 asks you first, and "anyway" is your yes. 503 is a no: with almost no memory left, one more process can end the others. */
 async function admit(url: URL, id?: string): Promise<void> {
   const { answer, text } = admission(health(), settings().guard, url.searchParams.has("anyway"));
@@ -99,7 +99,7 @@ function admitVoice(): Voice {
 async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   const match = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(\w+)$/);
   if (match ? THERE.has(match[2]) : url.pathname === "/api/catalog" || (url.pathname === "/api/sessions" && req.method === "POST")) {
-    if (req.method === "POST" && (!match || STARTS.has(match[2]))) await admit(url, match?.[2] === "copy" ? undefined : match?.[1]);
+    if (req.method === "POST" && (!match || STARTS.has(match[2]))) await admit(url, match?.[2] === "copy" || match?.[2] === "edit" ? undefined : match?.[1]);
     if (match?.[2] === "stream") { pages.add(res); res.on("close", () => pages.delete(res)); }
     return forward(req, res);
   }
@@ -208,6 +208,13 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       const shot = path ? await readShot(path, url.searchParams.get("key") ?? "") : null;
       if (!shot) throw new HttpError(404, "This screenshot is not in the conversation any more.");
       res.writeHead(200, { "content-type": shot.type, "content-length": shot.data.length, "cache-control": "private, max-age=86400" }).end(shot.data); // a conversation only grows, so one place keeps its picture
+      return;
+    }
+    if (what === "photo") { // of your own message. `of`: how many it had, because messages that Claude read together are saved as one
+      const n = Number(url.searchParams.get("n")), photos = path ? (await promptAt(path, url.searchParams.get("uuid") || "-"))?.photos ?? [] : [], photo = photos.length === Number(url.searchParams.get("of")) ? photos[n] : undefined;
+      if (!photo) throw new HttpError(404, "A photo of this message is not there any more.");
+      const data = Buffer.from(photo.data, "base64");
+      res.writeHead(200, { "content-type": photo.type, "content-length": data.length, "cache-control": "no-store" }).end(data);
       return;
     }
     if (what === "output") {

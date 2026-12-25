@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, stat, type FileHandle } from "node:fs/promises";
+import { pictureOf, type Picture } from "./transcript.ts";
 
 /* What a conversation made: work that ended, screenshots, links and Markdown files. All of it is in the saved file, so it is also there for a session that is closed or runs in another program. */
 export type DoneKind = "command" | "agent" | "workflow" | "monitor";
@@ -12,7 +13,6 @@ export type Output = { title: string; kind: DoneKind; text: string; /** The star
 
 /** The place of one line in the file, in bytes: big parts are read again only when you open them. */
 type Ref = { at: number; size: number };
-type Picture = { type: string; data: string };
 type Book = {
   next: number;
   done: Map<string, Done & { ref: Ref; file: string }>;
@@ -24,8 +24,6 @@ type Book = {
 };
 const STEP = 4_000_000, NEWLINE = 10, MAX_LIST = 200, MAX_BOOKS = 30;
 export const MAX_OUTPUT = 200_000;
-/** No SVG: it can hold a script. */
-const PICTURE = /^image\/(png|jpeg|gif|webp)$/;
 /** Only lines with one of these are parsed. A screenshot makes a line of 1 MB, so most of the file is only looked through. */
 const WORDS = ['"origin":{"kind":"task-notification"', '"origin":{"kind":"peer"', '"commandMode":"task-notification"', '"backgroundTaskId"', '"run_in_background":true', '"type":"image"', '"name":"Write"', "http://", "https://"].map((w) => Buffer.from(w));
 const TYPE = /^(user|assistant|attachment)$/;
@@ -41,7 +39,7 @@ const isOutput = (path: string, id: string) => /^[\w-]+$/.test(id) && !path.incl
 
 function pictures(line: any): Picture[] {
   const content = line.message?.content;
-  return (Array.isArray(content) ? content : []).flatMap((b: any) => (b?.type === "tool_result" && Array.isArray(b.content) ? b.content : [])).flatMap((b: any): Picture[] => (b?.type === "image" && b.source?.type === "base64" && PICTURE.test(b.source.media_type) && typeof b.source.data === "string" ? [{ type: b.source.media_type, data: b.source.data }] : []));
+  return (Array.isArray(content) ? content : []).flatMap((b: any) => (b?.type === "tool_result" && Array.isArray(b.content) ? b.content : [])).flatMap(pictureOf);
 }
 
 /** Web pages that Claude names in its answer. Not those in a code block: they are part of a command or of a file. */

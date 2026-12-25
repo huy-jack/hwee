@@ -5,7 +5,7 @@ import { dirOf, type Profile } from "./profile.ts";
 /** Claude Code writes this line itself when a turn ends without an answer. */
 export const FILLER = "No response requested.";
 export type Item =
-  | { kind: "user"; text: string; uuid?: string; queued?: boolean; /** Small previews, as data URLs. */ photos?: string[]; at?: number }
+  | { kind: "user"; text: string; uuid?: string; queued?: boolean; /** Claude read it while it worked, or together with another one: nothing can start right before it. */ mid?: boolean; /** Small previews, as data URLs. */ photos?: string[]; at?: number }
   | { kind: "shell"; id: string; command: string; output: string; running?: boolean; failed?: boolean }
   | { kind: "text"; text: string; /** Where a copy of the conversation can end. */ uuid?: string; /** When it was written. */ at?: number }
   | { kind: "tool"; id: string; name: string; summary: string; detail: string; diff?: string }
@@ -63,6 +63,10 @@ function blockText(content: unknown): string {
   return content.map((b) => (b?.type === "text" ? b.text : b?.type === "image" ? "[image]" : "")).filter(Boolean).join("\n");
 }
 
+export type Picture = { type: string; data: string };
+/** One part of a message, when it is a picture. No SVG: it can hold a script. */
+export const pictureOf = (b: any): Picture[] => (b?.type === "image" && b.source?.type === "base64" && /^image\/(png|jpeg|gif|webp)$/.test(b.source.media_type) && typeof b.source.data === "string" ? [{ type: b.source.media_type, data: b.source.data }] : []);
+
 /** A command you ran with "!". The terminal saves the command and its output as two lines, this app as one. */
 function shellItem(text: string): Item | null {
   const part = (tag: string) => text.match(new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`))?.[1];
@@ -79,7 +83,7 @@ export function toItems(line: any): Item[] {
   if (!line || line.isSidechain || line.isMeta || line.parent_tool_use_id) return [];
   if (line.type === "system" && line.subtype === "compact_boundary") return [{ kind: "note", text: "Older messages were summarized here." }];
   if (line.isCompactSummary) return [];
-  if (line.type === "attachment") return sentMeanwhile(line.attachment) ? toItems({ type: "user", timestamp: line.timestamp, message: { content: line.attachment.prompt } }) : [];
+  if (line.type === "attachment") return sentMeanwhile(line.attachment) ? toItems({ type: "user", timestamp: line.timestamp, uuid: line.attachment.source_uuid, mid: true, message: { content: line.attachment.prompt } }) : [];
   const content = line.message?.content, time = Date.parse(line.timestamp), at = time ? { at: time } : {};
   if (line.type === "assistant" && Array.isArray(content)) {
     return content.flatMap((b: any): Item[] => {
@@ -92,11 +96,12 @@ export function toItems(line: any): Item[] {
     });
   }
   if (line.type === "user") {
+    const own = { ...(typeof line.uuid === "string" ? { uuid: line.uuid } : {}), ...(line.mid === true ? { mid: true } : {}), ...at };
     const shell = shellItem(typeof content === "string" ? content : blockText(content));
     if (shell && /^\s*<bash-/.test(typeof content === "string" ? content : blockText(content))) return [shell];
     if (typeof content === "string") {
       const text = humanText(content);
-      return text ? [{ kind: "user", text: cut(text, MAX_OWN), ...at }] : [];
+      return text ? [{ kind: "user", text: cut(text, MAX_OWN), ...own }] : [];
     }
     if (!Array.isArray(content)) return [];
     const results = content
@@ -104,7 +109,7 @@ export function toItems(line: any): Item[] {
       .map((b: any): Item => ({ kind: "result", id: b.tool_use_id, text: cut(blockText(b.content), MAX_TOOL), error: b.is_error === true }));
     const text = humanText(blockText(content.filter((b: any) => b.type !== "tool_result")));
     if (/^\[Request interrupted by user/.test(text)) return [...results, { kind: "note", text: "Stopped." }];
-    return text ? [...results, { kind: "user", text: cut(text, MAX_OWN), ...at }] : results;
+    return text ? [...results, { kind: "user", text: cut(text, MAX_OWN), ...own }] : results;
   }
   return [];
 }

@@ -5,17 +5,18 @@ import { AskCard, HaltedCard } from "./asks.tsx";
 import { attempt, call, outgoing } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { EffortPick, MessageBox, ModelPick, ModePick, useModels } from "./compose.tsx";
+import { draftOf, Editing, savedEdit, sendEdit, type Sent } from "./edit.tsx";
 import { Icon } from "./icons.tsx";
 import { isNear, toBottom } from "./layout.tsx";
 import { modelName, store } from "./lib.ts";
 import { contextPanel } from "./panels.tsx";
-import { giveBack, type Sent } from "./prompt.tsx";
+import { giveBack } from "./prompt.tsx";
 import { get, isCurrent, setView, toast, useApp, useView } from "./state.ts";
 import type { Meter } from "./types.ts";
 
 /** Under the conversation: what waits for you, then the message box. */
 export function Foot() {
-  const v = get().view!, [open, setOpen] = useState(() => Boolean(store.get(`draft:${v.id}`, "")));
+  const v = get().view!, [open, setOpen] = useState(() => Boolean(store.get(draftOf(v.id), "")));
   const halted = useView((v) => v.halted), pending = useView((v) => v.pending), control = useView((v) => v.session?.control), also = useApp((x) => x.sessions.find((s) => s.id === v.id)?.also);
   const place = (yes: boolean) => { if (yes === open) return; const near = isNear(); flushSync(() => setOpen(yes)); if (near) toBottom(); };
   return <div id="foot" className={open ? "open" : undefined}>
@@ -34,13 +35,14 @@ function TakeOver() {
 
 /** `full`: Claude runs here. Else the session is stopped, and your message starts it again. */
 function Message({ place, full }: { place: (open: boolean) => void; full: boolean }) {
-  const v = get().view!, draft = `draft:${v.id}`, form = useRef<HTMLSpanElement>(null);
-  const cwd = useView((v) => v.session!.cwd), busy = useView((v) => v.session!.status) === "busy" && full, modelNow = useView((v) => v.meter?.model), hint = useView((v) => (full && v.session!.status === "idle" ? v.suggestion : ""));
+  const v = get().view!, form = useRef<HTMLSpanElement>(null);
+  const cwd = useView((v) => v.session!.cwd), busy = useView((v) => v.session!.status) === "busy" && full, modelNow = useView((v) => v.meter?.model), hint = useView((v) => (full && v.session!.status === "idle" && !v.edit ? v.suggestion : "")), edit = useView((v) => v.edit);
   const mode = useChoice("mode"), model = useChoice("model"), effort = useChoice("effort"), models = useModels(model.value, full ? cwd : null); // asking for them starts Claude Code
   const pickMode = (m: string) => { store.set("mode", m); if (full) void mode.pick(m); else setView({ mode: m }); };
   const submit = () => attempt(form.current!.querySelector<HTMLButtonElement>("[type=submit]"), async () => {
-    const { profile } = get(), sent = v.files;
-    await call(`/api/sessions/${v.id}/message`, { profile, mode: mode.value, ...outgoing(boxes.session!.text.value, sent) });
+    const { profile } = get(), sent = v.files, message = { profile, mode: mode.value, ...outgoing(boxes.session!.text.value, sent) };
+    if (edit) return sendEdit(v, edit, message);
+    await call(`/api/sessions/${v.id}/message`, message);
     sent.length = 0;
     if (!isCurrent(v)) return;
     setView({ suggestion: "" }); boxes.session?.clear(); toBottom();
@@ -49,10 +51,10 @@ function Message({ place, full }: { place: (open: boolean) => void; full: boolea
   const stop = (e: React.MouseEvent<HTMLButtonElement>) => attempt(e.currentTarget, async () => {
     const { back = [] } = await call<{ /** Not there from an older session service, which goes on through an update. */ back?: Sent[] }>(`/api/sessions/${v.id}/interrupt`, { back: true });
     giveBack(v, back);
-    if (back.length) toast(back.length > 1 ? "Stopped. Your waiting messages are back in the message box." : "Stopped. Your waiting message is back in the message box.");
+    if (back.length) toast(`Stopped. Your waiting ${back.length > 1 ? "messages are" : "message is"} back in the message box${savedEdit(v.id) ? " after this edit" : ""}.`);
   });
-  return <MessageBox name="session" first={store.get(draft, "")} placeholder={!full ? "Continue this session" : busy ? "Write the next message" : "Message Claude"} hint={hint} label="Message, / for commands, @ for files, ! for a shell command" where={() => [cwd]} files={v.files} fit={`${busy} ${full} ${cwd}`} saved
-    onText={(text) => store.set(draft, text)} onFocus={() => place(true)} shrink={() => { if (boxes.session?.isEmpty()) place(false); }} submit={submit}
+  return <>{edit && <Editing uuid={edit} />}<MessageBox name="session" first={store.get(draftOf(v.id), "")} placeholder={!full ? "Continue this session" : busy ? "Write the next message" : "Message Claude"} hint={hint} label="Message, / for commands, @ for files, ! for a shell command" where={() => [cwd]} files={v.files} fit={`${busy} ${full} ${cwd} ${edit}`} saved
+    onText={(text) => store.set(draftOf(v.id), text)} onFocus={() => place(true)} shrink={() => { if (boxes.session?.isEmpty()) place(false); }} submit={submit}
     mode={{ ...mode, pick: pickMode }} earlier={async () => (await call<{ prompts: string[] }>(`/api/sessions/${v.id}/prompts?profile=${get().profile}`)).prompts}
     picks={<>
       {full && <ModelPick {...model} models={models} usual={modelName(modelNow) || undefined} />}
@@ -61,9 +63,9 @@ function Message({ place, full }: { place: (open: boolean) => void; full: boolea
     </>}
     act={(shell) => <span ref={form} id="act" className="act">
       {busy && <button className="send stop" type="button" aria-label="Stop" title="Stop (Ctrl C)" onClick={stop}><Icon name="stop" /></button>}
-      <Send label={shell ? "Run" : busy ? "Queue" : "Send"} shell={shell} />
+      <Send label={shell ? "Run" : busy && !edit ? "Queue" : "Send"} shell={shell} />
     </span>}
-    below={<Stats />} />;
+    below={<Stats />} /></>;
 }
 const Send = ({ label, shell }: { label: string; shell: boolean }) => <button className={shell ? "send run" : "send"} type="submit" aria-label={label} title={label}>{shell ? "Run" : <Icon name="up" />}</button>;
 /** Shows your new choice at once, locked until Claude Code has it. The old one comes back when that fails. */

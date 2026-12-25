@@ -7,7 +7,7 @@ import type { Item } from "./types.ts";
 /* The conversation as data. An item from the server becomes a block, or changes one. A block never changes in place: a changed one is a new object, so React draws only that one again. */
 export type Tool = { id: string; kind: StepKind; name: string; label: string; path: string; detail: string; diff?: string; failed: boolean; results: string[] };
 type Of<K extends string, T> = { key: number; kind: K } & T;
-export type UserBlock = Of<"user", { text: string; files: { name: string; path: string }[]; photos: string[]; uuid?: string; queued: boolean; at?: number }>;
+export type UserBlock = Of<"user", { text: string; files: { name: string; path: string }[]; photos: string[]; uuid?: string; queued: boolean; /** Nothing can start right before it. */ mid?: boolean; at?: number }>;
 export type TextBlock = Of<"text", { page: Rendered; at?: number }>;
 export type ShellBlock = Of<"shell", { id: string; command: string; /** Null: nothing to show yet. */ output: string | null; failed: boolean }>;
 export type StepsBlock = Of<"steps", { tools: Tool[]; /** Claude is still on the last step. */ live: boolean }>;
@@ -47,7 +47,7 @@ export function joinEarlier(older: Log, log: Log): Log {
   return { ...log, blocks, runs: [...older.runs, ...log.runs], points: [...points, ...log.points.map((p, i) => (cut && i === 0 ? { ...p, you: older.you } : p))] };
 }
 export const shellEnded = (log: Log, id: string, output: string, failed: boolean) => endShell(log, log.blocks.find((b) => b.kind === "shell" && b.id === id)?.key ?? 0, output, failed);
-export const delivered = (log: Log, uuid: string): Log => ({ ...log, blocks: changeBlock(log, "user", (b) => b.uuid === uuid, (b) => ({ ...b, queued: false })) });
+export const delivered = (log: Log, uuid: string, mid?: boolean): Log => ({ ...log, blocks: changeBlock(log, "user", (b) => b.uuid === uuid, (b) => ({ ...b, queued: false, mid: mid || b.mid })) });
 export const changeRun = (log: Log, code: Code, patch: Partial<Run>): Log => ({ ...log, runs: log.runs.map((r) => (r.code === code ? { ...r, ...patch } : r)) });
 
 /** Your text, and the files that you added to it: the message names their paths. */
@@ -68,7 +68,7 @@ export function addItem(log: Log, i: Item): Log {
   switch (i.kind) {
     case "user": {
       const { text, files } = apart(i.text);
-      return { ...put(log, { key, kind: "user", text, files, photos: i.photos ?? [], uuid: i.uuid, queued: Boolean(i.queued), at: i.at }), you: text || namesOf(files), turn: log.turn + 1 };
+      return { ...put(log, { key, kind: "user", text, files, photos: i.photos ?? [], uuid: i.uuid, queued: Boolean(i.queued), mid: i.mid, at: i.at }), you: text || namesOf(files), turn: log.turn + 1 };
     }
     case "text": {
       const page = render(i.text), next = put(log, { key, kind: "text", page, at: i.at });

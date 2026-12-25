@@ -1,5 +1,6 @@
 import { call, readChanges, refreshList } from "./api.ts";
 import { boxes } from "./boxes.ts";
+import { filesFor, goOnEditing, savedEdit } from "./edit.tsx";
 import { isNear, keepPlace, toBottom, toFirstNew } from "./layout.tsx";
 import { dialog, fine, isLogin, store } from "./lib.ts";
 import { addItem, delivered, emptyLog, endSteps, joinEarlier, shellEnded, without } from "./log.ts";
@@ -62,10 +63,10 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
       const next = settle(goesOn ? goesOn.log : e.items.reduce(addItem, emptyLog()), e.session.status), fresh = firstNew(next.blocks, v.readTo)?.key;
       setNow(withView({
         firstNew: fresh ?? (goesOn ? v.firstNew : 0),
-        ...(goesOn ? {} : { visit: newKey(), past: null }), lost: false, mode: e.mode ?? v.mode, model: e.model ?? "default", effort: e.effort ?? "", halted: e.halted ?? null, pending: e.pending, partial: e.partial, work: e.work, todos: e.todos, meter: e.meter ?? null, suggestion: e.suggestion ?? "",
+        ...(goesOn ? {} : { visit: newKey(), past: null }), lost: false, edits: e.edits === true, mode: e.mode ?? v.mode, model: e.model ?? "default", effort: e.effort ?? "", halted: e.halted ?? null, pending: e.pending, partial: e.partial, work: e.work, todos: e.todos, meter: e.meter ?? null, suggestion: e.suggestion ?? "",
         log: next,
       }));
-      if (!had) focusBox();
+      if (!had) { focusBox(); goOnEditing(); }
       offerSide(v); // before the place in the conversation is set, because it makes the lines shorter
       if (!goesOn) { if (fresh) toFirstNew(); else toBottom(true); void findPast(e.items); }
       saw(e.items);
@@ -84,7 +85,7 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
       setView({ session, halted: e.halted ?? null, log: settle(log, e.status), ...(e.mode ? { mode: e.mode, model: e.model, effort: e.effort } : {}) });
       return void refreshList();
     }
-    case "delivered": return setView({ log: delivered(log, e.uuid) });
+    case "delivered": return setView({ log: delivered(log, e.uuid, e.mid) });
     case "takenback": known = known.filter((i) => i.kind !== "user" || i.uuid !== e.uuid); return setView({ log: without(log, e.uuid) });
     case "moved": return location.replace(`#/s/${get().profile}/${e.id}`);
     case "closed": connect(); return void refreshList();
@@ -116,7 +117,7 @@ function goOn(log: View["log"], items: Item[]) {
   if (at < 0 || there < 0 || !rest.every((r, n) => same(r, items[there + 1 + n]))) return null;
   for (const i of items) {
     if (i.kind === "shell" && i.id && !i.running) log = shellEnded(log, i.id, i.output, Boolean(i.failed));
-    if (i.kind === "user" && i.uuid && !i.queued) log = delivered(log, i.uuid);
+    if (i.kind === "user" && i.uuid && !i.queued) log = delivered(log, i.uuid, i.mid);
   }
   const fresh = items.slice(there + 1 + rest.length);
   return { log: fresh.reduce(addItem, log), fresh };
@@ -169,5 +170,5 @@ function warnUsage() {
 }
 export const say = (text: string) => { const { view, profile } = get(); return call(`/api/sessions/${view!.id}/message`, { profile, mode: view!.mode, text }); };
 export function openView(id: string): Partial<ReturnType<typeof get>> {
-  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, branch: "", prs: null, results: undefined, remarks: savedRemarks(id), files: [] } };
+  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, branch: "", prs: null, results: undefined, remarks: savedRemarks(id), files: filesFor(id), edit: savedEdit(id), edits: false } };
 }

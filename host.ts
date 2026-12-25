@@ -7,6 +7,7 @@ import { endHolder } from "./src/holder.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { catalog, dropMoves, isUnused, live, LiveSession, moves, type LiveEvent, type Photo } from "./src/live.ts";
 import { prepareGroups } from "./src/contain.ts";
+import { promptAt } from "./src/earlier.ts";
 import type { Open } from "./src/link.ts";
 import { EFFORTS, MODES, type Mode } from "./src/modes.ts";
 import { sessionPart } from "./src/part.ts";
@@ -100,6 +101,29 @@ async function copyOf(profile: Profile, id: string, upTo: string, mode: Mode): P
   return new LiveSession({ profile, cwd: folderOf(session.cwd), title: `Copy: ${session.title.slice(0, 90)}`, mode, copy: { of: id, upTo }, history: [...items.slice(0, end + 1), { kind: "note", text: "This is a copy. The first conversation stays as it is. Files on the computer are the same for both." }] });
 }
 
+/**
+ * A new conversation from right before one of your messages, which now has another text. The first one closes, and stays as it is in the list.
+ * Files on the computer do not go back. Nothing changes before the new one runs: until then your text and the first one are safe.
+ */
+async function editOf(profile: Profile, id: string, uuid: string, mode: Mode, { text, photos }: { text: string; photos: Photo[] }): Promise<{ session: Session; back: { text: string; photos: Photo[] }[] }> {
+  if (!/^[\w-]{1,100}$/.test(uuid)) throw new HttpError(400, "Say which message you edit.");
+  const { session } = await locate(profile, id), owned = live.get(id), said = owned?.items.find((i) => i.kind === "user" && i.uuid === uuid);
+  if (session.control !== "full" && session.control !== "resume") throw new HttpError(409, "This session is open in another program. Take it over, or close it there.");
+  if (said?.kind === "user" && said.queued) throw new HttpError(409, "Claude has not read this message yet.");
+  const path = await findTranscript(profile, id), at = path ? await promptAt(path, uuid, 400) : null;
+  if (at?.mid || (said?.kind === "user" && said.mid)) throw new HttpError(409, "Claude read this message during its work, or together with another one. So nothing can start right before it. Edit the message before it.");
+  if (!at) throw new HttpError(404, "This message is not in the saved conversation.");
+  const title = at.parent ? `Edit: ${session.title.replace(/^((Edit|Copy): )+/, "").slice(0, 90)}` : titleOf(text);
+  const next = new LiveSession({
+    profile, cwd: folderOf(session.cwd), title, mode, ...(at.parent ? { copy: { of: id, upTo: at.parent } } : {}), model: owned && owned.model !== "default" ? owned.model : undefined, effort: EFFORTS.find((e) => e === owned?.effort),
+    history: [...at.before, { kind: "note", text: "You edited your message here. The conversation from before is in the list. Files on the computer stay as they are." }],
+  });
+  try { await next.ready(); } catch (e) { next.close(); throw new HttpError(502, `The new session did not start, so nothing changed here: ${(e as Error).message}`); }
+  const back = owned ? await owned.giveUp() : [];
+  next.say(text, photos);
+  return { session: next.summary(), back };
+}
+
 async function stopBackground(profile: Profile, id: string): Promise<void> {
   const { session, jobId, path } = await locate(profile, id);
   if (session.control !== "background" || !jobId) throw new HttpError(409, "Only a background session can be stopped from here.");
@@ -140,7 +164,7 @@ async function stream(req: IncomingMessage, res: ServerResponse, profile: Profil
   const owned = live.get(id);
   if (owned) {
     open();
-    send({ type: "snapshot", session: owned.summary(), mode: owned.mode, model: owned.model, effort: owned.effort, halted: owned.halted, items: owned.items.slice(-400), partial: owned.partial, pending: owned.pending, init: owned.init, work: owned.workNow, todos: owned.todos, meter: owned.meter, suggestion: owned.suggestion });
+    send({ type: "snapshot", edits: true, session: owned.summary(), mode: owned.mode, model: owned.model, effort: owned.effort, halted: owned.halted, items: owned.items.slice(-400), partial: owned.partial, pending: owned.pending, init: owned.init, work: owned.workNow, todos: owned.todos, meter: owned.meter, suggestion: owned.suggestion });
     unsubscribe = owned.subscribe((e: LiveEvent) => { send(e); if (e.type === "closed") res.end(); });
   } else {
     const { session, path } = await locate(profile, id, 3_000);
@@ -148,7 +172,7 @@ async function stream(req: IncomingMessage, res: ServerResponse, profile: Profil
     let todos = await readTodos(profile, id);
     if (stopped) return;
     open();
-    send({ type: "snapshot", session, items: tail.items, partial: "", pending: [], work: [], todos });
+    send({ type: "snapshot", edits: true, session, items: tail.items, partial: "", pending: [], work: [], todos });
     let next = tail.next;
     let known = `${session.control}/${session.status}`;
     let working = false;
@@ -199,7 +223,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
   }
   if (req.method !== "POST") throw new HttpError(404, "Not found.");
   if (!req.headers["content-type"]?.startsWith("application/json")) throw new HttpError(415, "Send JSON.");
-  const body = await readBody(req, url.pathname === "/api/sessions" || match?.[2] === "message" ? MAX_PHOTOS * (MAX_PHOTO + 61_000) + 500_000 : undefined);
+  const body = await readBody(req, url.pathname === "/api/sessions" || match?.[2] === "message" || match?.[2] === "edit" ? MAX_PHOTOS * (MAX_PHOTO + 61_000) + 500_000 : undefined);
 
   if (url.pathname === "/moved") { dropMoves(body.n); return json(res, 200, {}); }
   if (url.pathname === "/hold") {
@@ -275,6 +299,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     }
     case "leave": needOwned().leaveIt(); return json(res, 200, {});
     case "copy": return json(res, 201, (await copyOf(parseProfile(body.profile), id, String(body.upTo), parseMode(body.mode))).summary());
+    case "edit": return json(res, 201, await editOf(parseProfile(body.profile), id, String(body.uuid), parseMode(body.mode), parseMessage(body)));
     case "interrupt": {
       if (body.back === true) return json(res, 200, { back: await needOwned().stop() });
       if (body.waits !== undefined && !needOwned().isWaiting(parseText(body.waits))) throw new HttpError(409, "Claude has read this message already.");

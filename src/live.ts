@@ -40,7 +40,7 @@ export type LiveEvent =
   | { type: "delta"; text: string }
   | { type: "pending"; pending: Pending[] }
   | { type: "status"; status: Session["status"]; mode: Mode; model: string; effort: string; title: string; cwd: string; halted: Halted }
-  | { type: "delivered"; uuid: string } | { type: "takenback"; uuid: string }
+  | { type: "delivered"; uuid: string; mid?: boolean } | { type: "takenback"; uuid: string }
   | { type: "work"; work: Work[] }
   | { type: "todos"; todos: Todo[] }
   | { type: "meter"; meter: Meter }
@@ -190,6 +190,8 @@ export class LiveSession {
   #held: { uuid: string; go: () => void }[] = [];
   /** What Claude has not read yet, with its photos: you can take it back until then. */
   #queued = new Map<string, Photo[]>();
+  /** This turn: the message of yours that started it, and if Claude has answered something. */
+  #turn = { uuid: "", said: false };
   /** Claude Code ended its last turn and did not start another one. */
   #over = true;
   #waiting = new Map<string, { pending: Pending; toolUseId: string; rules: PermissionUpdate[]; settle: (r: PermissionResult) => void }>();
@@ -487,6 +489,12 @@ export class LiveSession {
     if (end.status === "rejected" && !texts.length) throw end.reason; // else you would lose the texts
     return texts;
   }
+  /** Another session takes over from here. Gives what Claude has not read, then closes. */
+  async giveUp(): Promise<{ text: string; photos: Photo[] }[]> {
+    const texts = () => this.saved().unsent.map((text) => ({ text, photos: [] })), back = this.halted ? texts() : this.status === "idle" ? [] : await this.stop().catch(texts);
+    this.close();
+    return back;
+  }
   async stopWork(id: string): Promise<boolean> {
     if (!this.work.some((w) => w.id === id)) return false;
     await this.#query.stopTask(id);
@@ -567,15 +575,13 @@ export class LiveSession {
             this.#emit({ type: "delta", text: m.event.delta.text });
           }
         } else if (m.type === "assistant") {
-          if (!m.parent_tool_use_id) { this.partial = ""; this.#over = false; this.#setBusy(true); }
+          if (!m.parent_tool_use_id) { this.partial = ""; this.#over = false; this.#turn.said = true; this.#setBusy(true); }
           if (Date.now() - this.#meterAt > 10_000) void this.#readMeter(); // a turn can take an hour
           toItems(m).forEach((i) => this.#push(i));
         } else if (m.type === "user") {
           if ("isReplay" in m) this.#over = false;
           if ("isReplay" in m && m.uuid && this.#queued.delete(m.uuid)) {
-            const item = this.items.find((i) => i.kind === "user" && i.uuid === m.uuid);
-            if (item?.kind === "user") item.queued = false;
-            this.#emit({ type: "delivered", uuid: m.uuid });
+            this.#delivered(m.uuid);
           }
           const results = toItems(m).filter((i) => i.kind === "result");
           results.forEach((i) => this.#push(i));
@@ -590,6 +596,7 @@ export class LiveSession {
           else if (m.is_error) this.#push({ kind: "note", text: m.result });
           this.#setWork(this.work.filter((w) => w.background));
           this.#over = true;
+          this.#turn = { uuid: "", said: false };
           this.#setBusy(this.#queued.size > 0);
           void this.#readMeter();
         }
@@ -606,6 +613,18 @@ export class LiveSession {
       live.delete(this.id);
       this.#emit({ type: "closed" });
     }
+  }
+
+  /** Claude has read it. What waited together is saved as one message, and what came during the work belongs to the turn before it: neither has a place of its own in the conversation. */
+  #delivered(uuid: string): void {
+    const { uuid: first, said } = this.#turn, tell = (uuid: string, mid: boolean) => {
+      const item = this.items.find((i) => i.kind === "user" && i.uuid === uuid);
+      if (item?.kind === "user") Object.assign(item, { queued: false }, mid ? { mid } : {});
+      this.#emit({ type: "delivered", uuid, ...(mid ? { mid } : {}) });
+    };
+    if (first && !said) tell(first, true);
+    if (!first && !said) this.#turn.uuid = uuid;
+    tell(uuid, Boolean(first) || said);
   }
 
   /** /clear starts a new conversation file. The old one stays in the list as a stopped session. */

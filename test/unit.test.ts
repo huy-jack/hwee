@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { claudeEnv, gitTop, HOME, sessionEnv, wrongFolder } from "../src/profile.ts";
 import { endHolder, isHolder, isOver, nameHolder, parseStat } from "../src/holder.ts";
 import { describe, runningToSession } from "../src/sessions.ts";
-import { earlier } from "../src/earlier.ts";
+import { earlier, promptAt } from "../src/earlier.ts";
 import { tokenUse } from "../src/tokens.ts";
 import { readDoc } from "../src/extras.ts";
 import { toMcpServer } from "../src/live.ts";
@@ -54,10 +54,10 @@ test("history hides injected text and keeps what the person typed", () => {
 
 test("a message that Claude read in the middle of its work is in the history, the search and your earlier prompts", async () => {
   const line = (attachment: object, more = {}) => ({ type: "attachment", timestamp: "2026-12-24T10:00:00.000Z", attachment: { type: "queued_command", commandMode: "prompt", ...attachment }, ...more }), at = Date.parse("2026-12-24T10:00:00Z");
-  const mine = [{ kind: "user", text: "Also the footer", at }];
+  const mine = [{ kind: "user", text: "Also the footer", mid: true, at }];
   assert.deepEqual(toItems(line({ prompt: "Also the footer" })), mine); // sent from this app
   assert.deepEqual(toItems(line({ prompt: "Also the footer", origin: { kind: "human" } })), mine); // typed in a terminal
-  assert.deepEqual(toItems(line({ prompt: [{ type: "text", text: "Like this" }, { type: "image", source: {} }] })), [{ kind: "user", text: "Like this\n[image]", at }]);
+  assert.deepEqual(toItems(line({ prompt: [{ type: "text", text: "Like this" }, { type: "image", source: {} }] })), [{ kind: "user", text: "Like this\n[image]", mid: true, at }]);
   const hidden = [line({ prompt: "Hidden footer", isMeta: true, origin: { kind: "peer" } }), line({ prompt: "Hidden footer", origin: { kind: "peer" } }), line({ prompt: "<task-notification>footer</task-notification>", commandMode: "task-notification" }), line({ prompt: "Hidden footer" }, { isSidechain: true }), { type: "attachment", attachment: { type: "hook_success", content: "footer" } }];
   assert.deepEqual(hidden.flatMap(toItems), []);
   const path = join(mkdtempSync(join(tmpdir(), "dash-")), "s.jsonl");
@@ -114,6 +114,30 @@ test("earlier messages come in pages, each once and in order", async () => {
   assert.equal(await earlier(path, "not-there"), null);
   assert.equal(await earlier(path, "at:7"), null); // not the start of a line
   assert.equal(await earlier(path, "at:999999999"), null);
+});
+
+test("a message of yours: what it follows, its photos, and what comes before it", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "dash-")), "s.jsonl"), image = (data: string, media_type = "image/png") => ({ type: "image", source: { type: "base64", media_type, data } });
+  const lines = [
+    { type: "attachment", uuid: "hook", parentUuid: null, attachment: { type: "hook_success" } },
+    { type: "user", uuid: "u1", parentUuid: "hook", message: { content: "One" } },
+    { type: "assistant", uuid: "a1", parentUuid: "u1", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "echo u2" } }] } },
+    { type: "user", uuid: "r1", parentUuid: "a1", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "u2" }] } },
+    { type: "attachment", uuid: "q1", parentUuid: "r1", attachment: { type: "queued_command", commandMode: "prompt", source_uuid: "m1", prompt: [{ type: "text", text: "Also this" }, image("AAAA", "image/jpeg")] } },
+    { type: "assistant", uuid: "a2", parentUuid: "q1", message: { content: [{ type: "text", text: "Done, see u2." }] } },
+    { type: "user", uuid: "u2", parentUuid: "a2", message: { content: [{ type: "text", text: "Two" }, image("BBBB"), image("PHN2Zz4=", "image/svg+xml")] } },
+    { type: "assistant", uuid: "a3", parentUuid: "u2", message: { content: [{ type: "text", text: "Yes." }] } },
+  ];
+  writeFileSync(path, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const two = await promptAt(path, "u2", 400);
+  assert.deepEqual(two, { mid: false, parent: "a2", photos: [{ type: "image/png", data: "BBBB" }], before: lines.slice(0, 6).flatMap(toItems) });
+  assert.deepEqual((await promptAt(path, "u2", 2))!.before.map((i) => i.kind), ["user", "text"]);
+  assert.deepEqual(await promptAt(path, "u2"), { ...two, before: [] }); // only its photos are asked
+  assert.equal((await promptAt(path, "u1", 400))!.parent, null); // only a hook ran before it: this is the start
+  const mid = await promptAt(path, "m1", 400);
+  assert.equal(mid!.mid, true); assert.deepEqual(mid!.photos, [{ type: "image/jpeg", data: "AAAA" }]);
+  assert.deepEqual(toItems(lines[4]), [{ kind: "user", text: "Also this\n[image]", uuid: "m1", mid: true }]);
+  for (const no of ["r1", "a2", "q1", "nothing"]) assert.equal(await promptAt(path, no, 400), null); // not a message of yours
 });
 
 test("an edit shows only the changed lines as changed", () => {

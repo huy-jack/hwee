@@ -2,6 +2,7 @@ import { connect } from "./live.ts";
 import { refreshList } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { canEnd, endSession } from "./actions.tsx";
+import { cancelEdit } from "./edit.tsx";
 import { isListHidden, leaveReview, showList } from "./layout.tsx";
 import { $, command, dialog, isLogin } from "./lib.ts";
 import { answerOrReply, closeReply } from "./list.tsx";
@@ -44,6 +45,7 @@ addEventListener("keydown", (e) => {
     if ([boxes.session, boxes.reply, boxes.home].some((box) => box?.hush())) return done();
     if ($(".menu:not([hidden])") || search || at.closest(".remark")) return;
     if (reply) { done(); closeReply(); }
+    else if (view?.edit && !(get().review && get().review!.kind !== "side")) { done(); cancelEdit(); }
     else if (get().review && get().review!.kind !== "side") { done(); leaveReview(); } // the narrow sidebar is a part of the page, so Esc does not stop at it
     else if (view) { done(); location.hash = "#/"; }
     else if (setPage) { done(); location.hash = lastPage; }

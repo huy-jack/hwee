@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { attachment, attempt, getCatalog, isPhoto, MAX_PHOTOS } from "./api.ts";
-import { boxes, type Box } from "./boxes.ts";
+import { boxes, type Box, type Later } from "./boxes.ts";
 import { Icon } from "./icons.tsx";
 import { EFFORTS, fine, labelOf, SHORT_MODES, store, type Options } from "./lib.ts";
 import { Says, usePainter, Words } from "./painter.tsx";
@@ -62,16 +62,17 @@ export function MessageBox({ name, first, placeholder, hint, label, where, files
   };
   const grow = () => { const t = text.current!; t.style.height = "auto"; t.style.height = `${t.scrollHeight + 2}px`; painter.draw(); };
   const redraw = () => { if (text.current) flushSync(() => setFilesTurn(newKey())); };
-  const take = (list: File[]) => void Promise.all(list.map((file) => attempt(null, async () => {
-    if (isPhoto(file) && files.filter((f) => f.photo).length >= MAX_PHOTOS) throw new Error(`Send at most ${MAX_PHOTOS} photos at once.`);
-    const f: Attached = { id: newKey(), name: file.name || "photo", busy: true, photo: isPhoto(file) }, drop = () => { if (files.includes(f)) files.splice(files.indexOf(f), 1); };
+  const take = (list: File[]) => void bring(list.map((f) => ({ name: f.name || "photo", photo: isPhoto(f), file: async () => f })));
+  const bring = (list: Later[]) => Promise.all(list.map(({ name, photo, file }) => attempt(null, async () => {
+    if (photo && files.filter((f) => f.photo).length >= MAX_PHOTOS) throw new Error(`Send at most ${MAX_PHOTOS} photos at once.`);
+    const f: Attached = { id: newKey(), name, busy: true, photo }, drop = () => { if (files.includes(f)) files.splice(files.indexOf(f), 1); };
     files.push(f); redraw();
-    try { Object.assign(f, await attachment(file), { busy: false }); f.photo = Boolean(f.data); } catch (e) { drop(); throw e; } finally { redraw(); }
+    try { Object.assign(f, await attachment(await file()), { busy: false }); f.photo = Boolean(f.data); } catch (e) { drop(); throw e; } finally { redraw(); }
   })));
 
   const own = useRef<Box>(null);
   useLayoutEffect(() => { text.current!.value = first; }, []);
-  useLayoutEffect(() => { own.current = { text: text.current!, take, changed, redraw, grow, shrink, hold, hush: voice.drop, isEmpty: () => !text.current!.value && !files.length, isBusy: () => files.length > 0, clear: () => { askMoved(); /* a second press of the keys that sent it must not answer a request */ files.length = 0; text.current!.value = ""; onText(""); flushSync(() => { setValue(""); setFilesTurn(newKey()); }); } }; boxes[name] = own.current; });
+  useLayoutEffect(() => { own.current = { text: text.current!, take, bring, changed, redraw, grow, shrink, hold, hush: voice.drop, isEmpty: () => !text.current!.value && !files.length, isBusy: () => files.length > 0, clear: () => { askMoved(); /* a second press of the keys that sent it must not answer a request */ files.length = 0; text.current!.value = ""; onText(""); flushSync(() => { setValue(""); setFilesTurn(newKey()); }); } }; boxes[name] = own.current; });
   useLayoutEffect(() => () => { if (boxes[name] === own.current) boxes[name] = null; }, [name]);
   useLayoutEffect(grow, [value, filesTurn, fit, talking]);
 

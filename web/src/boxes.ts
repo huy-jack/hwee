@@ -1,7 +1,9 @@
 /** The message boxes on the page, for code outside them: the keys, pasted files, and buttons that write in a box. */
+export type Later = { name: string; photo: boolean; file: () => Promise<File> };
 export type Box = {
   text: HTMLTextAreaElement;
   take: (files: File[]) => void;
+  /** The same for files that still have to load: each one shows at once, and the message waits for it. */ bring: (files: Later[]) => Promise<unknown>;
   /** Call it after you wrote in `text`. */ changed: () => void;
   isEmpty: () => boolean;
   /** Files are in it. */ isBusy: () => boolean;

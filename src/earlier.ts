@@ -1,5 +1,5 @@
 import { open, type FileHandle } from "node:fs/promises";
-import { parseLines, toItems, type Item } from "./transcript.ts";
+import { parseLines, pictureOf, toItems, type Item, type Picture } from "./transcript.ts";
 
 const STEP = 4_000_000, NEWLINE = 10;
 async function readAt(file: FileHandle, from: number, to: number): Promise<Buffer> {
@@ -71,4 +71,35 @@ async function resultsAfter(file: FileHandle, from: number, size: number, items:
   if (!waits.size || from >= size) return [];
   const text = (await readAt(file, from, Math.min(size, from + STEP))).toString("utf8");
   return parseLines(text).flatMap(toItems).filter((i) => i.kind === "result" && waits.has(i.id));
+}
+
+export type Prompt = {
+  /** Claude read it while it worked, so it is a part of the turn before it. */ mid: boolean;
+  /** The entry that it follows. Null: the conversation starts with it. */ parent: string | null;
+  photos: Picture[]; /** What the page shows before it: at most `wanted` items. */ before: Item[];
+};
+/** One message of yours in the saved conversation. Null: it is not there. */
+export async function promptAt(path: string, uuid: string, wanted = 0): Promise<Prompt | null> {
+  const file = await open(path);
+  try {
+    let found: Prompt | null = null, talk = false, count = 0;
+    const pages: Item[][] = [];
+    for await (const { line } of linesBack(file, (await file.stat()).size)) {
+      if (!found) {
+        if (!line.includes(uuid)) continue;
+        const [l] = parseLines(line.toString("utf8")), mid = l?.type === "attachment";
+        if (!(mid ? l.attachment?.source_uuid === uuid : l?.type === "user" && l.uuid === uuid) || !toItems(l).some((i) => i.kind === "user")) continue;
+        const content = mid ? l.attachment.prompt : l.message.content;
+        found = { mid, parent: typeof l.parentUuid === "string" ? l.parentUuid : null, photos: (Array.isArray(content) ? content : []).flatMap(pictureOf), before: [] };
+        if (!wanted || !found.parent) return found;
+        continue;
+      }
+      const [l] = parseLines(line.toString("utf8")), items = l ? toItems(l) : [];
+      talk ||= l?.type === "user" || l?.type === "assistant";
+      if (items.length) pages.push(items);
+      if ((count += items.length) >= wanted) break;
+    }
+    if (!found) return null;
+    return { ...found, parent: talk ? found.parent : null, before: pages.reverse().flat().slice(-wanted) }; // before the first message there are only notes of Claude Code itself, which a new conversation gets too
+  } finally { await file.close(); }
 }

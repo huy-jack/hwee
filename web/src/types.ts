@@ -22,5 +22,5 @@ export type { Detail, LoginCheck, ShownProfile } from "../../src/profiles.ts";
 export type { Settings, StartWith } from "../../src/settings.ts";
 
 /** The first message of a stream: all there is until now. The last six are there only when the session is open in the dashboard. */
-type Snapshot = { type: "snapshot"; session: Session; items: Item[]; partial: string; pending: Pending[]; work: Work[]; todos: Todo[]; mode?: string; model?: string; effort?: string; halted?: Halted; meter?: Meter; suggestion?: string };
+type Snapshot = { type: "snapshot"; /** Not there from an older session service. */ edits?: true; session: Session; items: Item[]; partial: string; pending: Pending[]; work: Work[]; todos: Todo[]; mode?: string; model?: string; effort?: string; halted?: Halted; meter?: Meter; suggestion?: string };
 export type StreamEvent = Snapshot | LiveEvent;
