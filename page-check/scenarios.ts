@@ -348,7 +348,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.go(session(ID.idle)); await at(box); await left(true, "empty message box");
     await t.go(session(ID.idle)); await at(box); await t.page.keyboard.type("Hi"); await left(false, "text in the box"); await t.key("ArrowLeft", "ArrowLeft"); await left(false, "text, cursor at its start");
     await t.page.locator(box).fill(""); await t.key("Control+ArrowLeft"); t.check(inside(), "Ctrl+Left stays"); await t.key("Shift+ArrowLeft"); t.check(inside(), "Shift+Left stays");
-    await t.page.locator("#foot input[type=file]").setInputFiles([{ name: "a.pdf", mimeType: "application/pdf", buffer: Buffer.from("x") }]); await t.settle(); await at(box); await left(false, "a file in the box");
+    await t.page.locator("#foot input[type=file]").setInputFiles([{ name: "a.pdf", mimeType: "application/pdf", buffer: Buffer.from("x") }]); await t.settle(); await at(box); await left(false, "a file in the box"); await t.click("#foot .photos button"); await at(box); await left(true, "you took the file out");
     await t.go(session(ID.idle)); await at('#foot select[aria-label="Permission mode"]'); await left(false, "a choice under the box"); await at("#side > .sep"); await left(false, "the line between two panels");
     await at("#topaction button"); await t.key("Enter"); await left(false, "a window is open"); await shut(t); await left(true, "after the window closed");
     await t.go(session(ID.bash)); t.fx.send(ID.bash, { type: "pending", pending: [data.question] }); await t.settle(); await at("#foot .ask input[type=radio]"); await left(false, "the options of a question"); await at("#foot .ask input:not([type=radio], [type=checkbox])"); await left(false, "your own answer");
