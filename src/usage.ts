@@ -3,8 +3,9 @@ import { usage, type Leftover, type Stack } from "./health.ts";
 import { openMemory, openSessions } from "./link.ts";
 import { full } from "./paths.ts";
 import { profileIds, type Profile } from "./profile.ts";
-import { isOwnFolder, listRunning, runningToSession, type Running, type Session } from "./sessions.ts";
+import { runningToSession, type Running, type Session } from "./sessions.ts";
 import { findTranscript } from "./transcript.ts";
+import { isOwnFolder, listYours } from "./yours.ts";
 
 /** One Claude Code process and the memory it uses. `session` is null for one that no list knows, as a spare of the background service. */
 export type User = { pid: number; mb: number; /** 0 is no limit, or not known. */ limitGb: number; where: string; age: number; /** Seconds without work, when that is known. */ idle: number | null; /** Hwee runs it to use the connections of Claude. */ own?: true; session: Pick<Session, "id" | "profile" | "title" | "control" | "status" | "held"> | null };
@@ -20,7 +21,7 @@ export async function whoUses(): Promise<Users> {
   const attempt = <T,>(what: Promise<T>, name: string) => what.catch((e: Error) => { errors.push(`${name}: ${e.message.split("\n")[0]}`); return null; });
   const [found, open, memory, ...running] = await Promise.all([
     attempt(usage(), "Could not measure the memory"), attempt(openSessions(), "Sessions open here"), attempt(openMemory(), "Memory of the sessions open here"),
-    ...profileIds().map((p) => attempt(listRunning(p).then((all) => Promise.all(all.map(async (r) => ({ pid: r.pid, at: await savedAt(p, r), session: runningToSession(p, r) })))), "Other sessions")),
+    ...profileIds().map((p) => attempt(listYours(p).then((all) => Promise.all(all.map(async (r) => ({ pid: r.pid, at: await savedAt(p, r), session: runningToSession(p, r) })))), "Other sessions")),
   ]);
   const short = ({ id, profile, title, control, status, held }: Session) => ({ id, profile, title, control, status, held });
   for (const r of running.flatMap((all) => all ?? [])) if (r.pid) { known.set(r.pid, short(r.session)); quiet.set(r.pid, r.session.status === "idle" ? since(r.at) : 0); }

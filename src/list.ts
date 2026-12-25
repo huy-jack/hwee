@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { isOver, OTHER } from "./holder.ts";
 import { dirOf, type Profile } from "./profile.ts";
 import { prLink, unique, type PrLink } from "./prlinks.ts";
-import { listRunning, runningToSession, saved, type Session } from "./sessions.ts";
+import { runningToSession, saved, type Session } from "./sessions.ts";
 import { findTranscript, statusLine } from "./transcript.ts";
 import { trace } from "./work.ts";
+import { listYours } from "./yours.ts";
 
 type Job = { line: string; at: number; links: PrLink[] };
 const jobFiles = new Map<string, { mtime: number; ids: string[]; job: Job }>();
@@ -80,7 +81,7 @@ export async function listAll(profile: Profile, owned: Session[], pinned: string
   const add = (s: Session) => { if (!seen.has(s.id)) seen.set(s.id, s); };
   try {
     // The list can be 3 seconds old: a program that you just closed from here is still in it.
-    const listed = await listRunning(profile), over = await Promise.all(listed.map((r) => (r.held ? isOver(r.held.pid) : false))), running = listed.filter((_, i) => !over[i]);
+    const listed = await listYours(profile), over = await Promise.all(listed.map((r) => (r.held ? isOver(r.held.pid) : false))), running = listed.filter((_, i) => !over[i]);
     // The processes of this dashboard are in that list too, as "another program".
     for (const r of running) { const s = seen.get(r.sessionId); if (s && r.held && r.held.app !== OTHER) s.also = r.held; }
     (await Promise.all(running.map(async (r) => runningToSession(profile, r, await now(r.sessionId))))).forEach(add);

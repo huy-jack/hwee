@@ -22,8 +22,8 @@ mkdirSync(join(config, "projects", "-hwee"), { recursive: true }); writeFileSync
 writeFileSync(join(dir, "list.json"), JSON.stringify([...list, { sessionId: "background", cwd: own, kind: "background", startedAt: 1 }]));
 writeFileSync(join(dir, "bin"), `#!/bin/sh\ncat "${join(dir, "list.json")}"\n`); chmodSync(join(dir, "bin"), 0o755);
 process.env.DASHBOARD_CLAUDE_BIN = join(dir, "bin");
-const { listRunning } = await import("../src/sessions.ts");
+const { listYours } = await import("../src/yours.ts");
 
 test("the Claude Code that Hwee runs for itself is no session of yours, and all that you opened is", async () => {
-  assert.deepEqual((await listRunning("test")).map((s) => s.sessionId), [SAVED, "your terminal in the same folder", "another program", "a folder inside", "background"]);
+  assert.deepEqual((await listYours("test")).map((s) => s.sessionId), [SAVED, "your terminal in the same folder", "another program", "a folder inside", "background"]);
 });

@@ -1,10 +1,9 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, existsSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
-import { holderOf, OTHER, type Holder } from "./holder.ts";
-import { DIR } from "./paths.ts";
+import { holderOf, type Holder } from "./holder.ts";
 import { claudeEnv, dirOf, HOME, nameOf, profileIds, type Profile } from "./profile.ts";
 import { FILLER, findTranscript, parseLines, statusLine } from "./transcript.ts";
 
@@ -68,19 +67,9 @@ export async function claude(profile: Profile, args: string[]): Promise<string> 
   return stdout;
 }
 
-/** The folder where Hwee runs its own Claude Code, the one that lends its connections (connect.ts). A program names its folder without links. */
-export const isOwnFolder = (cwd: string): boolean => { try { return cwd === DIR || cwd === realpathSync(DIR); } catch { return false; } };
-
-/** Hwee's own never saves a conversation. One that is saved always stays in the list: hidden, it would look stopped, and you could open it a second time. */
-const isOwn = async (s: Running) => s.held?.app === OTHER && isOwnFolder(s.cwd) && !(await Promise.all(profileIds().map((p) => findTranscript(p, s.sessionId)))).some(Boolean);
-
-/** Without the ones that are no conversation of yours: those of claude-mem, and Hwee's own. */
 async function agents(profile: Profile): Promise<Running[]> {
   const all = (JSON.parse(await claude(profile, ["agents", "--json"])) as Running[]).filter((s) => s.sessionId && !s.cwd.includes("/.claude-mem/"));
-  return (await Promise.all(all.map(async (one): Promise<Running[]> => {
-    const s: Running = { ...one, on: profile, ...(one.kind !== "background" && one.pid ? { held: await holderOf(profile, one.pid) } : {}) };
-    return (await isOwn(s)) ? [] : [s];
-  }))).flat();
+  return Promise.all(all.map(async (s) => ({ ...s, on: profile, ...(s.kind !== "background" && s.pid ? { held: await holderOf(profile, s.pid) } : {}) })));
 }
 
 const cache = new Map<Profile, { at: number; value: Promise<Running[]> }>();
