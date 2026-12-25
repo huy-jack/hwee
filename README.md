@@ -38,6 +38,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **Answer from the list** | Allow a command, choose an option or approve a plan, without opening the session |
 | **Read the changes** | Every changed file beside the conversation. Click a line to comment, and Claude gets your comments as one message |
 | **Follow pull requests** | Checks, reviews and conversation, with the login of `gh` |
+| **Change your mind** | A message that waits can go now, be edited or be cancelled. Stop gives back what waits. Copy, use again or save what you wrote |
 | **Talk instead of typing** | Hold a key or a button, speak, release. The words are made on your own computer |
 | **Run a command** | Commands in an answer have a Run button. The ones known as risky ask first |
 | **See diagrams** | A diagram in an answer is a picture. Zoom in, copy it or save it |

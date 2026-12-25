@@ -13,6 +13,8 @@ export type Item =
   | { kind: "note"; text: string };
 
 const MAX_TEXT = 20_000;
+/** You copy your own text and send it again, so it stays whole. The longest message that the page can send. */
+const MAX_OWN = 500_000;
 const MAX_TOOL = 4_000;
 const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}\n… (${s.length - max} more characters)` : s);
 
@@ -94,7 +96,7 @@ export function toItems(line: any): Item[] {
     if (shell && /^\s*<bash-/.test(typeof content === "string" ? content : blockText(content))) return [shell];
     if (typeof content === "string") {
       const text = humanText(content);
-      return text ? [{ kind: "user", text: cut(text, MAX_TEXT), ...at }] : [];
+      return text ? [{ kind: "user", text: cut(text, MAX_OWN), ...at }] : [];
     }
     if (!Array.isArray(content)) return [];
     const results = content
@@ -102,7 +104,7 @@ export function toItems(line: any): Item[] {
       .map((b: any): Item => ({ kind: "result", id: b.tool_use_id, text: cut(blockText(b.content), MAX_TOOL), error: b.is_error === true }));
     const text = humanText(blockText(content.filter((b: any) => b.type !== "tool_result")));
     if (/^\[Request interrupted by user/.test(text)) return [...results, { kind: "note", text: "Stopped." }];
-    return text ? [...results, { kind: "user", text: cut(text, MAX_TEXT), ...at }] : results;
+    return text ? [...results, { kind: "user", text: cut(text, MAX_OWN), ...at }] : results;
   }
   return [];
 }

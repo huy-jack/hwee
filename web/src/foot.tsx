@@ -9,6 +9,7 @@ import { Icon } from "./icons.tsx";
 import { isNear, toBottom } from "./layout.tsx";
 import { modelName, store } from "./lib.ts";
 import { contextPanel } from "./panels.tsx";
+import { giveBack, type Sent } from "./prompt.tsx";
 import { get, isCurrent, setView, toast, useApp, useView } from "./state.ts";
 import type { Meter } from "./types.ts";
 
@@ -44,6 +45,12 @@ function Message({ place, full }: { place: (open: boolean) => void; full: boolea
     if (!isCurrent(v)) return;
     setView({ suggestion: "" }); boxes.session?.clear(); toBottom();
   });
+  /** Stop means stop: what waits does not start after it. It comes back, so you can change it or send it again. */
+  const stop = (e: React.MouseEvent<HTMLButtonElement>) => attempt(e.currentTarget, async () => {
+    const { back = [] } = await call<{ /** Not there from an older session service, which goes on through an update. */ back?: Sent[] }>(`/api/sessions/${v.id}/interrupt`, { back: true });
+    giveBack(v, back);
+    if (back.length) toast(back.length > 1 ? "Stopped. Your waiting messages are back in the message box." : "Stopped. Your waiting message is back in the message box.");
+  });
   return <MessageBox name="session" first={store.get(draft, "")} placeholder={!full ? "Continue this session" : busy ? "Write the next message" : "Message Claude"} hint={hint} label="Message, / for commands, @ for files, ! for a shell command" where={() => [cwd]} files={v.files} fit={`${busy} ${full} ${cwd}`} saved
     onText={(text) => store.set(draft, text)} onFocus={() => place(true)} shrink={() => { if (boxes.session?.isEmpty()) place(false); }} submit={submit}
     mode={{ ...mode, pick: pickMode }} earlier={async () => (await call<{ prompts: string[] }>(`/api/sessions/${v.id}/prompts?profile=${get().profile}`)).prompts}
@@ -53,7 +60,7 @@ function Message({ place, full }: { place: (open: boolean) => void; full: boolea
       {full && <EffortPick {...effort} first="Effort" fixed />}
     </>}
     act={(shell) => <span ref={form} id="act" className="act">
-      {busy && <button className="send stop" type="button" aria-label="Stop" title="Stop (Ctrl C)" onClick={(e) => attempt(e.currentTarget, () => call(`/api/sessions/${v.id}/interrupt`, {}))}><Icon name="stop" /></button>}
+      {busy && <button className="send stop" type="button" aria-label="Stop" title="Stop (Ctrl C)" onClick={stop}><Icon name="stop" /></button>}
       <Send label={shell ? "Run" : busy ? "Queue" : "Send"} shell={shell} />
     </span>}
     below={<Stats />} />;

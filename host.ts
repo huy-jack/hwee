@@ -275,7 +275,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     }
     case "leave": needOwned().leaveIt(); return json(res, 200, {});
     case "copy": return json(res, 201, (await copyOf(parseProfile(body.profile), id, String(body.upTo), parseMode(body.mode))).summary());
-    case "interrupt": await needOwned().interrupt(); return json(res, 200, {});
+    case "interrupt": {
+      if (body.back === true) return json(res, 200, { back: await needOwned().stop() });
+      if (body.waits !== undefined && !needOwned().isWaiting(parseText(body.waits))) throw new HttpError(409, "Claude has read this message already.");
+      await needOwned().interrupt(); // Claude reads next what waits
+      return json(res, 200, {});
+    }
     case "close": needOwned().close(); return json(res, 200, {});
     case "mode": await needOwned().setMode(parseMode(body.mode)); return json(res, 200, {});
     case "model": await needOwned().setModel(parseModel(body.model)); return json(res, 200, {});

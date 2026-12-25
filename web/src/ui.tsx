@@ -53,13 +53,13 @@ export const ErrorLine = ({ children }: { children: ReactNode }) => <p className
 export function Small({ label, sign, ...rest }: { label: string; sign?: string } & React.ComponentProps<"button">) {
   return <button className="copy" type="button" {...rest}><Fragment key={label}>{sign && <Icon name={sign} />}<span>{label}</span></Fragment></button>;
 }
-export function CopyButton({ text, label = "Copy" }: { text: () => string; label?: string }) {
+export function CopyButton({ text, label = "Copy", title }: { text: () => string; label?: string; title?: string }) {
   const [done, setDone] = useState<boolean | null>(null), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const copy = async () => {
     setDone(await copyText(text()));
     clearTimeout(timer.current); timer.current = setTimeout(() => setDone(null), 1500);
   };
-  return <Small label={done === null ? label : done ? "Copied" : "Could not copy"} sign={done === null ? "copy" : done ? "check" : "no"} onClick={copy} />;
+  return <Small label={done === null ? label : done ? "Copied" : "Could not copy"} sign={done === null ? "copy" : done ? "check" : "no"} title={title} onClick={copy} />;
 }
 type ChoiceProps = { sign: string; label: string; note?: string; /** How it is now, at the end of the row. */ value?: string; fn: (button: HTMLButtonElement) => void; bad?: boolean; /** Makes it a switch that stays open. */ on?: boolean; name?: string };
 /** A row in a menu: an icon, a name, a note. */

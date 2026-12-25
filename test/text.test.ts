@@ -61,3 +61,9 @@ test("the time of a message comes from the saved line", () => {
   assert.deepEqual(toItems({ type: "user", timestamp: "2026-12-24T10:00:00.000Z", message: { content: "Hi" } }), [{ kind: "user", text: "Hi", at: Date.parse("2026-12-24T10:00:00Z") }]);
   assert.deepEqual(toItems({ type: "user", message: { content: "Hi" } }), [{ kind: "user", text: "Hi" }]);
 });
+
+test("your own message stays whole, so you can copy it and send it again", () => {
+  const long = "x".repeat(400_000), of = (content: unknown) => (toItems({ type: "user", message: { content } })[0] as { text: string }).text;
+  assert.equal(of(long), long); assert.equal(of([{ type: "text", text: long }]), long);
+  assert.match((toItems({ type: "assistant", message: { content: [{ type: "text", text: long }] } })[0] as { text: string }).text, /more characters\)$/);
+});

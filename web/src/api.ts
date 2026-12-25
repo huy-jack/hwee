@@ -86,6 +86,9 @@ export async function loadSaved(p: Profile) {
   try { put((await call(`/api/prompts?profile=${p}`)).prompts); } catch { put(undefined); }
 }
 
+/** A file that you sent is deleted after some time. When nobody can say it, it is there. */
+export const exists = (path: string) => call<{ found: boolean | null }>(`/api/exists?cwd=~&name=${encodeURIComponent(path)}`).then((r) => r.found !== false, () => true);
+
 /** `sum` is the number on the button. Null: nothing changed. */
 export async function readChanges(v: View): Promise<{ folders: Folder[]; sum: View["sum"] }> {
   const { folders } = await call<{ folders: Folder[] }>(`/api/sessions/${v.id}/changes?profile=${v.session!.profile}`);

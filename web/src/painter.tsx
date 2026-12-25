@@ -74,5 +74,6 @@ export const Says = ({ of: { kind, note } }: { of: Painter }) => <p className="s
 
 /** What you sent, in the same colours. */
 export function Painted({ text }: { text: string }) {
+  if (text.length > 20_000) return text;
   return promptParts(text, true).map(([words, is, name], i) => <span key={i} data-is={is === "skill" || (is === "file" && (looksLikeFile(name) || words[1] === '"')) ? is : undefined}>{words}</span>);
 }

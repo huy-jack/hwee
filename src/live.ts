@@ -474,6 +474,19 @@ export class LiveSession {
     for (const child of shells) killGroup(child);
     if (this.busy || !shells.length) await this.#query.interrupt();
   }
+  isWaiting(uuid: string): boolean { return this.items.some((i) => i.kind === "user" && i.uuid === uuid && i.queued === true); }
+  /**
+   * Stops everything: what waits would start right after an interrupt, so it comes back to you.
+   * One by one, and not with `cancelQueued` of the SDK: that also drops the output of your "!" commands and a new name.
+   */
+  async stop(): Promise<{ text: string; photos: Photo[] }[]> {
+    const mine = this.items.flatMap((i) => (i.kind === "user" && i.queued && i.uuid ? [{ text: i.text, uuid: i.uuid }] : []));
+    // All of them first, and without waiting: the end of a shell command sends what it held, and an answer that does not come must not keep Claude going.
+    const taken = mine.map((m) => this.takeBack(m.uuid)), [end, ...back] = await Promise.allSettled([inTime(this.interrupt()), ...taken]);
+    const texts = back.flatMap((b, n) => (b.status === "fulfilled" && b.value ? [{ text: mine[n].text, photos: b.value.photos }] : []));
+    if (end.status === "rejected" && !texts.length) throw end.reason; // else you would lose the texts
+    return texts;
+  }
   async stopWork(id: string): Promise<boolean> {
     if (!this.work.some((w) => w.id === id)) return false;
     await this.#query.stopTask(id);

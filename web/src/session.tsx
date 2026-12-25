@@ -1,6 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { attempt, call } from "./api.ts";
-import { boxes, write } from "./boxes.ts";
+import { attempt } from "./api.ts";
 import { DiffView } from "./asks.tsx";
 import { openFile } from "./files.tsx";
 import { Foot } from "./foot.tsx";
@@ -9,12 +8,12 @@ import { showList, toBottom } from "./layout.tsx";
 import { $, KEY, toolName } from "./lib.ts";
 import { QuoteButton } from "./quote.tsx";
 import { loadEarlier } from "./live.ts";
-import { STEP_ICON, stepsText, type Block, type ShellBlock, type StepsBlock, type Tool, type UserBlock } from "./log.ts";
+import { STEP_ICON, stepsText, type Block, type ShellBlock, type StepsBlock, type Tool } from "./log.ts";
 import { Markdown, Page, SHOWN } from "./markdown.tsx";
-import { Painted } from "./painter.tsx";
 import { sessionMenu, tasksPanel, Tools, useWorkLine, ViewButtons } from "./panels.tsx";
+import { User } from "./prompt.tsx";
 import { RunButtons } from "./runs.tsx";
-import { get, isCurrent, newKey, place, useApp, useView } from "./state.ts";
+import { get, place, useApp, useView } from "./state.ts";
 import { Small } from "./ui.tsx";
 
 export function SessionView() {
@@ -82,24 +81,6 @@ const One = memo(function One({ b }: { b: Block }) {
     case "note": return <p className="note">{b.text}</p>;
   }
 });
-const User = ({ b }: { b: UserBlock }) => <div className={b.queued ? "user queued" : "user"}>
-  {b.photos.length > 0 && <div className="sent">{b.photos.map((src, i) => <img key={i} src={src} alt="Photo you sent" />)}</div>}
-  {b.files.length > 0 && <div className="sent">{b.files.map((f, i) => <span key={i}><Icon name="page" />{f.name}</span>)}</div>}
-  <Painted text={b.text} />
-  {b.queued && b.uuid && <Waiting b={b} uuid={b.uuid} />}
-</div>;
-/** Until Claude reads it, you can change your mind. */
-function Waiting({ b, uuid }: { b: UserBlock; uuid: string }) {
-  const take = (edit: boolean) => (e: React.MouseEvent<HTMLButtonElement>) => void attempt(e.currentTarget, async () => {
-    const v = get().view!, { photos } = await call<{ photos: { data: string; thumb: string }[] }>(`/api/sessions/${v.id}/takeback`, { uuid });
-    const box = boxes.session;
-    if (!edit || !isCurrent(v) || !box) return;
-    v.files.push(...b.files.map((f) => ({ ...f, id: newKey(), busy: false, photo: false })), ...photos.map(({ data, thumb }) => ({ id: newKey(), name: "photo", busy: false, photo: true, data, thumb })));
-    write(box, [b.text, box.text.value].filter((t) => t.trim()).join("\n\n")); // what you wrote since then stays
-    box.redraw();
-  });
-  return <span className="waiting">Queued<button type="button" onClick={take(true)}>Edit</button><button type="button" onClick={take(false)}>Cancel</button></span>;
-}
 const Shell = ({ b }: { b: ShellBlock }) => <div className={b.failed ? "shell failed" : "shell"}><b>{`! ${b.command}`}</b>{b.output !== null && <pre>{b.output}</pre>}</div>;
 /** Tool calls in a row become one line. While Claude works, the line also shows the step it is on. */
 function Steps({ b: { tools, live } }: { b: StepsBlock }) {
