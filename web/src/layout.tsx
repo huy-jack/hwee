@@ -39,6 +39,19 @@ export function keepStill(node: HTMLElement, draw: () => void) {
   l.style.overflowAnchor = "";
 }
 
+/** Your press swaps a part for one of another height, and later back. At the end of the conversation a shorter part makes the browser scroll up. Gives how far: with this as `back`, the second press brings you to the same place. */
+export function swapPart(node: HTMLElement, draw: () => void, back = 0): number {
+  const l = node.closest<HTMLElement>("#log, .panel");
+  if (!l) { draw(); return 0; }
+  const top = l.scrollTop, near = l.scrollHeight - top - l.clientHeight < 120; // you scrolled away since then: that is your place now
+  l.style.overflowAnchor = "none";
+  draw();
+  if (back && near) l.scrollTop = top + back;
+  const up = top - l.scrollTop;
+  l.style.overflowAnchor = "";
+  return Math.max(0, up);
+}
+
 /* ---------- the width of the panels, saved on this device ---------- */
 type Size = "list" | "tree" | "review";
 const root = document.documentElement;

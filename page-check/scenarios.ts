@@ -1154,6 +1154,9 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.snapshot[ID.idle] = { items: [say("d1", `The page service sits in the middle.\n\n${data.flow}\n\nThe socket is the last step.`)] };
     await t.go(session(ID.idle)); await drawn(1); await t.snap("one"); t.check(await atEnd(), "you stay at the end when the picture comes in");
     const box = await t.page.locator(".diagram").evaluate((x) => [x.scrollWidth, x.clientWidth]); t.check(box[0] <= box[1], "the picture fits its block");
+    // The text is shorter, so the page moves. These presses come from the page: a press of the test would first scroll to the button.
+    const swap = async (to: string) => { await t.page.locator(`.diagram .copy:has-text("${to}")`).first().evaluate((b) => (b as HTMLElement).click()); await t.settle(); };
+    await swap("Show text"); await swap("Show picture"); t.check(await atEnd(), "you are at the end again when the picture is back");
     await t.click('.diagram .copy:has-text("Show text")'); await t.snap("as-text"); await t.click('.diagram .copy:has-text("Show picture")');
     await t.click('.diagram .copy:has-text("Copy")'); t.check((await t.page.evaluate(() => navigator.clipboard.readText())).startsWith("flowchart TB"), "Copy gives the text");
     const [file] = await Promise.all([t.phone ? null : t.page.waitForEvent("download"), t.phone ? null : t.click('.diagram .copy:has-text("Save")')]);
@@ -1167,6 +1170,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
       t.check(now[1] === top + 60 && now[0] >= left && now[2] === wide, `a drag moves the picture and changes nothing else: ${[left, top, wide]} to ${now}`);
     }
     await t.key("0"); t.check(await percent() === all, "0 shows all of it"); await t.key("Escape"); await t.settle(300); t.check(await t.page.locator("dialog[open]").count() === 0, "Esc closes it");
+    await t.page.evaluate(() => { const l = document.querySelector("#log")!; l.scrollTop = l.scrollHeight; }); await t.settle(); // on a low screen the button was above the end, so the test scrolled up to it
     // While Claude writes: no picture before the block is complete, and no other picture after it.
     const [start, rest] = [data.wideFlow.slice(0, 60), data.wideFlow.slice(60)];
     await send({ type: "session", session: { ...t.fx.get(ID.idle), status: "busy" } }, { type: "delta", text: `The two servers:\n\n${start}` }); await t.snap("writing"); t.check(await t.page.locator("#partial .drawing").count() === 1 && !(await t.page.locator("#partial").innerText()).includes("flowchart"), "an unfinished diagram is no text");

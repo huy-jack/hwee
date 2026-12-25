@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { draw, lookNow, onLook, toPng, type Drawn } from "./draw.ts";
 import { Icon } from "./icons.tsx";
-import { keepStill } from "./layout.tsx";
+import { keepStill, swapPart } from "./layout.tsx";
 import { fine, KEY } from "./lib.ts";
 import { get, setNow, toast } from "./state.ts";
 import { closeDialog, CopyButton, openDialog, Small } from "./ui.tsx";
@@ -10,7 +10,8 @@ import { closeDialog, CopyButton, openDialog, Small } from "./ui.tsx";
 type Shot = Extract<Drawn, { src: string }>;
 /** A diagram that Claude wrote as Mermaid text, as a picture. The text when it has a mistake. */
 export function Drawing({ text, open }: { text: string; open: boolean }) {
-  const look = useSyncExternalStore(onLook, lookNow), body = useRef<HTMLDivElement>(null), [drawn, setDrawn] = useState<Drawn | null>(null), [source, setSource] = useState(false);
+  const look = useSyncExternalStore(onLook, lookNow), body = useRef<HTMLDivElement>(null), [drawn, setDrawn] = useState<Drawn | null>(null), [source, setSource] = useState(false), up = useRef(0);
+  const swap = () => { up.current = swapPart(body.current!, () => flushSync(() => setSource(!source)), up.current); };
   useLayoutEffect(() => {
     if (open) return;
     const got = draw(text, Math.round(body.current!.clientWidth) || 640, look); // no width: in a part that is closed now
@@ -22,7 +23,7 @@ export function Drawing({ text, open }: { text: string; open: boolean }) {
   const failed = drawn && "error" in drawn, shot = drawn && "src" in drawn ? drawn : null;
   return <>
     <div className="codehead"><span>{failed ? "mermaid" : "Diagram"}{failed && <small title={drawn.error}>Not drawn: the text has a mistake</small>}</span>
-      {shot && <Small label={source ? "Show picture" : "Show text"} sign={source ? "eye" : "run"} onClick={() => setSource(!source)} />}{shot && <SaveButton shot={shot} />}{!open && <CopyButton text={() => text} />}</div>
+      {shot && <Small label={source ? "Show picture" : "Show text"} sign={source ? "eye" : "run"} onClick={swap} />}{shot && <SaveButton shot={shot} />}{!open && <CopyButton text={() => text} />}</div>
     <div ref={body}>{failed || source ? <pre><code>{text}</code></pre>
       : shot ? <button className="drawn" type="button" aria-label="Open the diagram large" title="Open it large" onClick={() => openBig(shot)}><img src={shot.src} width={shot.width} height={shot.height} alt="Diagram" /></button>
         : <p className="drawing">Drawing…</p>}</div>
