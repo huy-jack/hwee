@@ -81,7 +81,7 @@ export async function setUpPhone(port: number, target: string, want: Want, io: I
       t = await until((x) => x.state === "on" || x.state === "approve", 0.25);
     }
     if (t.state === "approve") throw stop("An administrator of your Tailscale network must let this computer in: https://login.tailscale.com/admin/machines. Then run hwee phone again.");
-    if (t.state !== "on") throw stop("Tailscale is not on yet. Log in there, then run hwee phone again.");
+    if (t.state !== "on") throw stop(t.app === "linux" ? "Tailscale is not on yet. Its own text above says why. Then run hwee phone again." : "Tailscale is not on yet. Log in there, then run hwee phone again.");
     return t;
   }
 

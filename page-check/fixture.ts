@@ -138,6 +138,7 @@ export class Fixture {
       case "POST /api/invite/add": return {};
       case "GET /api/phone": return this.phone;
       case "POST /api/phone/new": this.phone = { ...this.phone, link: { made: data.NOW, left: 600_000 } }; return { link: `https://box.example.ts.net/#/phone/${"0123456789abcdef".repeat(4)}`, made: data.NOW };
+      case "POST /api/phone/cancel": this.phone = { ...this.phone, link: null }; return {};
       case "POST /api/phone/ask": return this.#normal("POST /api/invite/ask", url, body);
       case "POST /api/phone/add": case "POST /api/passkey/login": this.locked = false; return {};
       case "POST /api/passkey/ask": return { challenge: "AAAA", rpId: "127.0.0.1", allowCredentials: [], userVerification: "required" };

@@ -78,7 +78,7 @@ export function Login() {
     {ways && <p>{ways.password || passkey ? "This device stays logged in for 90 days." : "This is the public address, and it needs a passkey."}</p>}
     {ways?.password && <><label>Password<input type="password" name="password" required autoComplete="current-password" /></label><button ref={button} className="btn primary" type="submit">Log in</button></>}
     {passkey && <button ref={other} className={ways.password ? "btn" : "btn primary"} type="button" onClick={byPasskey}>Log in with a passkey</button>}
-    {ways && !ways.password && <small>{passkey ? "No passkey on this device? " : ""}On your computer, open Settings, Phone and devices, and scan the code there.</small>}
+    {ways && !ways.password && <small>{passkey ? "No passkey on this device? " : ""}On your computer, open Settings, Phone and devices, and scan the code there. Or turn on Tailscale on this device, come back here and use your password.</small>}
   </form>;
 }
 

@@ -87,16 +87,17 @@ function App({ now, back, next }: { now: Phone; back: () => void; next: () => vo
 }
 function Scan({ now, load, back }: { now: Phone; load: () => Promise<void>; back: () => void }) {
   const [mine, setMine] = useState<{ link: string; made: number } | null>(null), [error, setError] = useState(""), begun = useRef(false);
-  const make = async () => { setError(""); setMine(null); try { setMine(await call("/api/phone/new", {})); await load(); } catch (e) { setError(message(e)); } };
+  const make = async () => { setError(""); setMine(null); try { const fresh = await call<{ link: string; made: number }>("/api/phone/new", {}); await load(); setMine(fresh); } catch (e) { setError(message(e)); } };
   useEffect(() => { if (!begun.current) { begun.current = true; void make(); } }, []);
-  const { link, tried, tailscale } = now, left = mine && link?.made === mine.made ? link.left : null, over = mine !== null && link !== null && link.made >= mine.made && !left;
+  const { link, tried, tailscale } = now, left = mine && link?.made === mine.made ? link.left : null, over = mine !== null && !left;
   return <><Head title="Scan this to open Hwee">Your device then logs in with your face, your finger or your PIN. You type no password.</Head>
     {error ? <ErrorLine>{error}</ErrorLine> : over ? <p className="state warn"><Icon name="alert" />This code does not work any more.</p> : mine && <div className="scan"><Code text={mine.link} label="QR code that opens Hwee on your device" />
       <div><p>It works once, for 10 minutes. Show it only to your own device: who scans it is logged in.</p><p className="soft">On a laptop? Copy the link and open it there.</p><CopyButton text={() => mine.link} label="Copy the link" />
-        <p className="state" role="status"><Icon name="doing" />{`Waiting for your device. ${plural(Math.ceil((left ?? 600_000) / 60_000), "minute")} left.`}</p>
+        <p className="state" role="status"><Icon name="doing" />{`Waiting for your device. ${plural(Math.ceil((left ?? 0) / 60_000), "minute")} left.`}</p>
         {tailscale.way === "public" && <Soft>Does the page not open on the phone? A new public address can need 10 minutes. The code can be made again.</Soft>}
         {tailscale.way === "private" && tried.ok === false && <Soft>The computer cannot open its own address yet. A new address can need some minutes.</Soft>}</div></div>}
-    <div className="actions"><button className="btn" type="button" onClick={back}>Back</button>{(error || over) && <button className="btn primary" type="button" onClick={(e) => attempt(e.currentTarget, make)}>Make a new code</button>}</div></>;
+    {/* A code that nobody needs must not stay good for 10 minutes. */}
+    <div className="actions"><button className="btn" type="button" onClick={() => { void call("/api/phone/cancel", {}).catch(() => {}); back(); }}>Back</button>{(error || over) && <button className="btn primary" type="button" onClick={(e) => attempt(e.currentTarget, make)}>Make a new code</button>}</div></>;
 }
 const sendTest = (button: HTMLButtonElement, login: string) => attempt(button, async () => { await call("/api/push/test", { login }); toast("Sent. It arrives in a few seconds."); });
 function Done({ came, close, again }: { came: NonNullable<Phone["came"]>; close: () => void; again: () => void }) {
