@@ -26,7 +26,7 @@ import { BUILD } from "./src/part.ts";
 import { readOutput, readResults, readShot } from "./src/results.ts";
 import { DIR } from "./src/state.ts";
 import { readPage, sendFile } from "./src/static.ts";
-import { addComment, chooseTicket, forgetTickets, linksOf, listTickets, lookAgain, lookTicket, setStatus } from "./src/tickets.ts";
+import { addComment, chooseTicket, connectTickets, forgetTickets, linksOf, listTickets, lookAgain, lookTicket, setStatus } from "./src/tickets.ts";
 import { findTranscript } from "./src/transcript.ts";
 import { tokenUse } from "./src/tokens.ts";
 import { look, shownUpdate, skip, startUpdate, updateNow, watchUpdates } from "./src/update.ts";
@@ -267,6 +267,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       forgetTickets(body.id); // a new profile with this name must not get it
       return json(res, 200, { profiles: shown() });
     }
+    case "/api/tickets/connect": return json(res, 200, { links: await connectTickets(parseProfile(body.profile), body.service, body.on) });
     case "/api/server/end": {
       const pids: unknown[] = Array.isArray(body.pids) ? body.pids : [];
       if (!pids.length || pids.length > 200 || !pids.every((p): p is number => Number.isInteger(p) && (p as number) > 1)) throw new HttpError(400, "Choose what to end first.");

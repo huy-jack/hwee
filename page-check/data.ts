@@ -128,7 +128,7 @@ export const prs = (): Pr[] => [
   pr(38, "Cannot read", { error: "GitHub did not answer." }),
 ];
 /** The ticket of a session. By default there is none, and no connection. */
-export const ticketLook = (more: Partial<TicketLook> = {}): TicketLook => ({ set: false, wait: false, main: null, none: false, others: 0, ticket: null, at: 0, problem: "", trouble: "", ...more });
+export const ticketLook = (more: Partial<TicketLook> = {}): TicketLook => ({ set: false, off: false, wait: false, main: null, none: false, others: 0, ticket: null, at: 0, problem: "", trouble: "", ...more });
 export const ticket: Ticket = { service: "Linear", ref: "r1", desk: false, id: "ENG-123", statusId: "s3", statuses: [{ id: "s1", name: "Backlog", group: "todo" }, { id: "s2", name: "In Progress", group: "doing" }, { id: "s3", name: "In Review", group: "doing" }, { id: "s4", name: "Done", group: "done" }, { id: "s5", name: "Canceled", group: "dropped" }], url: "https://linear.app/shop/issue/ENG-123", title: "The total of an order is wrong when it has more than one discount", status: { name: "In Review", group: "doing" }, priority: "High", person: "dev-one", changed: NOW - 2 * HOUR, older: true,
   text: "## What happens\n\nTwo discounts count **once**.\n\n- Put two discounts on an order\n- Look at the `total`\n\n![the wrong page](https://uploads.linear.app/a/b.png)", pulls: [{ title: "Search page", url: "https://github.com/acme/shop/pull/42" }],
   talk: [{ id: "c1", who: "dev-two", at: NOW - DAY, text: "I see it too, with the order in `docs/notes.md`." }, { id: "c2", who: "GitHub", at: NOW - 3 * HOUR, text: "A pull request is open." }] };
@@ -136,6 +136,8 @@ export const mine = (more: Partial<TicketLook> = {}) => ticketLook({ set: true, 
 /** One of a service desk in Jira. */
 export const desk: Ticket = { ...ticket, service: "Jira", ref: "", desk: true, id: "HELP-12", url: "https://acme.atlassian.net/browse/HELP-12", title: "The basket is empty after the login", older: false, pulls: [], statusId: "now", statuses: [{ id: "11", name: "To Do", group: "todo" }, { id: "now", name: "In Review", group: "doing" }, { id: "31", name: "Done", group: "done" }] };
 export const deskLook = (more: Partial<TicketLook> = {}) => mine({ main: { id: desk.id, url: desk.url, why: "message", service: "Jira" }, others: 0, ticket: desk, ...more });
+/** Both, after "Connect". */
+export const linked: Record<Link["service"], Link> = { Linear: { service: "Linear", state: "on", where: ["shop"], how: "claude" }, Jira: { service: "Jira", state: "on", where: ["acme.atlassian.net"], how: "claude" } };
 export const links: Link[] = [{ service: "Linear", state: "on", where: ["shop"], how: "claude" }, { service: "Jira", state: "none", where: [], how: "claude mcp add --scope user --transport http atlassian https://mcp.atlassian.com/v2/mcp" }];
 export const named: { list: Named[]; more: number; problem: string } = { list: [{ id: "ENG-123", count: 14, title: ticket.title, status: ticket.status }, { id: "ENG-98", count: 3, title: "Discounts in the list of orders", status: { name: "Done", group: "done" } }, { id: "OPS-7", count: 1, title: "", status: null }], more: 0, problem: "" };
 export const prFiles = [{ ...change("src/total.ts", "changed", 2, 1), text: diff }, { ...change("logo.png", "changed", 0, 0), text: null }, { ...change("b.ts", "renamed", 0, 0, { old: "a.ts" }), text: null }];

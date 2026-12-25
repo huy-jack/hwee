@@ -133,6 +133,7 @@ export class Fixture {
       case "GET /api/folder": return { git: q.get("cwd")!.includes("acme") };
       case "GET /api/folders": return data.look(profile, q.get("path")!);
       case "GET /api/tickets/links": return { links: this.links[profile] ?? (q.has("fresh") ? data.links : null) };
+      case "POST /api/tickets/connect": return { links: (this.links[profile] = (this.links[profile] ?? data.links).map((l) => (l.service !== body.service ? l : body.on ? data.linked[l.service] : { ...l, state: "off", where: [] }))) };
       case "GET /api/prompts": return { prompts: this.prompts[profile] };
       case "POST /api/prompts/add": return { prompts: (this.prompts[profile] = [...this.prompts[profile], body.text]) };
       case "POST /api/prompts/remove": return { prompts: (this.prompts[profile] = this.prompts[profile].filter((p) => p !== body.text)) };

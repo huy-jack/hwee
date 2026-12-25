@@ -54,7 +54,7 @@ function Whole() {
     {problem && <ErrorLine>{t ? `${problem} This is from ${before(look.at)}.` : problem}</ErrorLine>}
     <h2 className="prtitle">{t ? <>{t.title} <span>{t.id}</span></> : main.id}</h2>
     {look.trouble === "login" && <div className="actions tokeys"><button className="btn" type="button" onClick={toLinks}>{`Connect ${name} again`}</button></div>}
-    {!look.set ? <><Soft>{`When Claude is connected to ${name}, its title, status, description and comments show here.`}</Soft><div className="actions tokeys"><button className="btn primary" type="button" onClick={toLinks}>{`Connect ${name}`}</button></div></>
+    {!look.set ? <><Soft>{look.off ? `You disconnected ${name} in this profile. When you connect it again, the title, status, description and comments show here.` : `When Claude is connected to ${name}, its title, status, description and comments show here.`}</Soft><div className="actions tokeys"><button className="btn primary" type="button" onClick={toLinks}>{`Connect ${name}`}</button></div></>
       : !t ? !problem && <Soft>{`Asking ${name}…`}</Soft> : <>
         <p className="prline">{can ? <button className="tstate" type="button" aria-label={`Status: ${t.status.name}. Change it`} onClick={statusPanel}><StatusMark of={t.status.group} /><b>{t.status.name}</b><Icon name="down" /></button> : <span className="tstate"><StatusMark of={t.status.group} /><b>{t.status.name}</b></span>}<span>{joined(t.priority && `${t.priority} priority`, t.person || "Assigned to nobody", `changed ${before(t.changed)}`)}</span></p>
         {writes && <div className="actions tokeys"><button className="btn" type="button" onClick={() => give(t)}>Give to Claude</button></div>}
@@ -159,21 +159,28 @@ export function Links() {
   const all = useApp((s) => s.profiles);
   return <><small>Hwee shows the ticket of a session in its details. It uses the connections to Linear and Jira that Claude has already, so there is no key to make here.</small>
     {all.map((p) => <Place key={p.id} id={p.id} name={p.name} />)}
-    <small>Hwee changes a ticket only when you press a button. It can read a ticket, change its status and add a comment, with your name. Everything else that these connections can do stays off.</small></>;
+    <small>Hwee changes a ticket only when you press a button. It can read a ticket, change its status and add a comment, with your name. Everything else that these connections can do stays off.</small>
+    <small>When you disconnect one, only Hwee stops using it. Claude keeps its connection.</small></>;
 }
-const SAYS: Record<Link["state"], [kind: string, sign: string, text: string]> = { on: ["good", "yes", "Connected"], login: ["wait", "alert", "Log in again"], none: ["off", "todo", "Not connected"], odd: ["wait", "alert", "This version of Hwee does not know its tools"], down: ["wait", "alert", "Does not answer now"] };
+const SAYS: Record<Link["state"], [kind: string, sign: string, text: string]> = { on: ["good", "yes", "Connected"], login: ["wait", "alert", "Log in again"], none: ["off", "todo", "Not connected"], odd: ["wait", "alert", "This version of Hwee does not know its tools"], down: ["wait", "alert", "Does not answer now"], off: ["off", "skip", "Disconnected"] };
 function Place({ id, name }: { id: string; name: string }) {
-  const [links, setLinks] = useState<Link[] | null>(null), [error, setError] = useState(""), [looks, setLooks] = useState(true), alive = useRef(true);
+  const [links, setLinks] = useState<Link[] | null>(null), [error, setError] = useState(""), [looks, setLooks] = useState(true), [turns, setTurns] = useState<Link["service"] | null>(null), alive = useRef(true);
   const read = (fresh: boolean) => call<{ links: Link[] | null }>(`/api/tickets/links?profile=${id}${fresh ? "&fresh=1" : ""}`).then((r) => { if (alive.current && r.links) setLinks(r.links); });
   const look = async () => { setLooks(true); setError(""); await read(true).catch((e) => { if (alive.current) setError(message(e)); }); if (alive.current) setLooks(false); };
+  // Only Hwee leaves it alone, and you can connect it again, so nothing asks first.
+  const turn = async (service: Link["service"], on: boolean) => {
+    setTurns(service); setError("");
+    try { const r = await call<{ links: Link[] | null }>("/api/tickets/connect", { profile: id, service, on }); if (alive.current && r.links) setLinks(r.links); } catch (e) { if (alive.current) setError(message(e)); }
+    if (alive.current) setTurns(null);
+  };
   // What was true the last time comes first. A new look starts Claude Code, and that takes some seconds.
   useEffect(() => { alive.current = true; void read(false).catch(() => {}).then(() => { if (alive.current) void look(); }); return () => { alive.current = false; }; }, [id]);
   return <section className="set ticketlinks"><h3>{name}</h3>
     {error && <ErrorLine>{error}</ErrorLine>}
     {links?.map((l) => { const [kind, sign, text] = SAYS[l.state]; return <div key={l.service}>
-      <p><i className={`mark ${kind}`}><Icon name={sign} /></i><b>{l.service}</b><span>{l.state === "on" && l.where.length ? `Connected to ${l.where.join(", ")}` : text}</span></p>
+      <p><i className={`mark ${kind}`}><Icon name={sign} /></i><b>{l.service}</b><span>{l.state === "on" && l.where.length ? `Connected to ${l.where.join(", ")}` : text}</span>{l.state !== "none" && <button className="copy" type="button" disabled={turns !== null} aria-label={`${l.state === "off" ? "Connect" : "Disconnect"} ${l.service} in ${name}`} onClick={() => void turn(l.service, l.state === "off")}>{l.state === "off" ? turns === l.service ? "Connecting…" : "Connect" : "Disconnect"}</button>}</p>
       {(l.state === "none" || l.state === "login") && <details open={l.state === "login" || undefined}><summary>{l.state === "none" ? `How to connect ${l.service}` : "How to log in"}</summary><small>{l.state === "none" ? "Run this in a terminal on the computer. Then start claude there, write /mcp and log in." : "Run this in a terminal on the computer, write /mcp and log in."}</small><Command text={l.how} /><small>A connection of your Claude account counts too. You find it in claude.ai, in the settings, at Connectors.</small></details>}
     </div>; })}
-    <div className="actions"><small role="status">{looks && "Looking at the connections of Claude…"}</small><button className="btn" type="button" disabled={looks} aria-label={`Look again at the connections of ${name}`} onClick={() => void look()}>Look again</button></div>
+    <div className="actions"><small role="status">{looks && "Looking at the connections of Claude…"}</small>{!links?.every((l) => l.state === "off") && <button className="btn" type="button" disabled={looks} aria-label={`Look again at the connections of ${name}`} onClick={() => void look()}>Look again</button>}</div>
   </section>;
 }

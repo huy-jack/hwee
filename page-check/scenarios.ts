@@ -1124,6 +1124,24 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.fail("GET /api/tickets/links", "The server did not answer."); await again.click(); await t.settle(300); t.check((await place(0).innerText()).includes("The server did not answer.") && (await place(0).innerText()).includes("Connected to shop"), "a failure takes nothing away"); await t.snap("fails"); t.fx.on.clear();
     t.check(!await t.page.locator("input[type=password]").count(), "it never asks for a key");
   },
+  /** Hwee leaves one service of one profile alone, and takes it back. */
+  async ticketOff(t) {
+    t.fx.links.acme = [data.linked.Linear, data.linked.Jira]; await t.go("#/settings/tickets"); await t.settle(400);
+    const place = (n: number) => t.page.locator(".ticketlinks").nth(n), row = (n: number, s: string) => place(n).locator("p", { hasText: s }), press = async (n: number, s: string) => { await row(n, s).locator("button").click(); await t.settle(200); };
+    t.check(await place(1).locator("p button").count() === 1, "what is not connected has nothing to disconnect"); await t.snap("on");
+    await press(0, "Jira"); const text = await row(0, "Jira").innerText(); t.check(text.includes("Disconnected") && text.includes("Connect") && (await row(0, "Linear").innerText()).includes("Connected to shop") && (await row(1, "Linear").innerText()).includes("Connected"), `only this one is off: ${text}`); await t.snap("one-off");
+    await press(0, "Linear"); t.check(!await place(0).locator(".actions button").count() && await place(1).locator(".actions button").count() === 1, "with both off there is nothing to look at"); await t.snap("both-off");
+    t.fx.hold = /tickets\/connect/; await row(0, "Jira").locator("button").click(); await t.settle(200); t.check((await row(0, "Jira").innerText()).includes("Connecting…") && await row(0, "Linear").locator("button").isDisabled(), "it says that it works"); await t.snap("connecting"); t.fx.release(); await t.settle(300); t.check((await row(0, "Jira").innerText()).includes("Connected to acme.atlassian.net"), "it is back");
+    t.fx.fail("POST /api/tickets/connect", "The server did not answer."); await press(0, "Jira"); t.check((await place(0).innerText()).includes("The server did not answer.") && (await row(0, "Jira").innerText()).includes("Connected to"), "a failure changes nothing"); t.fx.on.clear();
+    // A session that names a ticket of it.
+    t.fx.tickets[ID.prs] = data.mine({ set: false, off: true, ticket: null, at: 0 }); if (t.wide) await t.page.setViewportSize({ width: 1360, height: t.size.height }); await t.go(session(ID.prs)); await t.settle(400); const where = t.wide ? "#review" : "#dialog";
+    if (!t.wide) { if (t.phone) await menu(t, "Details"); else await t.click("#views [data-kind=side]"); await t.settle(200); } await t.click(`${where} [data-go="ticket"]`); await t.settle(200); const shown = await t.page.locator(where).innerText(); t.check(shown.includes("You disconnected Linear in this profile") && shown.includes("Open in Linear") && !shown.includes("Reload"), `the ticket says why it is empty: ${shown}`); await t.snap("ticket");
+    await t.page.locator(where).getByRole("button", { name: "Connect Linear", exact: true }).click(); await t.settle(300); t.check(await t.page.evaluate(() => location.hash) === "#/settings/tickets", "one click to the settings");
+    // There and back: the session shows how it is now, without a reload of the page.
+    const back = async () => { await t.go(session(ID.prs)); await t.settle(400); if (!t.wide) { if (t.phone) await menu(t, "Details"); else await t.click("#views [data-kind=side]"); await t.settle(200); } return t.page.locator(where).innerText(); };
+    t.fx.tickets[ID.prs] = data.mine(); const on = await back(); t.check(on.includes(data.ticket.title), `connected again, its title is there: ${on}`);
+    if (!t.wide) await shut(t); await t.go("#/settings/tickets"); await t.settle(300); t.fx.tickets[ID.prs] = data.mine({ set: false, off: true, ticket: null, at: 0 }); const off = await back(); t.check(off.includes("ENG-123") && !off.includes(data.ticket.title), `disconnected, its title is gone: ${off}`);
+  },
   /** The signs in the header: each opens its window, and its name shows under the mouse. */
   async tools(t) {
     if (t.phone) return;

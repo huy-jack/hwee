@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOME } from "./paths.ts";
 import { findProfile, sessionEnv, type Profile } from "./profile.ts";
-import { DIR } from "./state.ts";
+import { DIR, readState, writeState } from "./state.ts";
 
 /*
  * The connections to Linear and Jira that Claude Code has already. So Hwee needs no key and no login of its own.
@@ -28,6 +28,15 @@ export class ServiceError extends Error {
   constructor(kind: Trouble, message: string) { super(message); this.kind = kind; }
 }
 
+/* ---------- your choice ---------- */
+/** The services that Hwee leaves alone in a profile. Claude Code keeps its connection: only Hwee does not use it. In a file of its own, so a look at the connections never changes what you chose. */
+const OFF = "tickets-off.json";
+let off = readState<Record<Profile, Service[]>>(OFF, {});
+export const isOff = (p: Profile, s: Service): boolean => Object.hasOwn(off, p) && off[p].includes(s);
+/** The one that runs is connected to it, so it ends. */
+export function setOff(p: Profile, some: Service[]): void { off = Object.fromEntries([...Object.entries(off).filter(([x]) => x !== p), ...(some.length ? [[p, some]] : [])]); writeState(OFF, off); endHelper(p); }
+export const offText = (s: Service) => `${s} is disconnected in this profile. Connect it again in Settings, Tickets.`;
+
 /* ---------- one Claude Code ---------- */
 export type Server = { name: string; status: McpServerStatus["status"]; host: string; /** Comes from the Claude account, not from this computer. */ account: boolean; /** Null: not known. */ tools: string[] | null };
 export type Helper = { servers(): Promise<Server[]>; call(tool: string, args: object): Promise<any>; close(): void; /** Ends when it is gone. */ over: Promise<unknown> };
@@ -41,7 +50,7 @@ function ownServers(p: Profile): Record<string, McpServerConfig> {
   // One that you added in a project counts too: that is where Claude Code puts it when you do not say more.
   for (const some of [conf?.mcpServers, ...Object.values<any>(conf?.projects ?? {}).map((x) => x?.mcpServers)]) for (const [name, c] of Object.entries<any>(some ?? {})) {
     const host = hostOf(c);
-    if ((c?.type === "http" || c?.type === "sse") && Object.values(HOSTS).includes(host) && !taken.has(host)) { out[name] = c; taken.add(host); }
+    if ((c?.type === "http" || c?.type === "sse") && SERVICES.some((s) => HOSTS[s] === host && !isOff(p, s)) && !taken.has(host)) { out[name] = c; taken.add(host); }
   }
   return out;
 }
@@ -99,17 +108,17 @@ async function use<T>(p: Profile, ask: (h: Helper) => Promise<T>): Promise<T> {
 }
 
 /* ---------- which connection ---------- */
-/** "on": it works. "login": you must log in again. "none": Claude has no such connection. "odd": it has none of the tools that Hwee knows. "down": it does not answer now. */
-export type State = "on" | "login" | "none" | "odd" | "down";
+/** "on": it works. "login": you must log in again. "none": Claude has no such connection. "odd": it has none of the tools that Hwee knows. "down": it does not answer now. "off": you disconnected it in Hwee. */
+export type State = "on" | "login" | "none" | "odd" | "down" | "off";
 const RANK: Server["status"][] = ["connected", "pending", "needs-auth", "failed", "disabled"], STATE: Record<Server["status"], State> = { connected: "on", pending: "down", "needs-auth": "login", failed: "down", disabled: "none" };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export type Found = Record<Service, { state: State; server: string }>;
 /** Which connection each service has. One of this computer goes before one of the account, and `was`, the one from last time, goes before both: another one can be another workspace. */
 export const findServers = (p: Profile, was: Partial<Record<Service, string>> = {}): Promise<Found> => use(p, async (h) => {
   // The ones of the account come about a second later than the others, and all together.
-  const of = (all: Server[], s: Service) => all.filter((x) => x.host === HOSTS[s]), from = Date.now();
+  const of = (all: Server[], s: Service) => all.filter((x) => x.host === HOSTS[s]), from = Date.now(), some = SERVICES.filter((s) => !isOff(p, s));
   let all = await h.servers();
-  while (Date.now() - from < 12_000 && (all.some((x) => x.status === "pending" && SERVICES.some((s) => x.host === HOSTS[s])) || (Date.now() - from < 5_000 && !all.some((x) => x.account) && SERVICES.some((s) => !of(all, s).length)))) { await wait(250); all = await h.servers(); }
+  while (Date.now() - from < 12_000 && (all.some((x) => x.status === "pending" && some.some((s) => x.host === HOSTS[s])) || (Date.now() - from < 5_000 && !all.some((x) => x.account) && some.some((s) => !of(all, s).length)))) { await wait(250); all = await h.servers(); }
   return Object.fromEntries(SERVICES.map((s) => {
     const best = of(all, s).sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status) || Number(b.name === was[s]) - Number(a.name === was[s]) || Number(a.account) - Number(b.account))[0];
     return [s, { server: best?.name ?? "", state: !best ? "none" : best.status === "connected" && best.tools && !MAY[s].every((t) => best.tools!.includes(t)) ? "odd" : STATE[best.status] }];
@@ -123,6 +132,7 @@ const AGAIN = (s: Service) => `Claude is not connected to ${s} any more. Connect
 /** `tool` runs on `server`. An error never holds what was asked. */
 export async function ask(p: Profile, service: Service, server: string, tool: string, args: Record<string, unknown>): Promise<any> {
   if (!MAY[service].includes(tool) || (tool === "executeRead" && !MAY_RUN.includes(String(args.name)))) throw new Error(`Hwee may not use ${tool}.`);
+  if (isOff(p, service)) throw new ServiceError("down", offText(service));
   const name = `${p} ${service}`;
   if ((waits.get(name) ?? 0) > Date.now()) throw new ServiceError("busy", BUSY(service));
   try { return await use(p, (h) => limit(h.call(`mcp__${server.replace(/[^\w-]/g, "_")}__${tool}`, args), 30_000)); } catch (e) {

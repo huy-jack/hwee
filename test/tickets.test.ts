@@ -33,7 +33,7 @@ const dir = mkdtempSync(join(tmpdir(), "tickets-")), off = join(dir, "down");
 writeFileSync(join(dir, "gh"), `#!/bin/sh\nif [ -e "${off}" ]; then echo "no network" >&2; exit 1; fi\necho '{"title":"Search page","url":"https://github.com/me/shop/pull/7","state":"OPEN"}'\n`); chmodSync(join(dir, "gh"), 0o755);
 process.env.PATH = `${dir}${delimiter}${process.env.PATH}`;
 
-const { addComment, chooseTicket, findMain, forgetTickets, linksIn, linksOf, listTickets, lookAgain, lookTicket, setStatus } = await import("../src/tickets.ts");
+const { addComment, chooseTicket, connectTickets, findMain, forgetTickets, linksIn, linksOf, listTickets, lookAgain, lookTicket, setStatus } = await import("../src/tickets.ts");
 const { plain, readTicket } = await import("../src/linear.ts");
 const { Keep } = await import("../src/keep.ts");
 const { moveMarks, setTicket, ticketOf } = await import("../src/marks.ts");
@@ -226,6 +226,38 @@ test("the list to choose from: the most named first, from both services", async 
   const many = await listTickets("acme", start(user(Array.from({ length: 25 }, (_, i) => url(`ENG-${i + 10}`)).join(" ")))); assert.deepEqual([many.list.length, many.list.every((t) => t.title), many.more, many.problem], [20, true, 5, ""], "Linear takes 10 at a time");
   say = (a) => (a.on === "linear" ? down() : undefined); const cut = await listTickets("acme", start(user(`${url("ENG-60")} ${page("SHOP-4")}`))); say = null; assert.deepEqual([cut.list.map((t) => t.title), cut.problem], [["The basket is empty", ""], "Linear did not answer."], "one that fails does not take the other along");
   await assert.rejects(chooseTicket("acme", "x", path, "ABC-1"), /Nothing in Linear and Jira starts with ABC/); await chooseTicket("acme", "x", path, "help-4"); assert.deepEqual(await main(path, "x"), ["HELP-4", "you", page("HELP-4")]);
+});
+
+/* ---------- disconnected in Hwee ---------- */
+const OFF = join(process.env.DASHBOARD_STATE_DIR!, "tickets-off.json"), offs = () => JSON.parse(readFileSync(OFF, "utf8"));
+test("disconnect: nothing goes to that service, and what Hwee read there is gone. The other one and the other profile stay", async () => {
+  await connect("acme", LINEAR, JIRA); await connect("private", LINEAR, JIRA);
+  const path = start(user("Fix it", "eng-7-total"), says(url("ENG-7"), "eng-7-total"), says(page("HELP-7"), "eng-7-total")), of = (more = {}) => lookTicket("acme", "off", path, more);
+  const before = await of(); assert.ok(before.ticket && !before.off);
+  const links = await connectTickets("acme", "Linear", false); assert.deepEqual(links!.map((l) => [l.service, l.state, l.where]), [["Linear", "off", []], ["Jira", "on", ["acme.atlassian.net"]]]); assert.deepEqual(offs(), { acme: ["Linear"] });
+  const n = asked.length, linear = () => asked.slice(n).filter((a) => a.p === "acme" && a.on === "linear").length;
+  for (const more of [{}, { peek: true }, { fresh: true }]) { const t = await of(more); assert.deepEqual([t.main?.id, t.main?.url, t.off, t.set, t.ticket, t.problem], ["ENG-7", "https://linear.app/shop/issue/ENG-7", true, false, null, ""], "the number and its link stay: the conversation has them"); }
+  await assert.rejects(setStatus("acme", "off", path, "ENG-7", stateId("Done")), /Linear is disconnected in this profile/); await assert.rejects(addComment("acme", "off", path, "ENG-7", "Hi", 0), (e: any) => e.status === 409 && /Settings, Tickets/.test(e.message)); await assert.rejects(ask("acme", "Linear", "linear", "ListTeams", {}), /disconnected/);
+  const list = await listTickets("acme", path); assert.deepEqual([list.list.map((t) => [t.id, Boolean(t.title)]), list.problem], [[["HELP-7", true], ["ENG-7", false]], ""]);
+  await lookAgain("acme"); await later(25 * 3_600_000, () => of()); await wait(300); assert.equal(linear(), 0, "also after Look again and after a day"); assert.equal(linksOf("acme")![0].state, "off");
+  assert.notEqual(linksOf("private")![0].state, "off", "the other profile has it"); assert.equal((await lookTicket("private", "off", path)).off, false);
+  assert.deepEqual((await connectTickets("acme", "Linear", true))!.map((l) => [l.state, l.where]), [["on", ["shop"]], ["on", ["acme.atlassian.net"]]]); assert.equal((await of()).ticket?.id, "ENG-7"); assert.deepEqual(offs(), {});
+});
+
+test("disconnect: the same letters in both then mean the other service, but a ticket that you chose stays where it is", async () => {
+  await connect("acme", LINEAR, JIRA); const path = start(user("Do SHOP-7"));
+  await chooseTicket("acme", "chosen", path, "HELP-7"); await connectTickets("acme", "Jira", false);
+  const chosen = await lookTicket("acme", "chosen", path); assert.deepEqual([chosen.main?.service, chosen.off, chosen.ticket], ["Jira", true, null], "it is not a ticket of Linear now");
+  assert.equal((await lookTicket("acme", "found", path)).main, null, "its letters are not known any more"); await assert.rejects(chooseTicket("acme", "other", path, "HELP-8"), /Nothing in Linear starts with HELP/);
+  await connectTickets("acme", "Jira", true); assert.equal((await lookTicket("acme", "found", path)).ticket?.service, "Jira"); setTicket("chosen", null);
+});
+
+test("disconnect: with both off no Claude Code starts. A connection that comes back while Hwee looks counts", async () => {
+  forgetTickets("acme"); servers.acme = [LINEAR, JIRA]; await connectTickets("acme", "Linear", false); await connectTickets("acme", "Jira", false); const n = starts, path = start(user("Do ENG-5"), says(url("ENG-5")));
+  const t = await lookTicket("acme", "both", path); assert.deepEqual([t.off, t.wait, t.main?.id], [true, false, "ENG-5"], "also when nobody looked before"); await lookAgain("acme"); assert.equal(starts, n);
+  await connectTickets("acme", "Jira", true); assert.equal(starts, n + 1); slow = 100; const runs = lookAgain("acme"); await wait(20); const links = await connectTickets("acme", "Linear", true); slow = 0; await runs;
+  assert.deepEqual(links!.map((l) => l.state), ["on", "on"]); for (const [s, on] of [["GitHub", true], ["constructor", false], ["Jira", "no"], [undefined, true]]) await assert.rejects(connectTickets("acme", s, on), (e: any) => e.status === 400);
+  await connectTickets("acme", "Jira", false); forgetTickets("acme"); assert.deepEqual(offs(), {}, "a new profile with this name starts with all of it"); await connect("acme", LINEAR, JIRA);
 });
 
 test("a profile that goes takes its tickets along", async () => {

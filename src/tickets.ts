@@ -1,11 +1,11 @@
 import { HttpError } from "./http.ts";
 import { Keep } from "./keep.ts";
-import { SERVICES, ServiceError, type Service, type State, type Trouble } from "./connect.ts";
+import { offText, SERVICES, ServiceError, type Service, type State, type Trouble } from "./connect.ts";
 import * as jira from "./jira.ts";
 import * as linear from "./linear.ts";
 import { reader } from "./lines.ts";
 import { setTicket, ticketOf } from "./marks.ts";
-import { ageOf, forgetPlaces, look, loggedOut, placeOf, sitesOf, type Site } from "./places.ts";
+import { ageOf, connect, forgetPlaces, look, loggedOut, placeOf, sitesOf, type Site } from "./places.ts";
 import { findProfile, type Profile } from "./profile.ts";
 import { inFolder } from "./profiles.ts";
 import { toItems } from "./transcript.ts";
@@ -28,6 +28,7 @@ export type Ticket = Title & {
 export type Why = "you" | "branch" | "message" | "only";
 export type TicketLook = {
   /** Claude is connected to the service of this ticket, or without a ticket to one of them. */ set: boolean;
+  /** You disconnected the service of this ticket in Hwee. */ off: boolean;
   /** Nobody looked yet what Claude is connected to: ask again, that takes some seconds. */ wait: boolean;
   main: { id: string; url: string; why: Why; service: Service } | null;
   /** You said that this session has no ticket. */ none: boolean;
@@ -97,11 +98,11 @@ export async function lookTicket(p: Profile, session: string, path: string | nul
   const book = path ? await bookOf(path) : NOTHING, choice = ticketOf(session), may = mayName(book, choice), find = () => findMain(book, sitesOf(p), choice);
   let main = find();
   if (!peek && may) {
-    const age = ageOf(p), again = fresh && main !== null && placeOf(p, serviceOf(main.space)).state !== "on";
+    const age = ageOf(p), again = fresh && main !== null && !["on", "off"].includes(placeOf(p, serviceOf(main.space)).state);
     if (age === "never" || again) { await look(p, again); main = find(); } else if (age === "old") void look(p); // nobody waits for a new team
   }
-  const wait = may && ageOf(p) === "never", service = main && serviceOf(main.space), set = wait || (service ? [service] : SERVICES).some((s) => placeOf(p, s).state !== "none");
-  const out: TicketLook = { set, wait, main: main && { id: main.id, url: addressOf(main.id, main.space), why: main.why, service: service! }, none: choice?.id === "", others: [...book.named.keys()].filter((id) => id !== main?.id).length, ticket: null, at: 0, problem: "", trouble: "" };
+  const wait = may && ageOf(p) === "never", service = main && serviceOf(main.space), set = wait || (service ? [service] : SERVICES).some((s) => !["none", "off"].includes(placeOf(p, s).state));
+  const out: TicketLook = { set, off: service !== null && placeOf(p, service).state === "off", wait, main: main && { id: main.id, url: addressOf(main.id, main.space), why: main.why, service: service! }, none: choice?.id === "", others: [...book.named.keys()].filter((id) => id !== main?.id).length, ticket: null, at: 0, problem: "", trouble: "" };
   if (!main || !set || wait) return out;
   const key = keyOf(p, main), at = reach(p, main);
   if (!("site" in at)) { const { value, at: when } = tickets.peek(key); return { ...out, ticket: value ?? null, at: when, ...at }; }
@@ -130,7 +131,7 @@ async function editNow(p: Profile, session: string, path: string | null, id: unk
   const now = await lookTicket(p, session, path), main = findMain(path ? await bookOf(path) : NOTHING, sitesOf(p), ticketOf(session));
   if (!now.main || !main || main.id !== id) throw new HttpError(409, "This session has another ticket now. Look at it first, then try again.");
   const at = reach(p, main), t = now.ticket;
-  if (!t || !("site" in at)) throw new HttpError(now.trouble === "login" ? 403 : 409, now.problem || `Claude is not connected to ${now.main.service}.`);
+  if (!t || !("site" in at)) throw new HttpError(now.trouble === "login" ? 403 : 409, now.problem || (now.off ? offText(now.main.service) : `Claude is not connected to ${now.main.service}.`));
   const what = plan(t);
   if (what) {
     try { tickets.put(keyOf(p, main), await make(at, main.id, t, what)); } catch (e) { throw e instanceof ServiceError ? new HttpError(CODE[e.kind], e.message) : e; }
@@ -210,8 +211,9 @@ export async function chooseTicket(p: Profile, session: string, path: string | n
   if (!/^[A-Z][A-Z0-9_]{0,9}-\d{1,7}$/.test(id)) throw new HttpError(400, "Write the number of a ticket, for example ENG-123, or paste its link.");
   if (ageOf(p) === "never") await look(p);
   const sites = sitesOf(p);
-  if (![...sites.flatMap((s) => s.teams), ...[...book.named.keys()].map(teamOf)].includes(teamOf(id))) throw new HttpError(400, sites.length ? `Nothing in ${[...new Set(sites.map((s) => s.service))].join(" and ")} starts with ${teamOf(id)}, or Claude's connection cannot see it.` : "Paste the link of the ticket. Claude is not connected to Linear or Jira, so Hwee does not know your teams.");
-  setTicket(session, { id, space: book.named.get(id)?.space ?? "" });
+  if (![...sites.flatMap((s) => s.teams), ...[...book.named.keys()].map(teamOf)].includes(teamOf(id))) throw new HttpError(400, sites.length ? `Nothing in ${[...new Set(sites.map((s) => s.service))].join(" and ")} starts with ${teamOf(id)}, or Claude's connection cannot see it.` : "Paste the link of the ticket. Hwee is not connected to Linear or Jira in this profile, so it does not know your teams.");
+  // Where it is stays with it: else it becomes a ticket of the other service when you disconnect this one.
+  setTicket(session, { id, space: book.named.get(id)?.space || sites.find((s) => s.teams.includes(teamOf(id)))?.space || "" });
 }
 
 /* ---------- the connections ---------- */
@@ -222,5 +224,12 @@ const ADD: Record<Service, string> = { Linear: "claude mcp add --scope user --tr
 /** Null: nobody looked yet. */
 export const linksOf = (p: Profile): Link[] | null => (ageOf(p) === "never" ? null : SERVICES.map((service) => { const { state, sites } = placeOf(p, service); return { service, state, where: sites.map((s) => s.space), how: inFolder({ dir: findProfile(p)?.dir ?? null }, state === "none" ? ADD[service] : "claude") }; }));
 export async function lookAgain(p: Profile): Promise<Link[]> { await look(p, true); return linksOf(p)!; }
+/** "Disconnect" and "Connect" in the settings. What Hwee read there goes too. */
+export async function connectTickets(p: Profile, service: unknown, on: unknown): Promise<Link[] | null> {
+  const s = SERVICES.find((x) => x === service);
+  if (!s || typeof on !== "boolean") throw new HttpError(400, "Choose Linear or Jira, and on or off.");
+  for (const { space } of await connect(p, s, on)) { tickets.drop(`${p} ${space} `); titles.drop(`${p} ${space} `); }
+  return linksOf(p);
+}
 /** A new profile with this name must not get what the old one could see. */
 export function forgetTickets(p: Profile): void { forgetPlaces(p); tickets.drop(`${p} `); titles.drop(`${p} `); }
