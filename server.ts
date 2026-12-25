@@ -12,7 +12,8 @@ import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, 
 import { lookFolder } from "./src/folders.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
-import { closeUnused, forward, openSessions } from "./src/link.ts";
+import { closeUnused, forward, openSessions, relay, wholeBody } from "./src/link.ts";
+import { isKey, once } from "./src/once.ts";
 import { withAsking } from "./src/asking.ts";
 import { listAll, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
@@ -104,7 +105,13 @@ function admitVoice(): Voice {
 async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   const match = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(\w+)$/);
   if (match ? THERE.has(match[2]) : url.pathname === "/api/catalog" || (url.pathname === "/api/sessions" && req.method === "POST")) {
-    if (req.method === "POST" && (!match || STARTS.has(match[2]))) await admit(url, match?.[2] === "copy" || match?.[2] === "edit" ? undefined : match?.[1]);
+    const start = async () => { if (req.method === "POST" && (!match || STARTS.has(match[2]))) await admit(url, match?.[2] === "copy" || match?.[2] === "edit" ? undefined : match?.[1]); };
+    const key = req.headers["idempotency-key"];
+    if (req.method === "POST" && isKey(key)) { // a message: the same one again gets the first answer
+      const body = await wholeBody(req), { status, headers, body: answer } = await once(key, async () => { await start(); return relay(req.url!, body); });
+      return void res.writeHead(status, headers).end(answer);
+    }
+    await start();
     if (match?.[2] === "stream") { pages.add(res); res.on("close", () => pages.delete(res)); }
     return forward(req, res);
   }

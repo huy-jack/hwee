@@ -1,8 +1,10 @@
-import { call, exists, refreshList } from "./api.ts";
+import { exists, refreshList } from "./api.ts";
 import { boxes, write } from "./boxes.ts";
 import { plural, store } from "./lib.ts";
 import { apart, type Log, type UserBlock } from "./log.ts";
 import { get, isCurrent, newKey, sawUntil, setView, toast, useView, type Attached, type View } from "./state.ts";
+import { forget, sendOnce } from "./send.ts";
+import { rest } from "./text.ts";
 import type { Session } from "./types.ts";
 
 /* You change a message that Claude has answered already. Nothing happens before you send it: then a new session starts from right before that message, and this one closes. */
@@ -46,7 +48,7 @@ export function setAside(id: string, sent: Sent[]) {
   store.set(`draft:${id}`, join([...sent.map((s) => s.text), store.get(`draft:${id}`, "")]));
 }
 function endEdit(id: string) {
-  store.drop(`edit:${id}`); store.drop(editDraft(id));
+  store.drop(`edit:${id}`); store.drop(editDraft(id)); forget(editDraft(id));
   if (get().view?.id === id) setView({ edit: "" });
 }
 
@@ -83,10 +85,10 @@ export function cancelEdit() {
   if (!box) return;
   box.text.value = text; box.changed(); box.redraw();
 }
-export async function sendEdit(v: View, uuid: string, message: object) {
-  const { session: s, back } = await call<{ session: Session; back: Sent[] }>(`/api/sessions/${v.id}/edit`, { uuid, ...message });
-  // What you wrote before the edit, and what still waited, go along to the new session.
-  const { text, files } = apart(join([...back.map((b) => b.text), store.get(`draft:${v.id}`, "")])), more = [...files.map(asFile), ...back.flatMap((b) => b.photos).map(asPhoto), ...takeAside(v.id)];
+export async function sendEdit(v: View, uuid: string, message: { text: string; photos: object[] }, typed: string, sent: Attached[]) {
+  const { text: words, photos } = message, { session: s, back } = await sendOnce<{ session: Session; back: Sent[] }>(editDraft(v.id), `/api/sessions/${v.id}/edit`, { uuid, ...message }, { uuid, text: words, photos });
+  // What you wrote before the edit, what still waited, and what you wrote since you pressed Send, go along to the new session.
+  const { text, files } = apart(join([...back.map((b) => b.text), store.get(`draft:${v.id}`, ""), rest(store.get(editDraft(v.id), ""), typed)])), more = [...v.files.filter((f) => !sent.includes(f)), ...files.map(asFile), ...back.flatMap((b) => b.photos).map(asPhoto), ...takeAside(v.id)];
   aside.set(s.id, more); store.set(`draft:${s.id}`, text); store.set(`draft:${v.id}`, "");
   endEdit(v.id); v.files.length = 0;
   if (!isCurrent(v)) return void refreshList();

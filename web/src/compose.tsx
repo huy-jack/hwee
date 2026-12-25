@@ -6,23 +6,24 @@ import { Icon } from "./icons.tsx";
 import { EFFORTS, fine, labelOf, SHORT_MODES, store, type Options } from "./lib.ts";
 import { Says, usePainter, Words } from "./painter.tsx";
 import { SavedRow } from "./saved.tsx";
+import { forget } from "./send.ts";
 import { askMoved } from "./shortcuts.tsx";
 import { get, newKey, useApp, type Attached } from "./state.ts";
 import { useSuggest, type Where } from "./suggest.tsx";
 import { canTalk, PHONE, setTalks, talkSends } from "./talk.ts";
 import { HoldButton } from "./hold.tsx";
-import { isShell, spoken } from "./text.ts";
+import { isShell, rest, spoken } from "./text.ts";
 import type { Profile } from "./types.ts";
 import { OptionList, QuietSelect, useMedia } from "./ui.tsx";
 import { useVoice } from "./voice.tsx";
 
 type Props = {
   /** Its place in `boxes`. */ name: keyof typeof boxes;
-  first: string; placeholder: string; /** A whole message, in grey while the box is empty. Tab puts it in the box. */ hint?: string; label: string; where: Where; files: Attached[];
+  /** The name under which the browser keeps the text. It is another one as soon as you start an edit. */ draft: () => string; placeholder: string; /** A whole message, in grey while the box is empty. Tab puts it in the box. */ hint?: string; label: string; where: Where; files: Attached[];
   picks?: ReactNode; /** The buttons at the end. `shell`: the text is a "!" command. */ act: (shell: boolean) => ReactNode;
   below?: ReactNode; /** With the saved prompts above it. */ saved?: boolean;
   /** Another value makes the box fit its height again. */ fit: string | number;
-  onText: (text: string) => void; onFocus?: () => void; shrink?: () => void; /** A promise: it is done when the message is out. */ submit: () => unknown;
+  onFocus?: () => void; shrink?: () => void; /** A promise: it is done when the message is out. */ submit: () => unknown;
   /** The id of the row that the arrow keys chose. */ chosen?: string;
   /** Shift+Tab goes to the next one. */ mode?: PickProps;
   /** Up and Down go through these, the newest first. */ earlier?: () => Promise<string[]>;
@@ -31,8 +32,9 @@ type Props = {
  * The message box: menus and attachments above, the text, then its buttons.
  * The text area keeps its own text, so the keyboard, "undo" and writing in Vietnamese work as in any other. This only follows it.
  */
-export function MessageBox({ name, first, placeholder, hint, label, where, files, picks, act, below, saved, fit, onText, onFocus, shrink, submit, chosen, mode, earlier }: Props) {
-  const text = useRef<HTMLTextAreaElement>(null), form = useRef<HTMLFormElement>(null), [value, setValue] = useState(first), [filesTurn, setFilesTurn] = useState(0);
+export function MessageBox({ name, draft, placeholder, hint, label, where, files, picks, act, below, saved, fit, onFocus, shrink, submit, chosen, mode, earlier }: Props) {
+  const text = useRef<HTMLTextAreaElement>(null), form = useRef<HTMLFormElement>(null), [value, setValue] = useState(() => store.get(draft(), "")), [filesTurn, setFilesTurn] = useState(0);
+  const onText = (now: string) => { store.set(draft(), now); if (!now) forget(draft()); };
   const changed = () => { const now = text.current!.value; onText(now); flushSync(() => setValue(now)); void suggest.look(); };
   const suggest = useSuggest(text, where, () => changed()), painter = usePainter(text, where, () => files.length > 0);
   const shell = isShell(value) && !files.length, offer = !value && !files.length ? hint : "";
@@ -71,8 +73,15 @@ export function MessageBox({ name, first, placeholder, hint, label, where, files
   })));
 
   const own = useRef<Box>(null);
-  useLayoutEffect(() => { text.current!.value = first; }, []);
-  useLayoutEffect(() => { own.current = { text: text.current!, take, bring, changed, redraw, grow, shrink, hold, hush: voice.drop, isEmpty: () => !text.current!.value && !files.length, isBusy: () => files.length > 0, clear: () => { askMoved(); /* a second press of the keys that sent it must not answer a request */ files.length = 0; text.current!.value = ""; onText(""); flushSync(() => { setValue(""); setFilesTurn(newKey()); }); } }; boxes[name] = own.current; });
+  useLayoutEffect(() => { text.current!.value = value; }, []);
+  const took: Box["took"] = (sent, gone) => {
+    askMoved(); // a second press of the keys that sent it must not answer a request
+    const t = text.current!;
+    for (const f of gone) if (files.includes(f)) files.splice(files.indexOf(f), 1);
+    t.setRangeText("", 0, t.value.length - rest(t.value, sent).length, "preserve"); onText(t.value);
+    flushSync(() => { setValue(t.value); setFilesTurn(newKey()); });
+  };
+  useLayoutEffect(() => { own.current = { get draft() { return draft(); }, text: text.current!, take, bring, changed, redraw, grow, shrink, hold, hush: voice.drop, isEmpty: () => !text.current!.value && !files.length, isBusy: () => files.length > 0, took, clear: () => { askMoved(); files.length = 0; text.current!.value = ""; onText(""); flushSync(() => { setValue(""); setFilesTurn(newKey()); }); } }; boxes[name] = own.current; });
   useLayoutEffect(() => () => { if (boxes[name] === own.current) boxes[name] = null; }, [name]);
   useLayoutEffect(grow, [value, filesTurn, fit, talking]);
 

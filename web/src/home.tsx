@@ -5,6 +5,7 @@ import { EffortPick, MessageBox, ModelPick, ModePick, useModels } from "./compos
 import { folderDialog } from "./folder.tsx";
 import { Icon } from "./icons.tsx";
 import { KEY, store } from "./lib.ts";
+import { sendOnce, wentOut } from "./send.ts";
 import { set, useApp, type Attached, type State } from "./state.ts";
 import { QuietSelect, useMedia } from "./ui.tsx";
 
@@ -35,15 +36,16 @@ function NewSession({ home: { profile: p, start, known: first } }: { home: NonNu
   };
   const pickMode = (m: string) => { if (!start.mode) store.set("mode", m); setMode(m); /* with a setting, another mode is for one session */ };
   const submit = () => attempt(send.current, async () => {
-    await call("/api/sessions", { profile: p, cwd, ...outgoing(boxes.home!.text.value, files), mode, model: model === "default" ? undefined : model, effort: effort || undefined, worktree: apart });
+    const { value: text } = boxes.home!.text, sent = [...files], what = { profile: p, cwd, ...outgoing(text, sent), worktree: apart };
+    await sendOnce(draft, "/api/sessions", { ...what, mode, model: model === "default" ? undefined : model, effort: effort || undefined }, what);
     store.set(`cwd:${p}`, cwd);
     if (start.model) setModel(start.model); if (start.effort) setEffort(start.effort); if (start.mode) setMode(start.mode);
     setApart(git && start.worktree); if (start.folder) setCwd(start.folder);
-    boxes.home?.clear();
+    wentOut(draft, text, sent);
     await refreshList();
   });
-  return <MessageBox name="home" first={store.get(draft, "")} placeholder="Describe a task for a new session" label="New session: message, / for commands, @ for files, ! for a shell command" where={() => [cwd]} files={files} fit={`${visit} ${cwd} ${git}`} chosen={picked ? `s-${picked}` : undefined}
-    onText={(text) => store.set(draft, text)} onFocus={() => set({ homeOpen: true })} submit={submit} mode={{ value: mode, pick: pickMode }}
+  return <MessageBox name="home" draft={() => draft} placeholder="Describe a task for a new session" label="New session: message, / for commands, @ for files, ! for a shell command" where={() => [cwd]} files={files} fit={`${visit} ${cwd} ${git}`} chosen={picked ? `s-${picked}` : undefined}
+    onFocus={() => set({ homeOpen: true })} submit={submit} mode={{ value: mode, pick: pickMode }}
     picks={<><ModelPick value={model} pick={setModel} models={models} /><ModePick value={mode} pick={pickMode} /><EffortPick value={effort} pick={setEffort} first="Default effort" /></>}
     act={() => <span className="act"><button ref={send} className="send" type="submit" aria-label="Start session" title="Start session"><Icon name="up" /></button></span>}
     below={<div className="stats">

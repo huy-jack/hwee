@@ -3,6 +3,7 @@ import { pipeline } from "node:stream";
 import { HttpError } from "./http.ts";
 import type { Meter } from "./live.ts";
 import { moveMarks } from "./marks.ts";
+import type { Answer } from "./once.ts";
 import type { Profile } from "./profile.ts";
 import type { Session } from "./sessions.ts";
 import { LINK, SOCKET } from "./socket.ts";
@@ -64,5 +65,26 @@ export function forward(req: IncomingMessage, res: ServerResponse): Promise<void
     });
     res.on("close", () => up.destroy());
     req.pipe(up);
+  });
+}
+
+/** The most that a message can have: the session service has the same limit, and refuses the rest itself. */
+const MAX_BODY = 12_000_000;
+export async function wholeBody(req: IncomingMessage): Promise<Buffer> {
+  const parts: Buffer[] = []; let size = 0;
+  for await (const part of req) { size += part.length; if (size > MAX_BODY) throw new HttpError(413, "Message too long."); parts.push(part); }
+  return Buffer.concat(parts);
+}
+/** Hands a message over that is here already, and waits for the answer, also when the page is gone by then: the next request with the same key gets it. */
+export function relay(path: string, body: Buffer): Promise<Answer> {
+  return new Promise((done, fail) => {
+    const up = to("POST", path, { "content-type": "application/json", "content-length": String(body.length) });
+    up.on("error", (e: NodeJS.ErrnoException) => fail(e.code === "ECONNREFUSED" || e.code === "ENOENT" ? down() : cutOff()));
+    up.on("response", async (answer) => {
+      const parts: Buffer[] = [];
+      try { for await (const part of answer) parts.push(part); } catch { return fail(cutOff()); }
+      done({ status: answer.statusCode!, headers: { "content-type": answer.headers["content-type"] ?? "application/json", "cache-control": "no-store" }, body: Buffer.concat(parts) });
+    });
+    up.end(body);
   });
 }

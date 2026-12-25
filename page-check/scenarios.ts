@@ -1476,4 +1476,26 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.on.set(`GET /api/sessions/${ID.idle}/prs`, { prs: [{ ...data.bitbucketPrs()[0], checks: [], unread: true as const }], more: 0 }); await open(t, "pull"); await t.settle(200);
     const tab = await t.page.locator('button:has-text("Checks"), [role=tab]:has-text("Checks")').first().innerText(); t.check(!/\d/.test(tab), `no number when nobody knows it: ${tab}`); await t.snap("checks-not-known");
   },
+  /** A slow or broken connection: a message goes out once, and what you write in the meantime stays. */
+  async safeSend(t) {
+    const text = (where = box) => t.page.locator(where).inputValue(), posts = (what: RegExp) => t.fx.log.filter((l) => what.test(l)), saved = (id: string) => t.page.evaluate((k) => localStorage.getItem(k), `draft:${id}`);
+    const enter = async (where: string) => { if (t.phone) await t.page.locator(where).evaluate((b: HTMLTextAreaElement) => b.form!.requestSubmit()); else await t.page.locator(where).press("Enter"); await t.settle(100); };
+    const message = new RegExp(`^POST /api/sessions/${ID.idle}/message`), start = /^POST \/api\/sessions /;
+    await t.go(session(ID.idle)); t.fx.hold = /POST .*\/message/; await t.page.locator(box).fill("The first one."); await enter(box); await enter(box); await enter(box); t.check(await text() === "The first one.", "the text stays until it is out");
+    await t.page.locator(box).focus(); await t.page.keyboard.press("End"); await t.page.keyboard.type(" And one more thing"); await t.snap("writes-on"); t.fx.release(); await t.settle(300);
+    t.check(posts(message).length === 1, `three times Enter sends once: ${posts(message).length}`); t.check(await text() === "And one more thing" && await saved(ID.idle) === "And one more thing", `what you wrote since then stays: "${await text()}"`); await t.snap("rest");
+    // You leave while it goes out: the sent text is no draft any more.
+    t.fx.hold = /POST .*\/message/; await enter(box); await t.go(session(ID.prs)); t.fx.release(); await t.settle(300); t.check(await saved(ID.idle) === "", `nothing is left as a draft: "${await saved(ID.idle)}"`);
+    t.fx.hold = /POST .*\/message/; await t.go(session(ID.idle)); await t.page.locator(box).fill("Back soon."); await enter(box); await t.go(session(ID.prs)); await t.go(session(ID.idle)); t.check(await text() === "Back soon.", "still on its way"); t.fx.release(); await t.settle(300); t.check(await text() === "", `it leaves the box that you opened again: "${await text()}"`);
+    // The answer gets lost: the same key goes with it again. Other words have another key.
+    t.fx.keys.length = 0; let n = 0; await t.page.route("**/message", async (r) => { if (n++) return r.continue(); await r.fetch(); await r.abort("connectionreset"); });
+    await t.page.locator(box).fill("Deploy it."); await enter(box); await t.settle(300); t.check(await text() === "Deploy it.", "a lost answer keeps the text"); await t.snap("lost-answer"); await quiet(t);
+    await t.page.reload(); await t.settle(300); t.check(await text() === "Deploy it.", "also after a reload"); await enter(box); await t.settle(300); t.check(t.fx.keys.length === 2 && t.fx.keys[0] === t.fx.keys[1], `it goes again with the same key: ${t.fx.keys}`); t.check(await text() === "", "and then the box is empty");
+    await t.page.locator(box).fill("Deploy it."); await enter(box); await t.settle(300); t.check(t.fx.keys.length === 3 && t.fx.keys[2] !== t.fx.keys[1], "the same words later are a new message");
+    // A new session, and a reply from the list.
+    await t.go("#/"); await quiet(t); t.fx.hold = /POST \/api\/sessions/; if (t.phone) await t.page.locator(home).focus(); await t.page.locator(home).fill("Start this."); await enter(home); await enter(home); t.fx.release(); await t.settle(300); t.check(posts(start).length === 1 && await text(home) === "", `one new session: ${posts(start).length}`);
+    if (t.phone) return;
+    const before = posts(message).length; await t.key("Escape"); await t.page.locator(`${row(ID.idle)} button[title="Reply"]`).click({ force: true }); const reply = ".reply textarea"; t.fx.hold = /POST .*\/message/; await t.page.locator(reply).fill("Yes."); await enter(reply); await enter(reply);
+    await t.page.locator(reply).focus(); await t.page.keyboard.press("End"); await t.page.keyboard.type(" Go on"); t.fx.release(); await t.settle(400); t.check(posts(message).length === before + 1, "one reply"); t.check(await text(reply) === "Go on", `the reply box stays with the rest: "${await text(reply)}"`); await t.snap("reply-rest");
+  },
 };

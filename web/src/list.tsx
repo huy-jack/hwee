@@ -8,6 +8,7 @@ import { Icon } from "./icons.tsx";
 import { $, ago, joined, shortPath, store } from "./lib.ts";
 import { allPanel } from "./panels.tsx";
 import { focusHome, pickables } from "./route.ts";
+import { sendOnce, wentOut } from "./send.ts";
 import { get, isNew, isOpen, isPinned, place, pullsIn, set, setNow, toast, useApp, type Attached, type Pull } from "./state.ts";
 import type { Ask, Option, Session } from "./types.ts";
 import { Choice, confirmDialog, panel, Soft, useMedia } from "./ui.tsx";
@@ -164,16 +165,16 @@ function Reply({ first }: { first: Session }) {
   const now = found ?? last.current, busy = now.status === "busy";
   const note = { background: busy ? "It works in the background now. A reply stops that work first." : "It runs in the background. Your reply opens it in Hwee first.", resume: "It is stopped. Your reply starts it again.", full: busy ? "Claude is working. It reads your reply next." : "", view: "" }[now.control];
   const deliver = () => attempt(send.current, async () => {
-    const mode = store.get("mode", "default"), body = outgoing(boxes.reply!.text.value, files.current);
+    const { value: text } = boxes.reply!.text, sent = [...files.current], mode = store.get("mode", "default"), what = outgoing(text, sent);
     try {
       if ((get().sessions.find((x) => x.id === id) ?? now).control === "background") await call(`/api/sessions/${id}/takeover`, { profile, mode });
-      await call(`/api/sessions/${id}/message`, { profile, mode, ...body });
-      store.set(draft, ""); if (get().reply?.id === id) closeReply();
+      await sendOnce(draft, `/api/sessions/${id}/message`, { profile, mode, ...what }, what);
+      wentOut(draft, text, sent); if (get().reply?.id === id && boxes.reply?.isEmpty()) closeReply(); // you can have written on
       toast(`Sent to ${title}.`);
     } finally { await refreshList(); }
   });
   const submit = () => { if (now.control === "background" && busy) confirmDialog("Stop its work and reply?", `"${title}" is working in the background. Your reply stops that work, then continues the same conversation here.`, "Stop and reply", deliver); else void deliver(); };
   return <section className="reply" aria-label="Reply"><p>Reply to <b>{title}</b><small>{note}</small></p>
-    <MessageBox name="reply" first={store.get(draft, "")} placeholder="Write your reply" label={`Reply to ${title}`} where={() => [first.cwd]} files={files.current} fit={0} saved onText={(text) => store.set(draft, text)} submit={submit}
+    <MessageBox name="reply" draft={() => draft} placeholder="Write your reply" label={`Reply to ${title}`} where={() => [first.cwd]} files={files.current} fit={0} saved submit={submit}
       act={() => <span className="act"><button className="mini" type="button" onClick={closeReply}>Cancel</button><button ref={send} className="send" type="submit" aria-label="Send reply" title="Send reply"><Icon name="up" /></button></span>} /></section>;
 }

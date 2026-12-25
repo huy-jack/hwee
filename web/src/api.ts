@@ -6,21 +6,23 @@ import type { Catalog, Folder, Profile, Session, Settings } from "./types.ts";
 
 /** You said no to a question, so nothing is wrong and your text stays. */
 class Kept extends Error {}
-export async function call<T = any>(path: string, body?: object | null, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : { signal })
+/** `key`: see send.ts. */
+export async function call<T = any>(path: string, body?: object | null, signal?: AbortSignal, key?: string): Promise<T> {
+  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json", ...(key && { "idempotency-key": key }) }, body: JSON.stringify(body) } : { signal })
     .catch((e) => { throw e.name === "AbortError" ? e : new Error("Hwee does not answer. Try again in a few seconds."); }); // a restart takes a second
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== "/api/login") { showLogin(); throw new Error("Log in first."); }
   if (data.full && body) { // the server is short of memory or disk, so it asks before it starts a session, or refuses
     if (res.status !== 428) tellFull(data.error);
-    else if (await askAnyway(data.error)) return call(`${path}?anyway=1`, body);
+    else if (await askAnyway(data.error)) return call(`${path}?anyway=1`, body, signal, key);
     throw new Kept("Not started.");
   }
   if (!res.ok) throw Object.assign(new Error(data.error?.replace("in the dashboard", "in Hwee") /* the session service has the old name until its next update */ || `Server error ${res.status}`), { status: res.status });
   return data;
 }
-/** Shows an error as a notice. The button cannot be pressed again while it waits. */
+/** Shows an error as a notice. The button cannot be pressed again while it waits, and Enter or your voice cannot do its work a second time either. */
 export async function attempt<T>(button: { disabled: boolean } | null | undefined, fn: () => Promise<T>): Promise<T | undefined> {
+  if (button?.disabled) return undefined;
   if (button) button.disabled = true;
   try { return await fn(); } catch (e) { if (!(e instanceof Kept)) toast((e as Error).message); } finally { if (button) button.disabled = false; }
 }

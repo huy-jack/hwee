@@ -42,6 +42,8 @@ export class Fixture {
   /** Answers for one address, for example "POST /api/sessions". They win over the normal ones. */
   on = new Map<string, Answer>();
   log: string[] = [];
+  /** The key of each message, in the order they came. */
+  keys: string[] = [];
   /** Requests that wait until `release`, so a test can look at "Loading…". */
   hold: RegExp | null = null;
   open = 0;
@@ -74,6 +76,7 @@ export class Fixture {
     for await (const c of req) chunks.push(c as Buffer);
     const raw = Buffer.concat(chunks).toString();
     if (raw) try { body = JSON.parse(raw); } catch { body = `${raw.length} bytes`; }
+    if (req.headers["idempotency-key"]) this.keys.push(String(req.headers["idempotency-key"]));
     this.log.push(`${req.method} ${req.url}${raw ? ` ${JSON.stringify(body)}` : ""}`);
     const json = (status: number, value: unknown) => res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
     if (this.locked && url.pathname !== "/api/login") return json(401, { error: "Log in first." });

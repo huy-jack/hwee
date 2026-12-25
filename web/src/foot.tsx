@@ -11,6 +11,7 @@ import { isNear, toBottom } from "./layout.tsx";
 import { modelName, store } from "./lib.ts";
 import { contextPanel } from "./panels.tsx";
 import { giveBack } from "./prompt.tsx";
+import { sendOnce, wentOut } from "./send.ts";
 import { get, isCurrent, setView, toast, useApp, useView } from "./state.ts";
 import type { Meter } from "./types.ts";
 
@@ -40,12 +41,12 @@ function Message({ place, full }: { place: (open: boolean) => void; full: boolea
   const mode = useChoice("mode"), model = useChoice("model"), effort = useChoice("effort"), models = useModels(model.value, full ? cwd : null); // asking for them starts Claude Code
   const pickMode = (m: string) => { store.set("mode", m); if (full) void mode.pick(m); else setView({ mode: m }); };
   const submit = () => attempt(form.current!.querySelector<HTMLButtonElement>("[type=submit]"), async () => {
-    const { profile } = get(), sent = v.files, message = { profile, mode: mode.value, ...outgoing(boxes.session!.text.value, sent) };
-    if (edit) return sendEdit(v, edit, message);
-    await call(`/api/sessions/${v.id}/message`, message);
-    sent.length = 0;
+    const { profile } = get(), { value: text } = boxes.session!.text, files = [...v.files], draft = draftOf(v.id), what = outgoing(text, files), message = { profile, mode: mode.value, ...what };
+    if (edit) return sendEdit(v, edit, message, text, files);
+    await sendOnce(draft, `/api/sessions/${v.id}/message`, message, what);
+    wentOut(draft, text, files);
     if (!isCurrent(v)) return;
-    setView({ suggestion: "" }); boxes.session?.clear(); toBottom();
+    setView({ suggestion: "" }); toBottom();
   });
   /** Stop means stop: what waits does not start after it. It comes back, so you can change it or send it again. */
   const stop = (e: React.MouseEvent<HTMLButtonElement>) => attempt(e.currentTarget, async () => {
@@ -53,8 +54,8 @@ function Message({ place, full }: { place: (open: boolean) => void; full: boolea
     giveBack(v, back);
     if (back.length) toast(`Stopped. Your waiting ${back.length > 1 ? "messages are" : "message is"} back in the message box${savedEdit(v.id) ? " after this edit" : ""}.`);
   });
-  return <>{edit && <Editing uuid={edit} />}<MessageBox name="session" first={store.get(draftOf(v.id), "")} placeholder={!full ? "Continue this session" : busy ? "Write the next message" : "Message Claude"} hint={hint} label="Message, / for commands, @ for files, ! for a shell command" where={() => [cwd]} files={v.files} fit={`${busy} ${full} ${cwd} ${edit}`} saved
-    onText={(text) => store.set(draftOf(v.id), text)} onFocus={() => place(true)} shrink={() => { if (boxes.session?.isEmpty()) place(false); }} submit={submit}
+  return <>{edit && <Editing uuid={edit} />}<MessageBox name="session" draft={() => draftOf(v.id)} placeholder={!full ? "Continue this session" : busy ? "Write the next message" : "Message Claude"} hint={hint} label="Message, / for commands, @ for files, ! for a shell command" where={() => [cwd]} files={v.files} fit={`${busy} ${full} ${cwd} ${edit}`} saved
+    onFocus={() => place(true)} shrink={() => { if (boxes.session?.isEmpty()) place(false); }} submit={submit}
     mode={{ ...mode, pick: pickMode }} earlier={async () => (await call<{ prompts: string[] }>(`/api/sessions/${v.id}/prompts?profile=${get().profile}`)).prompts}
     picks={<>
       {full && <ModelPick {...model} models={models} usual={modelName(modelNow) || undefined} />}
