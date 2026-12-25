@@ -39,6 +39,8 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | You can | How |
 |---|---|
 | **Answer from the list** | Allow a command, choose an option or approve a plan, without opening the session |
+| **Go through what waits** | After your answer, a button takes you to the next session that needs you. It never goes there by itself |
+| **Keep the list short** | Mark a session as done: the check mark in its row, `Ctrl D`, or push the row to the left on a phone. Nothing is closed or deleted, and it comes back when something new happens in it. The part of a conversation from before `/clear` goes to the end of the list too |
 | **See the work of a session** | The right sidebar shows what runs, what ended, the changes, the pull requests, and the screenshots, links and files that Claude made. Click one to see all of it |
 | **Read the changes** | Every changed file beside the conversation, with colours for the code in 21 languages. Click a line to comment, and Claude gets your comments as one message |
 | **Follow pull requests** | Those of GitHub and Bitbucket in one view: checks, reviews, conversation and files. GitHub uses the login of `gh`. Bitbucket uses the connection that Claude has already, and Hwee only reads there |
