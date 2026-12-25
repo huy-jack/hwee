@@ -1057,6 +1057,21 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     // A pull request while GitHub does not answer.
     t.fx.on.set(`GET /api/sessions/${ID.prs}/prs`, { prs: data.prs().slice(0, 1).map((p) => ({ ...p, old: { at: data.NOW - 12 * 60_000, why: "GitHub did not answer in 20 seconds." } })), more: 0 }); await open(t, "pull"); await t.settle(300); t.check(/This is from 1\dm ago\./.test(await text()), "an old answer of GitHub says so"); await t.snap("old-pull");
   },
+  /** The narrow right sidebar gets wider and narrower, with the mouse and with the keys. */
+  async sideSize(t) {
+    if (!t.wide) return;
+    const size = (w: number) => t.page.setViewportSize({ width: w, height: t.size.height }), wide = (s: string) => t.page.locator(s).evaluate((e) => (e as HTMLElement).offsetWidth), sep = t.page.locator("#review > .sep"), kind = () => t.page.locator("#review").getAttribute("data-kind");
+    const drag = async (by: number) => { const at = (await sep.boundingBox())!; await t.page.mouse.move(at.x + 4, 300); await t.page.mouse.down(); await t.page.mouse.move(at.x + 4 + by, 300, { steps: 6 }); await t.page.mouse.up(); await t.settle(100); };
+    t.fx.tickets[ID.prs] = data.mine(); t.fx.results[ID.prs] = data.results; await size(1500); await t.go(session(ID.prs)); await t.settle(400); t.check(await wide("#review") === 320 && await sep.getAttribute("aria-label") === "Details width", "it starts with the normal width");
+    await drag(-120); t.check(await wide("#review") === 440 && await wide("#side") === 300, `dragged to 440, not ${await wide("#review")}`); await t.snap("wider");
+    await t.page.reload(); await t.settle(500); t.check(await wide("#review") === 440, "after a reload it is the same"); await t.go(session(ID.idle)); await t.settle(400); if (await kind() !== "side") await t.click("#views [data-kind=side]"); await t.settle(200); t.check(await wide("#review") === 440, "in another session too"); await t.go(session(ID.prs)); await t.settle(400);
+    await t.click('#review [data-go="ticket"]'); await t.settle(200); t.check(await sep.getAttribute("aria-label") === "Review width" && await wide("#review") > 440, "what you open beside it has its own width"); await sep.focus(); await t.key("ArrowLeft"); await t.key("Escape"); await t.settle(300); t.check(await wide("#review") === 440, "and leaves this one alone");
+    await sep.focus(); await t.key("ArrowLeft"); t.check(await wide("#review") === 464, "the arrow keys move it"); await t.key("End"); t.check(await wide("#review") === 600, `the widest is 600, not ${await wide("#review")}`); await t.snap("widest"); await t.key("Home"); t.check(await wide("#review") === 260, "the narrowest is 260"); await t.snap("narrowest"); for (let n = 0; n < 4; n++) { const over = await t.page.locator("#review").evaluate((e) => { const all = [...e.querySelectorAll<HTMLElement>(".sidetools, .sidetools button")]; return all.some((x) => x.scrollWidth > x.clientWidth) || all.at(-1)!.getBoundingClientRect().right > innerWidth; }); t.check(!over, `the tools fit at ${await wide("#review")}`); await t.key("ArrowLeft"); }
+    // The widest, on a window that gets small: the conversation keeps its room.
+    await t.key("End"); await size(1200); await t.settle(300); if (await kind() !== "side") await t.click("#views [data-kind=side]"); await t.settle(200); t.check(await wide("#main") >= 360 && await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "everything fits at 1200 px"); await t.snap("widest-at-1200"); await size(1500); await t.settle(300);
+    await sep.dblclick(); t.check(await wide("#review") === 320, "a double click brings the normal width back"); await drag(260); await t.settle(300); t.check(await kind() === "", "dragged to the edge it closes"); await t.click("#views [data-kind=side]"); await t.settle(300); t.check(await wide("#review") === 320, "and comes back with the width it had");
+    await sep.focus(); await t.key("Enter"); await t.settle(300); t.check(await kind() === "", "Enter closes it too");
+  },
   /** The key of Linear in the settings. */
   async ticketKey(t) {
     t.fx.keys.private = { set: true, name: "My workspace", who: "me" }; await t.go("#/settings/tickets"); await t.settle(300); await t.snap("keys");

@@ -53,15 +53,15 @@ export function swapPart(node: HTMLElement, draw: () => void, back = 0): number 
 }
 
 /* ---------- the width of the panels, saved on this device ---------- */
-type Size = "list" | "tree" | "review";
+type Size = "list" | "tree" | "review" | "details";
 const root = document.documentElement;
-/** `list` and `tree` are pixels. `review` is the part of the width that the review gets, in percent. */
+/** `list`, `tree` and `details`, the narrow right sidebar, are pixels. `review` is the part of the width that the review gets, in percent. */
 export function setSize(name: Size, n: number | null) {
   store.set(`size:${name}`, n === null ? "" : String(Math.round(n)));
   if (name === "review") for (const [k, v] of [["--chat", 100 - n!], ["--review", n]] as const) { if (n === null) root.style.removeProperty(k); else root.style.setProperty(k, `${v}fr`); }
   else if (n === null) root.style.removeProperty(`--${name}`); else root.style.setProperty(`--${name}`, `${Math.round(n)}px`);
 }
-for (const name of ["list", "tree", "review"] as const) { const n = Number(store.get(`size:${name}`, "")); if (n) setSize(name, n); }
+for (const name of ["list", "tree", "review", "details"] as const) { const n = Number(store.get(`size:${name}`, "")); if (n) setSize(name, n); }
 
 type SplitterProps = { label: string; /** The id of the panel. */ controls?: string; range: () => [number, number]; now: () => number; set: (px: number) => void; reset: () => void; hide: () => void; flip?: boolean };
 /** The line between two panels, with the keys of the W3C "window splitter": arrows, Home, End, and Enter to hide. A double click brings the first width back. */
@@ -132,6 +132,7 @@ const both = () => $("#main")!.offsetWidth + $("#review")!.offsetWidth;
 export function Review() {
   const shown = useApp((s) => s.review);
   return <aside id="review" aria-label={shown?.kind === "side" ? "Details" : "Review"} hidden={!shown} data-kind={shown?.kind ?? ""} data-still={shown?.still || undefined}>{shown && <>
-    {shown.kind !== "side" && <Splitter label="Review width" controls="review" flip range={() => [both() * .3, both() * .75]} now={() => $("#review")!.offsetWidth} set={(px) => setSize("review", px / both() * 100)} reset={() => setSize("review", null)} hide={leaveReview} />}
+    {shown.kind === "side" ? <Splitter key="details" label="Details width" controls="review" flip range={() => [260, Math.min(600, both() / 2)]} now={() => $("#review")!.offsetWidth} set={(px) => setSize("details", px)} reset={() => setSize("details", null)} hide={leaveReview} />
+      : <Splitter key="review" label="Review width" controls="review" flip range={() => [both() * .3, both() * .75]} now={() => $("#review")!.offsetWidth} set={(px) => setSize("review", px / both() * 100)} reset={() => setSize("review", null)} hide={leaveReview} />}
     <Fragment key={shown.key}>{shown.body}</Fragment></>}</aside>;
 }
