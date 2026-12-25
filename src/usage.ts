@@ -7,7 +7,7 @@ import { isOwnFolder, listRunning, runningToSession, type Running, type Session 
 import { findTranscript } from "./transcript.ts";
 
 /** One Claude Code process and the memory it uses. `session` is null for one that no list knows, as a spare of the background service. */
-export type User = { pid: number; mb: number; /** 0 is no limit, or not known. */ limitGb: number; where: string; age: number; /** Seconds without work, when that is known. */ idle: number | null; /** Hwee runs it for the tickets. */ own?: true; session: Pick<Session, "id" | "profile" | "title" | "control" | "status" | "held"> | null };
+export type User = { pid: number; mb: number; /** 0 is no limit, or not known. */ limitGb: number; where: string; age: number; /** Seconds without work, when that is known. */ idle: number | null; /** Hwee runs it to use the connections of Claude. */ own?: true; session: Pick<Session, "id" | "profile" | "title" | "control" | "status" | "held"> | null };
 export type Users = { users: User[]; stacks: Stack[]; leftovers: Leftover[]; errors: string[] };
 
 /** When the conversation last changed. devmem only sees the processor, and a session that waits for an answer from Claude uses none. */

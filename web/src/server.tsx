@@ -140,7 +140,7 @@ const HOURS = 4;
 const canEnd = (u: User) => u.session?.control === "full" || u.session?.control === "background";
 /** Only what this dashboard runs. A terminal is closed one at a time, and never by "Close idle": you may have typed something there. */
 const isIdle = (u: User) => canEnd(u) && u.session!.status === "idle" && (u.idle ?? 0) >= HOURS * 3600;
-const nameOf = (u: User) => u.session?.title ?? (u.own ? "Hwee's connection to your tickets" : u.where.includes("/spare") ? "Ready for the next background session" : "A Claude process that no list shows");
+const nameOf = (u: User) => u.session?.title ?? (u.own ? "Hwee's own, for tickets and pull requests" : u.where.includes("/spare") ? "Ready for the next background session" : "A Claude process that no list shows");
 const processes = (n: number) => `${n} process${n === 1 ? "" : "es"}`;
 const sum = (all: { mb: number }[]) => all.reduce((n, x) => n + x.mb, 0);
 /** What ends, by name, before anything does. */

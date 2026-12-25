@@ -68,14 +68,19 @@ export async function claude(profile: Profile, args: string[]): Promise<string> 
   return stdout;
 }
 
-/** The folder where Hwee runs its own Claude Code, the one for the tickets (connect.ts). A program names its folder without links. */
+/** The folder where Hwee runs its own Claude Code, the one that lends its connections (connect.ts). A program names its folder without links. */
 export const isOwnFolder = (cwd: string): boolean => { try { return cwd === DIR || cwd === realpathSync(DIR); } catch { return false; } };
 
-/** Without the ones that are no conversation of yours: those of claude-mem, and Hwee's own. A session that you open in Hwee's folder yourself stays. */
+/** Hwee's own never saves a conversation. One that is saved always stays in the list: hidden, it would look stopped, and you could open it a second time. */
+const isOwn = async (s: Running) => s.held?.app === OTHER && isOwnFolder(s.cwd) && !(await Promise.all(profileIds().map((p) => findTranscript(p, s.sessionId)))).some(Boolean);
+
+/** Without the ones that are no conversation of yours: those of claude-mem, and Hwee's own. */
 async function agents(profile: Profile): Promise<Running[]> {
   const all = (JSON.parse(await claude(profile, ["agents", "--json"])) as Running[]).filter((s) => s.sessionId && !s.cwd.includes("/.claude-mem/"));
-  const running = await Promise.all(all.map(async (s): Promise<Running> => ({ ...s, on: profile, ...(s.kind !== "background" && s.pid ? { held: await holderOf(profile, s.pid) } : {}) })));
-  return running.filter((s) => s.held?.app !== OTHER || !isOwnFolder(s.cwd));
+  return (await Promise.all(all.map(async (one): Promise<Running[]> => {
+    const s: Running = { ...one, on: profile, ...(one.kind !== "background" && one.pid ? { held: await holderOf(profile, one.pid) } : {}) };
+    return (await isOwn(s)) ? [] : [s];
+  }))).flat();
 }
 
 const cache = new Map<Profile, { at: number; value: Promise<Running[]> }>();
