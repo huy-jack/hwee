@@ -21,8 +21,8 @@ export function isPassword(password: string, saved: string): boolean {
 }
 
 /**
- * A short password is safe only when nobody can try many. One count for everybody: through HTTPS every
- * device has the address of `tailscale serve`. Devices that are logged in do not use this.
+ * A short password is safe only when nobody can try many. One count for everybody: only your own network
+ * can try at all (gate.ts). Devices that are logged in do not use this.
  */
 export class TryLimit {
   static readonly MAX = 5;

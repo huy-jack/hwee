@@ -15,7 +15,7 @@ const ROOT = join(import.meta.dirname, ".."), OUT = join(ROOT, "out"), STAGE = j
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")), lock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8")).packages;
 const tool = (name: string, ...args: string[]) => execFileSync(process.execPath, [join(ROOT, "node_modules", name), ...args], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
 /** The server needs only these. The rest of `dependencies` is inside the built page. */
-const SERVER = ["@anthropic-ai/claude-agent-sdk", "web-push", "sherpa-onnx-node"];
+const SERVER = ["@anthropic-ai/claude-agent-sdk", "web-push", "sherpa-onnx-node", "@simplewebauthn/server"];
 
 rmSync(OUT, { recursive: true, force: true }); mkdirSync(APP, { recursive: true });
 tool("vite/bin/vite.js", "build", "--logLevel", "error");

@@ -60,6 +60,6 @@
 /* Settings, Profiles. */
 .sample.who { background: var(--who); }
 .profiles { margin: 16px 0 0; padding: 0; list-style: none; } .profiles > li { padding: 14px 0 14px 16px; border-bottom: 1px solid var(--line); border-left: 3px solid var(--who); margin-bottom: 14px; }
-.profiles b { margin-right: 10px; } .profiles code { overflow-wrap: anywhere; } .profiles small { display: block; margin-top: 4px; color: var(--soft); } .profiles small.bad { color: var(--text); font-weight: 500; } .profiles .chips { margin-top: 10px; }
+.profiles.plain > li { padding-left: 0; border-left: 0; } .profiles b { margin-right: 10px; } .profiles code { overflow-wrap: anywhere; } .profiles small { display: block; margin-top: 4px; color: var(--soft); } .profiles small.bad { color: var(--text); font-weight: 500; } .profiles .chips { margin-top: 10px; }
 .profiles .how { display: grid; justify-items: start; gap: 6px; margin: 8px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--sunk); } .profiles .how small { margin: 0; }
 .profile > label, .profile > fieldset { display: block; margin: 0 0 14px; padding: 0; border: 0; font-weight: 500; } .profile :is(input:not([type="radio"]), textarea) { display: block; width: 100%; margin-top: 6px; font-weight: 400; } .profile small { display: block; color: var(--soft); font-weight: 400; } .profile .chips { margin-top: 8px; font-weight: 400; }

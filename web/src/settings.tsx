@@ -1,13 +1,14 @@
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import { attempt, call, loadSaved, saveSetting } from "./api.ts";
+import { useEffect, useReducer, useState, type ReactNode } from "react";
+import { loadSaved, saveSetting } from "./api.ts";
 import { useModels } from "./compose.tsx";
 import { GitDiff } from "./files.tsx";
 import { folderDialog } from "./folder.tsx";
 import { Icon } from "./icons.tsx";
 import { EFFORTS, fine, KEY, MODES, store, type Options } from "./lib.ts";
+import { Security } from "./login.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Profiles } from "./profiles.tsx";
-import { endpointHere, Push } from "./push.tsx";
+import { Push } from "./push.tsx";
 import { firstFolder, knownFolders, lastPage } from "./route.ts";
 import { savedPanel } from "./saved.tsx";
 import { get, set, startWith, toast, useApp } from "./state.ts";
@@ -16,13 +17,13 @@ import { canTalk, listen, PHONE, talkKey, talkKeyName, talkSends } from "./talk.
 import { FIRST_KEY } from "./talkkey.ts";
 import type { Profile } from "./types.ts";
 import { Usage } from "./usage.tsx";
-import { Choice, confirmDialog, OptionList, useMedia } from "./ui.tsx";
+import { Choice, OptionList, useMedia } from "./ui.tsx";
 import { Updates } from "./update.tsx";
 
 /* The settings page. A choice counts at once: there is no Save button. The look and the Enter key belong to this device, the rest to the server. */
 const SECTIONS: Record<string, [name: string, sign: string, note: string, part: () => ReactNode]> = {
   look: ["Look", "eye", "Theme, fonts and sizes", Look], profiles: ["Profiles", "plug", "Claude logins and their folders", Profiles], start: ["New sessions", "plus", "Folder, model and mode", Start], messages: ["Messages", "reply", "Enter key, speech and Run", Messages],
-  notifications: ["Notifications", "bell", "What you hear, and when", Notices], sessions: ["Sessions", "side", "Restart, idle time and more", Sessions], tickets: ["Connections", "web", "Linear, Jira and Bitbucket", Links], usage: ["Usage", "tokens", "Tokens for each session", Usage], updates: ["Updates", "install", "New versions of Hwee", () => <Updates />], security: ["Security", "default", "Password and devices", Security],
+  notifications: ["Notifications", "bell", "What you hear, and when", Notices], sessions: ["Sessions", "side", "Restart, idle time and more", Sessions], tickets: ["Connections", "web", "Linear, Jira and Bitbucket", Links], usage: ["Usage", "tokens", "Tokens for each session", Usage], updates: ["Updates", "install", "New versions of Hwee", () => <Updates />], security: ["Security", "default", "Passkeys, password and devices", Security],
 };
 /** `at` is "" on the list of the sections, which only a phone shows alone. */
 export function SettingsPage({ at }: { at: string }) {
@@ -133,22 +134,5 @@ function Sessions() {
     {limits && <Chips label="Memory for each session" of={[[4, "4 GB"], [6, "6 GB"], [8, "8 GB"], [12, "12 GB"], [0, "No limit"]]} value={sessionMemory} pick={(v) => void saveSetting("sessionMemory", v)} note="When a session with its tests needs more, its biggest command ends and the session says so. The other sessions go on. For sessions that open from now on." />}
     <Flip sign="gauge" label="Protect the server" note="Asks before a new session when memory or disk is low, and refuses when almost no memory is left." on={guard} pick={(on) => void saveSetting("guard", on)} />
     <Chips label="Show stopped sessions of the last" of={[[3, "3 days"], [7, "7 days"], [14, "14 days"], [30, "30 days"]]} value={days} pick={(v) => void saveSetting("days", v)} note="Older ones are in the search: “Search all conversations”." />
-  </>;
-}
-
-/* ---------- security ---------- */
-function Security() {
-  const send = useRef<HTMLButtonElement>(null), out = useRef<HTMLButtonElement>(null);
-  const change = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget, [now, next] = [...form.querySelectorAll("input")].map((i) => i.value);
-    void attempt(send.current, async () => { await call("/api/password", { now, next }); form.reset(); toast("The password is changed. Devices that are logged in stay logged in."); });
-  };
-  const logOut = () => confirmDialog("Log out all other devices?", "They need the password again, and their notifications stop. This device stays logged in.", "Log out the others", () => attempt(out.current, async () => {
-    await call("/api/logout-others", { endpoint: await endpointHere() }); toast("All other devices are logged out.");
-  }));
-  return <>
-    <h3>Password</h3><form className="set" onSubmit={change}><label>Current password<input type="password" required autoComplete="current-password" /></label><label>New password<small>At least 8 characters.</small><input type="password" required minLength={8} maxLength={200} autoComplete="new-password" /></label><div className="actions"><button ref={send} className="btn primary" type="submit">Change password</button></div></form>
-    <h3>Devices</h3><div className="set"><small>Use this when a phone or a computer is lost.</small><div className="actions"><button ref={out} className="btn bad" type="button" onClick={logOut}>Log out all other devices</button></div></div>
   </>;
 }

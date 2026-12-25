@@ -146,7 +146,7 @@ When open sessions have to stop for it, `hwee update` says so and changes nothin
 
 ## On your phone or another computer
 
-You do not need this on one computer. Hwee listens only on the computer it runs on. The other device needs only a browser, and one of these two ways to reach it.
+You do not need this on one computer. Hwee listens only on the computer it runs on. The other device needs only a browser, and one of these ways to reach it.
 
 <details>
 <summary><b>With Tailscale: phone and laptop</b></summary>
@@ -158,6 +158,30 @@ tailscale serve --bg 5197
 ```
 
 It prints an `https://` address that only your own devices can open. Notifications on the phone and "Install as an app" need this address.
+</details>
+
+<details>
+<summary><b>Without a VPN on the phone: Tailscale Funnel and a passkey</b></summary>
+
+[Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) puts the page on the open internet, at the same `https://` address. The password does not work there. Only a **passkey** does: your face, your finger or the PIN of your device.
+
+1. Set up Tailscale as above, and open the `https://` address on your phone with Tailscale on. If you use Hwee as an app there, do it in the app.
+2. Log in with your password. In **Settings, Security**, press **Add a passkey**.
+3. On the computer with Hwee, run this. The first time, Tailscale shows a link to allow it:
+
+   ```sh
+   tailscale funnel --bg 5197
+   ```
+
+4. Run `hwee doctor`. It says if the page is on the internet, and how many passkeys you have.
+5. Turn Tailscale off on the phone. Hwee still opens.
+
+- To make the page private again: `tailscale serve --bg 5197`
+- On a new device without your passkey, turn Tailscale on once and log in with the password.
+- A passkey belongs to one address. After you rename the computer in Tailscale, add your passkeys again.
+- Never use `tailscale funnel --tcp` or `--tls-terminated-tcp` for Hwee. It cannot see then who comes from the internet, and the password would work there.
+- Before you go back to a version older than this feature, make the page private. Those versions take the password from everybody.
+- Did you set Hwee up with `--host`? Put `http://<address>:5197` in the place of `5197`.
 </details>
 
 <details>
@@ -180,13 +204,14 @@ Then open http://localhost:5198. The microphone works there too.
 ## Safety
 
 > [!IMPORTANT]
-> Who has the password can run commands on your computer as you. Choose a long one, and never put the page on the open internet.
+> Who has the password can run commands on your computer as you. Choose a long one. Put the page on the open internet only with Tailscale Funnel and a passkey, as above: a mistake in Hwee would be open to everybody there.
 
 - Hwee refuses to listen on every network.
-- After 5 wrong passwords in 15 minutes, nobody can log in for a while.
+- After 5 wrong passwords in 15 minutes, nobody can log in with it for a while. At a public address it never works.
 - Your password is saved only as a hash. Hwee never sees the password or the token of your Claude login.
 - Linear, Jira and Bitbucket: Hwee uses the connection of Claude and keeps no key. It changes a ticket only when you press a button, and it changes nothing in Bitbucket.
-- **Settings, Security** logs out every other device.
+- A device stays logged in for 90 days, or until you do not use it for 30 days.
+- **Settings, Security** shows every device that is logged in, and logs out one of them or all others.
 
 ## Help
 

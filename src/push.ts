@@ -17,7 +17,7 @@ const SUBJECT = process.env.DASHBOARD_PUSH_SUBJECT ?? "https://example.com";
 const POLL_MS = Number(process.env.DASHBOARD_PUSH_POLL_MS ?? 5_000);
 const MAX_DEVICES = 20;
 
-export type Device = { endpoint: string; keys: { p256dh: string; auth: string }; /** Also tell when Claude finishes. */ done: boolean; /** Tell when most of the 5-hour limit is used. A device from before this choice has none, and gets it. */ usage?: boolean; /** Tell when the server is almost out of memory or disk. The same for an older device. */ server?: boolean; /** Nothing about the sessions and the limit of these profiles. */ mute?: Profile[] };
+export type Device = { endpoint: string; /** The login that turned them on. */ login?: string; keys: { p256dh: string; auth: string }; /** Also tell when Claude finishes. */ done: boolean; /** Tell when most of the 5-hour limit is used. A device from before this choice has none, and gets it. */ usage?: boolean; /** Tell when the server is almost out of memory or disk. The same for an older device. */ server?: boolean; /** Nothing about the sessions and the limit of these profiles. */ mute?: Profile[] };
 type Saved = { publicKey: string; privateKey: string; devices: Device[] };
 export type Note = { title: string; body: string; tag: string; url: string };
 
@@ -39,8 +39,12 @@ export const findDevice = (endpoint: unknown) => saved?.devices.find((d) => d.en
 export function removeDevice(endpoint: unknown): void {
   if (findDevice(endpoint)) save({ ...store(), devices: store().devices.filter((d) => d.endpoint !== endpoint) });
 }
-/** After "Log out all other devices": those are gone or lost, so they get nothing more. */
-export const keepDevice = (endpoint: unknown) => { if (saved) save({ ...saved, devices: saved.devices.filter((d) => d.endpoint === endpoint) }); };
+/** Logged out by you: that device is gone or lost, so it gets nothing more. */
+export function removeDevicesOf(logins: string[]): void {
+  if (saved?.devices.some((d) => logins.includes(d.login ?? ""))) save({ ...saved, devices: saved.devices.filter((d) => !logins.includes(d.login ?? "")) });
+}
+/** After "Log out all other devices". One from before the logins had names is known only by its address. */
+export const keepDevicesOf = (login: string, endpoint: unknown) => { if (saved) save({ ...saved, devices: saved.devices.filter((d) => d.login === login || d.endpoint === endpoint) }); };
 export function addDevice(device: Device): void {
   const others = store().devices.filter((d) => d.endpoint !== device.endpoint);
   // A page from before this choice sends none: the choice of the device stays.

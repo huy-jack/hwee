@@ -1,19 +1,20 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { attempt, call, refreshList, switchProfile } from "./api.ts";
+import { refreshList, switchProfile } from "./api.ts";
 import { Home } from "./home.tsx";
 import { Icon } from "./icons.tsx";
 import { Review, setSize, showList, Splitter } from "./layout.tsx";
 import { $ } from "./lib.ts";
 import { List } from "./list.tsx";
+import { Login } from "./login.tsx";
 import { keepPush, pushPanel } from "./push.tsx";
 import { go, openNew, route, start } from "./route.ts";
 import { Meter, MeterButton } from "./server.tsx";
 import { UpdateRow } from "./update.tsx";
 import { SessionView } from "./session.tsx";
 import { SettingsPage } from "./settings.tsx";
-import { get, hideToast, isProfile, nameOf, set, setNow, toast, useApp } from "./state.ts";
+import { get, isProfile, nameOf, set, setNow, toast, useApp } from "./state.ts";
 import { Dialog, panel, Soft, useMedia } from "./ui.tsx";
 import "what-input"; // says on the root element if you use the mouse, a finger or the keys, so `public/app.css` marks the focus only for the keys
 import "./keys.ts";
@@ -35,15 +36,6 @@ function Main() {
 function Toast() {
   const { text, shown } = useApp((s) => s.toast);
   return <div id="toast" role="alert" hidden={!shown}>{text}</div>;
-}
-function Login() {
-  const button = useRef<HTMLButtonElement>(null);
-  const logIn = (password: string) => attempt(button.current, async () => {
-    await call("/api/login", { password });
-    document.body.classList.remove("login"); hideToast(); await refreshList(); set({ login: false }); route();
-  });
-  return <form className="form enter" onSubmit={(e) => { e.preventDefault(); void logIn(e.currentTarget.querySelector("input")!.value); }}>
-    <img src="/icon.svg" alt="" width="44" height="44" /><h1>Hwee</h1><p>This device stays logged in for 90 days.</p><label>Password<input type="password" name="password" required autoComplete="current-password" /></label><button ref={button} className="btn primary" type="submit">Log in</button></form>;
 }
 
 /* ---------- the list and its header ---------- */

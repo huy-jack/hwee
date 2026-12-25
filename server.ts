@@ -10,6 +10,7 @@ import { endHelpers } from "./src/connect.ts";
 import { earlier, promptAt } from "./src/earlier.ts";
 import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
 import { lookFolder } from "./src/folders.ts";
+import { isHttps, isPublic } from "./src/gate.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
 import { closeUnused, forward, openSessions, relay, wholeBody } from "./src/link.ts";
@@ -17,13 +18,15 @@ import { isKey, once } from "./src/once.ts";
 import { withAsking } from "./src/asking.ts";
 import { listAll, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
+import { cookieOf, deviceName, endLogins, logins, startLogin, whoIs, type Login } from "./src/logins.ts";
 import { clearedIn, doneIn, pins, setDone, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
+import { addPasskey, askLogin, askNew, hasPasskey, passkeys, removePasskey, siteOf, usePasskey } from "./src/passkeys.ts";
 import { findProfile, gitTop, HOME, profileIds, profiles, wrongFolder } from "./src/profile.ts";
 import { checkProfile, details, removeProfile, saveProfile, shown } from "./src/profiles.ts";
 import { prLink } from "./src/prlinks.ts";
 import { addPrompt, removePrompt, savedPrompts } from "./src/prompts.ts";
 import { readPullFiles, readPulls, withPulls } from "./src/pulls.ts";
-import { addDevice, findDevice, keepDevice, parseDevice, publicKey, removeDevice, send, watch } from "./src/push.ts";
+import { addDevice, findDevice, keepDevicesOf, parseDevice, publicKey, removeDevice, removeDevicesOf, send, watch } from "./src/push.ts";
 import { describe } from "./src/sessions.ts";
 import { change, settings } from "./src/settings.ts";
 import { BUILD } from "./src/part.ts";
@@ -48,17 +51,38 @@ if (!existsSync(TOKEN_FILE)) {
   mkdirSync(dirname(TOKEN_FILE), { recursive: true, mode: 0o700 });
   writeFileSync(TOKEN_FILE, `${randomBytes(24).toString("base64url")}\n`, { mode: 0o600 });
 }
-let TOKEN = readFileSync(TOKEN_FILE, "utf8").trim(); // "Log out all other devices" makes a new one
+/** Only for a computer without a password yet: then this is the password. */
+const TOKEN = readFileSync(TOKEN_FILE, "utf8").trim();
 if (TOKEN.length < 24) throw new Error(`The token in ${TOKEN_FILE} is too short.`);
 const sha = (s: string) => createHash("sha256").update(s).digest();
 const isToken = (s: string) => timingSafeEqual(sha(s), sha(TOKEN));
-// People log in with the password. The token then only fills the cookie, so a short password cannot be guessed there.
 const PASSWORD_FILE = process.env.DASHBOARD_PASSWORD_FILE ?? join(DIR, "password");
 const passwordTime = () => (existsSync(PASSWORD_FILE) ? statSync(PASSWORD_FILE).mtimeMs : 0);
 let tries = new TryLimit(), triesFor = passwordTime();
 const canLogIn = (s: string) => (existsSync(PASSWORD_FILE) ? isPassword(s, readFileSync(PASSWORD_FILE, "utf8")) : isToken(s.trim()));
 
-const logIn = (res: ServerResponse) => res.setHeader("set-cookie", `dash=${TOKEN}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${90 * 86_400}`);
+/** Every open page and its login, to end them when their login ends. */
+const pages = new Map<ServerResponse, string>();
+const keepPage = (res: ServerResponse, me: Login) => { pages.set(res, me.id); res.on("close", () => pages.delete(res)); };
+const closePages = (gone: string[]) => { for (const [page, id] of pages) if (gone.includes(id)) page.destroy(); };
+/** You end these, so they also get no more notifications. After 90 days a login ends by itself, and then those go on: silence would look like "nothing needs you". */
+function logOut(which: (l: Login) => boolean): void {
+  const gone = endLogins(which);
+  removeDevicesOf(gone); closePages(gone);
+}
+function logIn(req: IncomingMessage, res: ServerResponse, key?: string): void {
+  const https = isHttps(req.headers), old = whoIs(req.headers), { secret } = startLogin({ name: deviceName(req.headers["user-agent"]), https, key });
+  if (old) closePages(endLogins((l) => l.id === old.id)); // the same device again: one line in the list
+  res.setHeader("set-cookie", cookieOf(secret, https));
+}
+/** The password works only here and through Tailscale. On the open internet everybody could try it. */
+const NOT_PUBLIC: Record<string, string> = { "/api/login": "log in with the password", "/api/password": "change the password", "/api/passkeys/new": "add a passkey", "/api/passkeys/add": "add a passkey" };
+/** The address that a passkey is for. */
+function siteFor(req: IncomingMessage) {
+  const site = siteOf(req.headers);
+  if (!site) throw new HttpError(409, "A passkey needs the https:// address of this computer.");
+  return site;
+}
 /** The wrong tries of the login screen and of "Change password" count together. */
 function checkPassword(value: unknown): void {
   // Who can write that file already controls this computer, so a new password also ends the wait.
@@ -77,12 +101,6 @@ const openFolder = (id: string) => openSessions().then((open) => open.sessions.f
 /** The name under which the browsers of a session are shared. */
 const browserOf = async (id: string) => (await openSessions()).sessions.find((s) => s.id === id)?.browser;
 
-function cookieToken(req: IncomingMessage): string {
-  return req.headers.cookie?.match(/(?:^|;\s*)dash=([^;]+)/)?.[1] ?? "";
-}
-
-/** Every open page, to end them when their login ends. */
-const pages = new Set<ServerResponse>();
 /** What the session service answers. The rest is answered here, so it also works while that service restarts. */
 const THERE = new Set("stream pending context mcp message takeback run stopshell stopwork takeover stop end continue leave copy edit interrupt close mode model effort rename answer".split(" "));
 
@@ -102,7 +120,7 @@ function admitVoice(): Voice {
   return voice;
 }
 
-async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Login): Promise<void> {
   const match = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(\w+)$/);
   if (match ? THERE.has(match[2]) : url.pathname === "/api/catalog" || (url.pathname === "/api/sessions" && req.method === "POST")) {
     const start = async () => { if (req.method === "POST" && (!match || STARTS.has(match[2]))) await admit(url, match?.[2] === "copy" || match?.[2] === "edit" ? undefined : match?.[1]); };
@@ -112,7 +130,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       return void res.writeHead(status, headers).end(answer);
     }
     await start();
-    if (match?.[2] === "stream") { pages.add(res); res.on("close", () => pages.delete(res)); }
+    if (match?.[2] === "stream") keepPage(res, me);
     return forward(req, res);
   }
   if (req.method === "GET" && url.pathname === "/api/sessions") {
@@ -204,7 +222,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     if (what === "screen") {
       const name = await browserOf(id);
       if (!name) throw new HttpError(409, "This session is not open in Hwee.");
-      pages.add(res); res.on("close", () => pages.delete(res));
+      keepPage(res, me);
       return showScreen(res, id, name);
     }
     const profile = parseProfile(url.searchParams.get("profile"));
@@ -304,18 +322,20 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       writeSecret(PASSWORD_FILE, hashPassword(body.next));
       return json(res, 200, {});
     }
-    case "/api/logout-others": {
-      if (!existsSync(PASSWORD_FILE)) throw new HttpError(409, "Set a password first. Without one, the token is your login, and this makes a new token.");
-      const next = randomBytes(24).toString("base64url");
-      writeSecret(TOKEN_FILE, next);
-      TOKEN = next; logIn(res); keepDevice(body.endpoint);
-      setTimeout(() => { for (const page of pages) page.destroy(); }, 200); // this device connects again with its new login
+    case "/api/logout-others": keepDevicesOf(me.id, body.endpoint); logOut((l) => l.id !== me.id); return json(res, 200, {});
+    case "/api/logins/end": {
+      if (body.id === me.id) throw new HttpError(400, "This is the device that you use now.");
+      logOut((l) => l.id === body.id);
       return json(res, 200, {});
     }
+    case "/api/passkeys/new": return json(res, 200, await askNew(siteFor(req)));
+    case "/api/passkeys/add": await addPasskey(siteFor(req), body.answer, deviceName(req.headers["user-agent"])); return json(res, 200, {});
+    // Who has the lost phone can be logged in with its passkey, so that ends too. Not on this device: you are the one who removes it.
+    case "/api/passkeys/remove": removePasskey(body.id); logOut((l) => l.key === body.id && l.id !== me.id); return json(res, 200, {});
     case "/api/push/on": {
       const device = parseDevice(body);
       if (!device) throw new HttpError(400, "This browser sent a bad subscription.");
-      addDevice(device);
+      addDevice({ ...device, login: me.id });
       return json(res, 200, {});
     }
     case "/api/prompts/add": {
@@ -364,23 +384,43 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
   }
 }
 
+const isOwn = (origin: string, host?: string) => URL.canParse(origin) && new URL(origin).host === host;
 const server = createServer(async (req, res) => {
   res.setHeader("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("referrer-policy", "no-referrer");
   try {
+    if (!URL.canParse(req.url ?? "/", "http://dashboard")) throw new HttpError(400, "Bad address.");
     const url = new URL(req.url ?? "/", "http://dashboard");
     if (sendFile(PAGE, req, res, url.pathname)) return;
     // A page on another site must not be able to drive this server through your browser.
-    if (req.method === "POST" && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new HttpError(403, "Wrong origin.");
-    if (req.method === "POST" && url.pathname === "/api/login") {
+    if (req.method === "POST" && req.headers.origin && !isOwn(req.headers.origin, req.headers.host)) throw new HttpError(403, "Wrong origin.");
+    const open = isPublic(req.headers), at = `${req.method} ${url.pathname}`;
+    // Before the password is read and before a wrong try counts: a stranger must not be able to stop your own login.
+    if (open && req.method === "POST" && Object.hasOwn(NOT_PUBLIC, url.pathname)) throw new HttpError(403, `This is the public address. Turn on Tailscale on this device to ${NOT_PUBLIC[url.pathname]}.`);
+    if (at === "GET /api/login") return json(res, 200, { password: !open, passkey: hasPasskey(siteOf(req.headers)) });
+    if (at === "POST /api/login") {
       const body = await readBody(req);
       checkPassword(body.password);
-      logIn(res);
+      logIn(req, res);
       return json(res, 200, {});
     }
-    if (!isToken(cookieToken(req))) throw new HttpError(401, "Log in first.");
-    await api(req, res, url);
+    if (at === "POST /api/passkey/ask") return json(res, 200, await askLogin(siteFor(req)));
+    if (at === "POST /api/passkey/login") {
+      const site = siteFor(req), key = await usePasskey(site, (await readBody(req, 20_000)).answer);
+      logIn(req, res, key);
+      return json(res, 200, {});
+    }
+    const me = whoIs(req.headers);
+    if (!me) throw new HttpError(401, "Log in first.");
+    if (at === "GET /api/logins") {
+      const site = siteOf(req.headers);
+      return json(res, 200, {
+        logins: logins().map(({ id, name, key, made, seen }) => ({ id, name, passkey: Boolean(key), made, seen, here: id === me.id })),
+        passkeys: passkeys().map(({ id, name, made, used, site: at }) => ({ id, name, made, used, site: at === site?.name ? "" : at })), open, can: Boolean(site) && !open,
+      });
+    }
+    await api(req, res, url, me);
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 500;
     if (status === 500) console.error(e);
@@ -399,6 +439,7 @@ rmSync(join(DIR, "linear.json"), { force: true }); // the key of an older versio
 // The session service may still start. Then the first look is in a day.
 const sweep = () => void sweepUnused().catch((e: Error) => console.error(`Browser profiles: ${e.message}`));
 setTimeout(sweep, 60_000); setInterval(sweep, 86_400_000);
+setInterval(() => { const good = new Set(logins().map((l) => l.id)); closePages([...pages.values()].filter((id) => !good.has(id))); }, 60_000); // a page that stays open asks for its login only once
 setInterval(() => void closeQuiet().catch(() => {}), 60_000);
 await startHealth(); // before the first message can ask for a new session
 void watch();
@@ -409,6 +450,6 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal
   if (host) { host.stop(); process.exit(0); }
   // What was asked already still gets its answer. An open page connects again by itself.
   server.close(() => process.exit(0));
-  for (const page of pages) page.destroy();
+  for (const page of pages.keys()) page.destroy();
   setTimeout(() => process.exit(0), 3_000);
 });

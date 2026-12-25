@@ -1,0 +1,88 @@
+import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import { useEffect, useRef, useState } from "react";
+import { attempt, call, refreshList } from "./api.ts";
+import { ago, plural } from "./lib.ts";
+import { endpointHere, keepPush } from "./push.tsx";
+import { route } from "./route.ts";
+import { hideToast, set, toast } from "./state.ts";
+import { confirmDialog, Soft } from "./ui.tsx";
+
+/* The login screen, and the devices and passkeys in Settings, Security. */
+
+/** What works at this address. On the open internet the password does not. */
+type Ways = { password: boolean; passkey: boolean };
+/** At the start, and each time you come back: you were in Tailscale to turn it on, and an installed app has no button to load the page again. */
+function useLook(look: () => void) {
+  useEffect(() => {
+    const back = () => { if (!document.hidden) look(); };
+    look(); document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, []);
+}
+/** The browser throws the same error when you close its window and when it has no passkey for this address. */
+const orSay = (text: string) => (e: Error) => { throw e.name === "NotAllowedError" || e.name === "AbortError" ? new Error(text) : e; };
+
+export function Login() {
+  const button = useRef<HTMLButtonElement>(null), other = useRef<HTMLButtonElement>(null), [ways, setWays] = useState<Ways | null>(null);
+  // Without an answer the password is the way: that is how it is at home.
+  useLook(() => void call<Ways>("/api/login").then(setWays, () => setWays((now) => now ?? { password: true, passkey: false })));
+  const enter = async () => { document.body.classList.remove("login"); hideToast(); await refreshList(); set({ login: false }); route(); void keepPush().catch(() => {}); };
+  const byPassword = (password: string) => attempt(button.current, async () => { await call("/api/login", { password }); await enter(); });
+  const byPasskey = () => attempt(other.current, async () => {
+    const answer = await startAuthentication({ optionsJSON: await call("/api/passkey/ask", {}) }).catch(orSay("No passkey was used. Try again."));
+    await call("/api/passkey/login", { answer }); await enter();
+  });
+  const passkey = ways?.passkey && browserSupportsWebAuthn();
+  return <form className="form enter" onSubmit={(e) => { e.preventDefault(); if (ways?.password) void byPassword(e.currentTarget.querySelector("input")!.value); }}>
+    <img src="/icon.svg" alt="" width="44" height="44" /><h1>Hwee</h1>
+    {ways && <p>{ways.password || passkey ? "This device stays logged in for 90 days." : "This is the public address, and it needs a passkey."}</p>}
+    {ways?.password && <><label>Password<input type="password" name="password" required autoComplete="current-password" /></label><button ref={button} className="btn primary" type="submit">Log in</button></>}
+    {passkey && <button ref={other} className={ways.password ? "btn" : "btn primary"} type="button" onClick={byPasskey}>Log in with a passkey</button>}
+    {ways && !ways.password && <small>{passkey ? "No passkey on this device? " : ""}Turn on Tailscale on this device and come back here. Then log in with your password{passkey ? "." : " and add a passkey in Settings, Security."}</small>}
+  </form>;
+}
+
+type Seen = {
+  logins: { id: string; name: string; passkey: boolean; made: number; seen: number; here: boolean }[];
+  passkeys: { id: string; name: string; made: number; used: number | null; /** Another address, or "". */ site: string }[];
+  /** This page came over the open internet. */ open: boolean; /** A passkey can be added here. */ can: boolean;
+};
+const since = (t: number) => (ago(t) === "now" ? "now" : `${ago(t)} ago`);
+export function Security() {
+  const send = useRef<HTMLButtonElement>(null), out = useRef<HTMLButtonElement>(null), more = useRef<HTMLButtonElement>(null), [seen, setSeen] = useState<Seen | null>(null);
+  const load = async () => setSeen(await call<Seen>("/api/logins"));
+  useLook(() => void attempt(null, load));
+  if (!seen) return <Soft>Loading…</Soft>;
+  const { logins, passkeys, open, can } = seen, others = logins.length - 1;
+  const change = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget, [now, next] = [...form.querySelectorAll("input")].map((i) => i.value);
+    void attempt(send.current, async () => { await call("/api/password", { now, next }); form.reset(); toast("The password is changed. Devices that are logged in stay logged in."); });
+  };
+  const add = () => attempt(more.current, async () => {
+    const answer = await startRegistration({ optionsJSON: await call("/api/passkeys/new", {}) }).catch((e: Error) => { throw e.name === "InvalidStateError" ? new Error("This device has a passkey for Hwee already.") : e; }).catch(orSay("No passkey was made. Try again."));
+    await call("/api/passkeys/add", { answer }); await load(); toast("The passkey is added.");
+  });
+  const ask = (title: string, text: string, yes: string, path: string, body: object, done: string) => confirmDialog(title, text, yes, () => attempt(null, async () => { await call(path, body); await load(); toast(done); }));
+  const logOut = () => confirmDialog("Log out all other devices?", "They have to log in again, and their notifications stop. This device stays logged in.", "Log out the others", () => attempt(out.current, async () => {
+    await call("/api/logout-others", { endpoint: await endpointHere() }); await load(); toast("All other devices are logged out.");
+  }));
+  return <>
+    <h3>Passkeys</h3><div className="set"><small>Log in with your face, your finger or the PIN of your device. On a public address this is the only way in.</small></div>
+    {passkeys.length > 0 && <ul className="profiles plain">{passkeys.map((k) => <li key={k.id}>
+      <b>{k.name}</b><small>{`Added ${since(k.made)}, ${k.used ? `used ${since(k.used)}` : "not used yet"}`}</small>
+      {k.site && <small className="bad">{`Only for the address ${k.site}`}</small>}
+      <div className="chips"><button className="btn" type="button" aria-label={`Remove the passkey of ${k.name}`} onClick={() => ask("Remove this passkey?", "Nobody can log in with it any more, and other devices that used it are logged out. Delete it on the device too: Hwee cannot do that.", "Remove", "/api/passkeys/remove", { id: k.id }, "The passkey is removed.")}>Remove</button></div>
+    </li>)}</ul>}
+    <div className="set">{can && browserSupportsWebAuthn() ? <div className="actions"><button ref={more} className="btn primary" type="button" onClick={add}>Add a passkey</button></div>
+      : <small>{open ? "To add a passkey, turn on Tailscale on this device and come back here." : can ? "This browser has no passkeys." : "To add a passkey, open Hwee at its https:// address."}</small>}</div>
+    <h3>Password</h3>{open ? <div className="set"><small>The password does not work at the public address. To change it, turn on Tailscale on this device and come back here.</small></div>
+      : <form className="set" onSubmit={change}><label>Current password<input type="password" required autoComplete="current-password" /></label><label>New password<small>At least 8 characters.</small><input type="password" required minLength={8} maxLength={200} autoComplete="new-password" /></label><div className="actions"><button ref={send} className="btn primary" type="submit">Change password</button></div></form>}
+    <h3>Devices</h3><div className="set"><small>{others ? `${plural(others, "other device")} ${others === 1 ? "is" : "are"} logged in. Log out a phone or a computer that is lost.` : "Only this device is logged in."}</small></div>
+    <ul className="profiles plain">{logins.map((l) => <li key={l.id}>
+      <b>{l.name}</b><small>{`${l.here ? "This device. " : ""}Logged in ${since(l.made)} with ${l.passkey ? "a passkey" : "the password"}${l.here ? "" : `, used ${since(l.seen)}`}`}</small>
+      {!l.here && <div className="chips"><button className="btn" type="button" aria-label={`Log out ${l.name}`} onClick={() => ask(`Log out ${l.name}?`, "It has to log in again, and its notifications stop.", "Log out", "/api/logins/end", { id: l.id }, `${l.name} is logged out.`)}>Log out</button></div>}
+    </li>)}</ul>
+    {others > 0 && <div className="set"><div className="actions"><button ref={out} className="btn bad" type="button" onClick={logOut}>Log out all other devices</button></div></div>}
+  </>;
+}

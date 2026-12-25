@@ -21,6 +21,10 @@ export class Fixture {
   tells: string[] = [];
   errors: string[] = [];
   locked = false;
+  /** What the login screen offers, and what Settings, Security shows. */
+  ways = { password: true, passkey: false };
+  access: any = { open: false, can: true, passkeys: [{ id: "k1", name: "iPhone, Safari", made: data.NOW - 3 * 86_400_000, used: data.NOW - 7_200_000, site: "" }, { id: "k2", name: "Mac, Chrome", made: data.NOW - 40 * 86_400_000, used: null, site: "old-name.example.ts.net" }],
+    logins: [{ id: "l1", name: "Linux, Chrome", passkey: false, made: data.NOW - 86_400_000, seen: data.NOW, here: true }, { id: "l2", name: "iPhone, app", passkey: true, made: data.NOW - 3 * 86_400_000, seen: data.NOW - 7_200_000, here: false }] };
   /** What the server keeps from the settings page. */
   settings: any = { start: { acme: { folder: "", model: "", effort: "", mode: "", worktree: false }, "private": { folder: "", model: "", effort: "", mode: "", worktree: false } }, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, voice: "v3", updates: "tell" };
   prompts: Record<string, string[]> = { acme: ["Run the tests and fix what fails", "merge", "Explain this in simple words, with one example for each part"], "private": [] };
@@ -118,6 +122,10 @@ export class Fixture {
         const at = this.profiles.some((p) => p.id === profile) ? profile : this.profiles[0].id, own = at === "acme";
         return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], done: this.done, cleared: this.cleared, tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits };
       }
+      case "GET /api/login": return this.ways;
+      case "GET /api/logins": return this.access;
+      case "POST /api/logins/end": this.access = { ...this.access, logins: this.access.logins.filter((l: any) => l.id !== body.id) }; return {};
+      case "POST /api/passkeys/remove": this.access = { ...this.access, passkeys: this.access.passkeys.filter((k: any) => k.id !== body.id) }; return {};
       case "GET /api/profiles": return this.details;
       case "GET /api/profiles/check": return profile === "private" ? { ok: false, text: "Not logged in." } : { ok: true, text: "Logged in as me@example.com (max)" };
       case "POST /api/profiles/save": {

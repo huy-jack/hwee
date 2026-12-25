@@ -6,6 +6,7 @@ import { arch, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs, promisify } from "node:util";
+import { funnelOf } from "./src/gate.ts";
 import { hashPassword, writeSecret } from "./src/login.ts";
 import { psNow } from "./src/holder.ts";
 import { BUILD, withNode } from "./src/part.ts";
@@ -119,6 +120,10 @@ const asksLive = (w: Where) => new Promise<{ part?: string; started?: number; se
 /** The name of the version of the session service that runs. */
 const livePart = async (w: Where): Promise<string> => (await asksLive(w))?.part ?? "";
 const openCount = async (w: Where): Promise<number> => (await asksLive(w))?.sessions?.length ?? -1;
+/** "off" also without Tailscale, or when it does not answer. */
+function funnelNow(port: number): ReturnType<typeof funnelOf> {
+  try { return funnelOf(JSON.parse(spawnSync("tailscale", ["serve", "status", "--json"], { encoding: "utf8", timeout: 20_000 }).stdout), port); } catch { return "off"; }
+}
 async function doctor(): Promise<boolean> {
   let fine = true;
   const check = (good: boolean, yes: string, no: string, must = true) => { if (good) ok(yes); else { bad(no); if (must) fine = false; } };
@@ -127,7 +132,9 @@ async function doctor(): Promise<boolean> {
   check(Boolean(bin), `Claude Code: ${bin}`, "Claude Code was not found. Install it: https://claude.com/claude-code");
   if (bin) for (const p of profiles()) { const r = await checkProfile(p.id); check(r.ok, `Profile ${p.name}: ${r.text}`, `Profile ${p.name}: ${r.text}${p.keys ? "" : ` Run this in a terminal: ${loginCommand(p)}`}`); }
   check(existsSync(PASSWORD), "A password is set", "No password yet: run hwee password");
-  const systemd = hasSystemd(), w = saved();
+  const systemd = hasSystemd(), w = saved(), funnel = funnelNow(w.port), keys = readState<{ keys: unknown[] }>("passkeys.json", { keys: [] }).keys.length;
+  check(funnel !== "raw", funnel === "web" ? `Tailscale Funnel puts the page on the internet. Only a passkey logs in there: you have ${keys}` : "The page is not on the internet through Tailscale Funnel", `Tailscale Funnel sends the port ${w.port} on as plain TCP. Hwee cannot see then that somebody comes from the internet, so they can try your password. Stop it: tailscale funnel reset. Then: tailscale funnel --bg ${urlOf(w)}`);
+  if (funnel === "web" && !keys) bad("No passkey yet, so nobody can log in on the public address. Add one in Settings, Security, with Tailscale on");
   if (LINUX) check(systemd, "systemd runs for this user", "No systemd for this user, so there are no services and no memory limits. hwee start works.", false);
   else {
     // Without this list, a session that is open in a terminal still shows as open, but it cannot be closed from the page.
