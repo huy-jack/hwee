@@ -150,8 +150,8 @@ export async function setUpPhone(port: number, target: string, want: Want, io: I
     say(`  ${secret}\n\n  It works once, for 10 minutes. This waits for your phone. Ctrl+C ends the waiting.`);
     for (;;) {
       await io.wait(1_500);
-      const s = shownLink();
-      if (s?.made !== made) return say("\n  A newer code was made, so this one does not work any more.");
+      const s = shownLink("terminal");
+      if (s?.made !== made) return say("\n  hwee phone runs somewhere else too, and made a newer code. This one does not work any more.");
       if (s.came) { say(); return ok(`${s.came.name} is logged in. Go on there: it shows you the next steps`); }
       if (!s.left || Date.now() - made > LINK_LASTS) return bad("The 10 minutes are over. For a new code, run hwee phone again");
     }

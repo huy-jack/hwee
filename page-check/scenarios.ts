@@ -1074,6 +1074,83 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.fail("POST /api/invite/ask", "This link does not work.", 403); await t.page.evaluate((token) => { location.hash = `#/invite/${token}0`; }, token); await t.settle(300); await t.snap("page-dead"); t.check((await main.innerText()).includes("This link does not work") && !await main.locator('button:text-is("Add a passkey")').count(), "a dead link says so at once"); t.fx.on.clear();
     await open(false); await t.snap("page-no-passkeys"); t.check((await main.innerText()).includes("open it in Safari or Chrome") && !await main.locator('button:text-is("Add a passkey")').count(), "a browser without passkeys says where to go");
   },
+  /** Settings, Phone and devices, and the steps on the computer. Each step begins by itself when the one before it is there. */
+  async phone(t) {
+    const body = t.page.locator(".setbody"), text = () => body.innerText(), asked = (what: string) => t.fx.log.filter((l) => l.startsWith(`POST /api/phone/${what}`)).length, normal = t.fx.phone;
+    const now = (tailscale: object, more: object = {}) => { t.fx.phone = { ...t.fx.phone, ...more, tailscale: { ...t.fx.phone.tailscale, ...tailscale } }; }, open = async () => { await t.go("#/settings/look"); await t.go("#/settings/phone"); };
+    const big = () => body.locator("h3.headline").innerText(), step = async () => (await body.locator(".path .now, .path li.done:last-child").last().innerText()).replace(/\s+/g, " ");
+    // Nothing is set up: the steps are there at once.
+    now({ state: "none", account: "", network: "", name: "", way: "off", address: "", ends: null, peers: [] }, { tried: { ok: null, at: 0 }, devices: normal.devices.slice(0, 1), keys: 0 });
+    await t.go(); const offer = t.page.locator("#phoneoffer"), big801 = t.size.width > 800; t.check(await offer.count() === (big801 ? 1 : 0), "the offer is only on a computer"); await t.snap("offer");
+    if (big801) { await t.click('#phoneoffer button:text-is("Show me how")'); t.check(await t.page.evaluate(() => location.hash) === "#/settings/phone", "it opens the steps"); await t.go(); t.check(!await offer.count(), "the offer comes once"); }
+    await open(); await t.snap("choose"); t.check(await big() === "Who can open the login page?", "the first question");
+    await t.click('.ways button:has-text("Only my devices")'); await t.snap("computer"); t.check((await body.locator(".runit code").innerText()) === "hwee phone", "one command");
+    await t.click(".runit .copy"); t.check((await t.page.evaluate(() => navigator.clipboard.readText())) === "hwee phone", "Copy gives the command"); await quiet(t);
+    now({ state: "login" }); await t.settle(2600); await t.snap("computer-login"); t.check(await body.locator(".health .disc").count() === 1, "Tailscale is there, and the page saw it by itself");
+    now({ state: "approve" }); await t.settle(2600); await t.snap("computer-approve");
+    now({ state: "on", account: "anna@example.com", network: "example.ts.net", name: "box.example.ts.net", way: "private", address: "https://box.example.ts.net" }, { tried: { ok: true, at: data.NOW } }); await t.settle(2600); await t.snap("app"); t.check(await big() === "Get the Tailscale app on your device", "it goes on by itself");
+    const read = async () => { try { return decodeQR(PNG.sync.read(await body.locator(".qr").screenshot())); } catch (e) { return (e as Error).message; } };
+    t.check((await read()).startsWith("https://apps.apple.com/"), "the App Store"); await body.locator('.kinds label:has-text("Android")').click(); await t.settle(); t.check((await read()).startsWith("https://play.google.com/"), "the Play Store");
+    await body.locator('.kinds label:has-text("Laptop")').click(); await t.snap("app-laptop"); await body.locator('.kinds label:has-text("iPhone")').click();
+    now({ peers: [{ id: "p9", name: "annas-iphone", os: "iOS" }] }); await t.settle(2600); await t.snap("app-found"); t.check((await text()).includes("New in your network: annas-iphone"), "the new device is a sign, not a step"); t.check(!asked("new"), "no code before you go on");
+    await t.click('.addphone button:text-is("It has Tailscale")'); await t.page.waitForSelector(".qr"); await t.settle(300); await t.snap("scan"); t.check((await read()).startsWith("https://box.example.ts.net/#/phone/"), `a camera reads the link: ${await read()}`); t.check((await text()).includes("10 minutes left") && asked("new") === 1, "one code, and its time");
+    t.fx.phone.link = { made: data.NOW, left: 0 }; await t.settle(2600); await t.snap("scan-over"); t.check(!await body.locator(".qr").count(), "an old code is not shown"); await t.click('.addphone button:text-is("Make a new code")'); await t.settle(300); t.check(await body.locator(".qr").count() === 1 && asked("new") === 2, "a new code");
+    // The phone came in.
+    now({}, { came: { name: "iPhone, Safari", at: data.NOW + 1, app: false, hears: "" }, link: null, keys: 1 }); await t.settle(2600); await t.snap("done-first"); t.check(await big() === "Your iPhone is logged in", "it does not say ready too early");
+    now({}, { came: { name: "iPhone, Safari", at: data.NOW + 1, app: true, hears: "l2" }, devices: normal.devices.slice(0, 2) }); await t.settle(2600); await t.snap("done"); t.check(await big() === "Your iPhone is ready" && (await step()).includes("Ready"), "all is there");
+    await t.click('.addphone button:text-is("Send a test")'); t.check(t.fx.log.at(-1)!.includes('"login":"l2"') || t.fx.log.some((l) => l.startsWith("POST /api/push/test") && l.includes('"login":"l2"')), "the test goes to that device"); await quiet(t);
+    await t.click('.addphone button:text-is("Add another device")'); await t.settle(300); t.check(await big() === "Get the Tailscale app on your device", "the next device");
+    // The public way, and errors.
+    now({ way: "off", address: "" }, { came: null, devices: normal.devices.slice(0, 1) }); await open(); await t.click('.ways button:has-text("Any browser")'); await t.snap("computer-public"); t.check((await body.locator(".runit code").innerText()) === "hwee phone --public", "the command for the public way");
+    t.fx.fail("POST /api/phone/new", "Tailscale is off on this computer, so no phone can open Hwee. Run hwee phone here."); now({ way: "public", address: "https://box.example.ts.net" }); await t.settle(2600); await t.snap("scan-fails"); t.check((await text()).includes("Tailscale is off on this computer"), "the reason"); t.fx.on.clear();
+    // Android has no step for the Home Screen.
+    await t.click('.addphone button:text-is("Make a new code")'); await t.settle(300); await t.snap("scan-public"); now({}, { came: { name: "Android, Chrome", at: data.NOW + 1, app: false, hears: "l2" } }); await t.settle(2600); await t.snap("done-android"); t.check(await big() === "Your Android is ready" && !(await text()).includes("Home Screen"), "Android is ready without the Home Screen");
+    // The page in the settings, and each warning.
+    t.fx.phone = normal; await open(); await t.snap("settings"); t.check(!await body.locator(".trouble").count(), "no warning when all is fine"); await body.locator("ul.health").last().scrollIntoViewIfNeeded(); await t.snap("settings-devices");
+    await t.click('.setbody summary'); await t.snap("settings-private"); t.check((await text()).includes("hwee phone --private"), "how to make it private");
+    const warn = async (name: string, tailscale: object, more: object, says: string) => { t.fx.phone = normal; now(tailscale, more); await open(); await body.evaluate((n) => n.scrollTo(0, 0)); await t.snap(name); t.check(await body.locator(".trouble").count() === 1 && (await body.locator(".trouble").innerText()).includes(says), `${name}: one warning: ${says}`); };
+    await warn("ends-soon", { ends: data.NOW + 6.5 * 86_400_000, soon: true }, {}, "In 7 days your devices stop opening Hwee");
+    await warn("login-ended", { state: "login", soon: true, ends: data.NOW - 1000 }, { tried: { ok: null, at: 0 } }, "Your devices cannot open Hwee now");
+    await warn("raw-funnel", { way: "raw" }, {}, "Strangers can try your password"); t.check((await text()).includes("can try the password") && !(await text()).includes("Only your own devices"), "a raw Funnel is never called private");
+    await warn("no-passkey", {}, { keys: 0 }, "Nobody can log in at the public address");
+    await warn("no-answer", {}, { tried: { ok: false, at: data.NOW - 60_000 } }, "The address does not answer");
+    t.fx.phone = { ...normal, open: true }; await open(); await t.snap("from-the-internet"); t.check(!await body.locator('button:text-is("Add a device")').count() && (await text()).includes("open Hwee on your computer"), "the internet adds no device");
+    t.fx.fail("GET /api/phone", "The computer does not answer.", 500); await open(); await t.snap("no-server"); t.check((await text()).includes("The computer does not answer."), "an error is shown"); t.fx.on.clear();
+  },
+  /** The steps on the phone: from the scan to the first notification. The app on the Home Screen of an iPhone starts again with its own login. */
+  async phoneSteps(t) {
+    const main = t.page.locator("#main"), token = "cd34".repeat(16), asked = (what: string) => t.fx.log.filter((l) => l.startsWith(`POST ${what}`)), title = () => main.locator("h1").innerText();
+    const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1", ANDROID = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36";
+    /** `add` and `get`: what the phone does when it asks for the face. */
+    const open = async (agent: string, { app = false, can = true, hash = `#/phone/${token}`, add = "works", answer = "granted" } = {}) => {
+      t.fx.locked = true; t.fx.log.length = 0; await t.page.goto("about:blank");
+      await t.page.addInitScript(({ agent, app, can, add, answer }) => {
+        const w = window as any, bytes = new Uint8Array([1, 2, 3]).buffer; w.add = add; w.permission = "default"; w.sub = null;
+        const put = (at: object, name: string, get: () => unknown) => Object.defineProperty(at, name, { get, configurable: true });
+        put(navigator, "userAgent", () => agent); put(navigator, "standalone", () => app); w.PublicKeyCredential = can ? class { static isUserVerifyingPlatformAuthenticatorAvailable() { return Promise.resolve(true); } } : undefined;
+        if (!navigator.credentials) return; // the empty page between two visits
+        navigator.credentials.create = () => (w.add === "works" ? Promise.resolve({ id: "AQID", rawId: bytes, type: "public-key", response: { clientDataJSON: bytes, attestationObject: bytes }, getClientExtensionResults: () => ({}) } as any) : Promise.reject(new DOMException("no", w.add)));
+        navigator.credentials.get = () => Promise.resolve({ id: "AQID", rawId: bytes, type: "public-key", response: { clientDataJSON: bytes, authenticatorData: bytes, signature: bytes }, getClientExtensionResults: () => ({}) } as any);
+        put(Notification, "permission", () => w.permission); Notification.requestPermission = async () => (w.permission = answer) as NotificationPermission;
+        PushManager.prototype.getSubscription = async () => w.sub; PushManager.prototype.subscribe = async () => (w.sub = { endpoint: "https://push.example.com/1", toJSON: () => ({ endpoint: "https://push.example.com/1" }) }) as any;
+      }, { agent, app, can, add, answer });
+      await t.go(hash); await t.settle(300);
+    };
+    // iPhone, in Safari.
+    await open(IPHONE, { add: "NotAllowedError" }); await t.snap("scan"); t.check(await t.page.evaluate(() => location.hash) === "#/", "the secret is not in the address"); t.check(t.fx.log.every((l) => l.startsWith("POST /api/phone/ask")), `nothing else is asked: ${t.fx.log.join(", ").slice(0, 200)}`); t.check((await main.innerText()).includes("Step 1 of 4"), "4 steps on an iPhone");
+    await t.click("#main .primary"); await t.settle(300); await t.snap("scan-again"); t.check(!asked("/api/phone/add").length && await main.locator('button:text-is("Copy the link")').count() === 1, "after Cancel you can try again"); await quiet(t);
+    await t.page.evaluate(() => { (window as any).add = "works"; }); await t.click("#main .primary"); await t.settle(300); await t.snap("home-screen"); t.check(asked("/api/phone/add").length === 1 && await title() === "Put Hwee on your Home Screen", "logged in, and then the Home Screen");
+    await t.click('#main button:text-is("Not now")'); await t.settle(300); t.check(await t.page.locator("#list .row").count() > 0, "Not now opens Hwee");
+    // The same iPhone, from the Home Screen: its own storage, so its own login.
+    t.fx.ways = { password: false, passkey: true }; await open(IPHONE, { app: true, hash: "#/" }); await t.snap("app-login"); t.check(await title() === "Log in with your passkey", "it says why you log in again"); await t.click("#main .primary"); await t.settle(300); await t.snap("app-bell"); t.check(await title() === "Hear when Claude needs you" && (await main.innerText()).includes("Step 4 of 4"), "then the notifications");
+    await t.click("#main .primary"); await t.page.waitForTimeout(400); await t.settle(300); await t.snap("app-ready"); t.check(asked("/api/push/on").length > 0 && await t.page.locator("#list .row").count() > 0, "they are on, and Hwee opens"); await quiet(t);
+    // Android: no step for the Home Screen. A "no" is no dead end.
+    await t.page.evaluate(() => localStorage.clear()); await open(ANDROID, { answer: "denied" }); t.check((await main.innerText()).includes("Step 1 of 2"), "2 steps on Android"); await t.click("#main .primary"); await t.settle(300); await t.snap("android-bell"); await t.click("#main .primary"); await t.settle(300); await t.snap("android-says-no"); await t.click('#main button:text-is("Go on")'); await t.settle(300); t.check(await t.page.locator("#list .row").count() > 0, "Hwee opens without notifications");
+    // A phone that has a passkey already, a browser without passkeys, and a dead code.
+    await open(ANDROID, { add: "InvalidStateError" }); await t.click("#main .primary"); await t.settle(300); await t.snap("has-one"); t.check(await title() === "This device knows Hwee already", "it has a passkey"); await t.click("#main .primary"); await t.settle(300); t.check(asked("/api/passkey/login").some((l) => l.includes(token)), "that login uses up the code too");
+    await open(IPHONE, { can: false }); await t.snap("no-passkeys"); t.check(await title() === "Open this in your browser" && await main.locator('button:text-is("Copy the link")').count() === 1, "a browser inside another app says where to go");
+    t.fx.fail("POST /api/phone/ask", "This code does not work.", 403); await open(IPHONE); await t.snap("dead"); t.check(await title() === "This code does not work" && !(await main.innerText()).includes("Go on"), "a dead code says so at once"); t.fx.on.clear();
+  },
   /** A phone shows only the name of a session, and a dot when its last answer ends with a question. The server is a sign in the header until something is wrong. */
   async short(t) {
     const visible = (at: string) => t.page.locator(at).isVisible(), dot = (id: string) => t.page.locator(`${row(id)} .dot`).getAttribute("class");

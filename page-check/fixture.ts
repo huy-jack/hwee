@@ -28,6 +28,10 @@ export class Fixture {
   ways = { password: true, passkey: false };
   access: any = { open: false, can: true, invite: null, passkeys: [{ id: "k1", name: "iPhone, Safari", made: data.NOW - 3 * 86_400_000, used: data.NOW - 7_200_000, site: "" }, { id: "k2", name: "Mac, Chrome", made: data.NOW - 40 * 86_400_000, used: null, site: "old-name.example.ts.net" }],
     logins: [{ id: "l1", name: "Linux, Chrome", passkey: false, key: "", made: data.NOW - 86_400_000, seen: data.NOW, here: true }, { id: "l2", name: "iPhone, app", passkey: true, key: "iPhone, Safari", made: data.NOW - 3 * 86_400_000, seen: data.NOW - 7_200_000, here: false }] };
+  /** Settings, Phone and devices. */
+  phone: any = { tailscale: { state: "on", account: "anna@example.com", network: "example.ts.net", name: "box.example.ts.net", way: "public", address: "https://box.example.ts.net", ends: data.NOW + 124 * 86_400_000, soon: false, peers: [{ id: "p1", name: "macbook", os: "macOS" }] },
+    tried: { ok: true, at: data.NOW - 120_000 }, open: false, now: data.NOW, keys: 2, link: null, came: null,
+    devices: [{ id: "l1", name: "Linux, Chrome", here: true, passkey: false, hears: false, seen: data.NOW }, { id: "l2", name: "iPhone, app", here: false, passkey: true, hears: true, seen: data.NOW - 7_200_000 }, { id: "l3", name: "iPhone, Safari", here: false, passkey: true, hears: false, seen: data.NOW - 3 * 86_400_000 }] };
   /** What the server keeps from the settings page. */
   settings: any = { start: { acme: { folder: "", model: "", effort: "", mode: "", worktree: false }, "private": { folder: "", model: "", effort: "", mode: "", worktree: false } }, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, voice: "v3", updates: "tell" };
   prompts: Record<string, string[]> = { acme: ["Run the tests and fix what fails", "merge", "Explain this in simple words, with one example for each part"], "private": [] };
@@ -86,7 +90,7 @@ export class Fixture {
     if (req.headers["idempotency-key"]) this.keys.push(String(req.headers["idempotency-key"]));
     this.log.push(`${req.method} ${req.url}${raw ? ` ${JSON.stringify(body)}` : ""}`);
     const json = (status: number, value: unknown) => res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
-    if (this.locked && url.pathname !== "/api/login" && !/^\/api\/invite\/(ask|add)$/.test(url.pathname)) return json(401, { error: "Log in first." });
+    if (this.locked && url.pathname !== "/api/login" && !/^\/api\/((invite|phone)\/(ask|add)|passkey\/(ask|login))$/.test(url.pathname)) return json(401, { error: "Log in first." });
     const stream = url.pathname.match(/^\/api\/sessions\/([^/]+)\/stream$/);
     if (stream) {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
@@ -132,6 +136,11 @@ export class Fixture {
       case "POST /api/invite/cancel": this.access = { ...this.access, invite: null }; return {};
       case "POST /api/invite/ask": return { challenge: "AAAA", rp: { name: "Hwee", id: "127.0.0.1" }, user: { id: "AAAA", name: "Anna", displayName: "Anna" }, pubKeyCredParams: [{ alg: -7, type: "public-key" }] };
       case "POST /api/invite/add": return {};
+      case "GET /api/phone": return this.phone;
+      case "POST /api/phone/new": this.phone = { ...this.phone, link: { made: data.NOW, left: 600_000 } }; return { link: `https://box.example.ts.net/#/phone/${"0123456789abcdef".repeat(4)}`, made: data.NOW };
+      case "POST /api/phone/ask": return this.#normal("POST /api/invite/ask", url, body);
+      case "POST /api/phone/add": case "POST /api/passkey/login": this.locked = false; return {};
+      case "POST /api/passkey/ask": return { challenge: "AAAA", rpId: "127.0.0.1", allowCredentials: [], userVerification: "required" };
       case "POST /api/logins/end": this.access = { ...this.access, logins: this.access.logins.filter((l: any) => l.id !== body.id) }; return {};
       case "POST /api/passkeys/remove": this.access = { ...this.access, passkeys: this.access.passkeys.filter((k: any) => k.id !== body.id) }; return {};
       case "GET /api/profiles": return this.details;

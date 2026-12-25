@@ -32,10 +32,11 @@ export function addressOf(config: Serve, name: string, port: number): Pick<Look,
   if (funnelOf(config, port) === "raw") return { way: "raw", address: "" };
   let mine: Pick<Look, "way" | "address"> = { way: "off", address: "" };
   for (const one of flat(config)) for (const [host, { Handlers }] of Object.entries(one.Web ?? {})) {
-    const cut = host.lastIndexOf(":");
-    if (host.slice(0, cut) !== name || !leadsTo(port, Handlers?.["/"]?.Proxy)) continue;
+    const cut = host.lastIndexOf(":"), here = host.slice(0, cut);
+    // Logged out, this computer has no name, but what it serves is still written down.
+    if ((name && here !== name) || !leadsTo(port, Handlers?.["/"]?.Proxy)) continue;
     const open = one.AllowFunnel?.[host] === true;
-    if (mine.way === "off" || (open && mine.way === "private")) mine = { way: open ? "public" : "private", address: at(name, Number(host.slice(cut + 1))) };
+    if (mine.way === "off" || (open && mine.way === "private")) mine = { way: open ? "public" : "private", address: at(here, Number(host.slice(cut + 1))) };
   }
   return mine;
 }

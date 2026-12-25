@@ -4,8 +4,9 @@ import { attempt, call, refreshList } from "./api.ts";
 import { ago, plural, store } from "./lib.ts";
 import { InvitePart, type Invite } from "./invite.tsx";
 import { endpointHere, keepPush } from "./push.tsx";
+import { isPhoneApp, nextStep } from "./phone.tsx";
 import { route } from "./route.ts";
-import { hideToast, set, toast, useApp } from "./state.ts";
+import { get, hideToast, set, toast, useApp } from "./state.ts";
 import { confirmDialog, Soft } from "./ui.tsx";
 
 /* The login screen, and the devices and passkeys in Settings, Security. */
@@ -25,7 +26,7 @@ const orSay = (text: string) => (e: Error) => { throw e.name === "NotAllowedErro
 
 /** Saved on this device: "ask" after a login with the password, and "no" for ever after your answer. */
 const OFFER = "passkeyoffer";
-const endOffer = () => { store.set(OFFER, "no"); set({ offer: false }); };
+export const endOffer = () => { store.set(OFFER, "no"); set({ offer: false }); };
 async function makePasskey(): Promise<void> {
   const answer = await startRegistration({ optionsJSON: await call("/api/passkeys/new", {}) }).catch((e: Error) => {
     if (e.name !== "InvalidStateError") throw e;
@@ -34,10 +35,16 @@ async function makePasskey(): Promise<void> {
   await call("/api/passkeys/add", { answer }); endOffer(); toast("The passkey is added.");
 }
 export const noPasskey = orSay("No passkey was made. Try again.");
-async function enter(): Promise<void> { document.body.classList.remove("login"); hideToast(); await refreshList(); set({ login: false, invite: "" }); route(); void keepPush().catch(() => {}); }
-export async function logInWithPasskey(): Promise<void> {
+export async function enter(): Promise<void> { document.body.classList.remove("login"); hideToast(); await refreshList(); set({ login: false, invite: "" }); route(); void keepPush().catch(() => {}); }
+/** To the list, or first to the next step of a new phone. `link`: it came with the code from your computer. */
+export async function comeIn(link = false): Promise<void> {
+  const setup = nextStep(link, get().installed);
+  if (setup) { hideToast(); set({ setup, invite: "" }); } else await enter();
+}
+/** `token`: the secret of the code from your computer, so the code is used up too. */
+export async function logInWithPasskey(token?: string): Promise<void> {
   const answer = await startAuthentication({ optionsJSON: await call("/api/passkey/ask", {}) }).catch(orSay("No passkey was used. Try again."));
-  await call("/api/passkey/login", { answer }); endOffer(); await enter();
+  await call("/api/passkey/login", { answer, ...(token && { token }) }); endOffer(); await comeIn(Boolean(token));
 }
 /**
  * Right after a login with the password you think about logging in, so that is the moment to offer it. It is in the way of nothing.
@@ -57,18 +64,21 @@ export function PasskeyOffer() {
 }
 
 export function Login() {
-  const button = useRef<HTMLButtonElement>(null), other = useRef<HTMLButtonElement>(null), [ways, setWays] = useState<Ways | null>(null);
+  const app = isPhoneApp(useApp((s) => s.installed)), button = useRef<HTMLButtonElement>(null), other = useRef<HTMLButtonElement>(null), [ways, setWays] = useState<Ways | null>(null), [typed, setTyped] = useState(false);
   // Without an answer the password is the way: that is how it is at home.
   useLook(() => void call<Ways>("/api/login").then(setWays, () => setWays((now) => now ?? { password: true, passkey: false })));
-  const byPassword = (password: string) => attempt(button.current, async () => { await call("/api/login", { password }); if (store.get(OFFER, "") !== "no") store.set(OFFER, "ask"); await enter(); });
-  const byPasskey = () => attempt(other.current, logInWithPasskey);
+  const byPassword = (password: string) => attempt(button.current, async () => { await call("/api/login", { password }); if (store.get(OFFER, "") !== "no") store.set(OFFER, "ask"); if (app) await comeIn(); else await enter(); });
+  const byPasskey = () => attempt(other.current, () => logInWithPasskey());
   const passkey = ways?.passkey && browserSupportsWebAuthn();
+  // It has its own storage, so the login in Safari does not count here. The passkey does.
+  if (app && passkey && !typed) return <section className="form enter"><img src="/icon.svg" alt="" width="44" height="44" /><h1>Log in with your passkey</h1><p>The app on your Home Screen has its own login. Use the same passkey as in Safari.</p>
+    <button ref={other} className="btn primary" type="button" onClick={byPasskey}>Log in</button>{ways!.password && <button className="btn" type="button" onClick={() => setTyped(true)}>Use the password</button>}</section>;
   return <form className="form enter" onSubmit={(e) => { e.preventDefault(); if (ways?.password) void byPassword(e.currentTarget.querySelector("input")!.value); }}>
     <img src="/icon.svg" alt="" width="44" height="44" /><h1>Hwee</h1>
     {ways && <p>{ways.password || passkey ? "This device stays logged in for 90 days." : "This is the public address, and it needs a passkey."}</p>}
     {ways?.password && <><label>Password<input type="password" name="password" required autoComplete="current-password" /></label><button ref={button} className="btn primary" type="submit">Log in</button></>}
     {passkey && <button ref={other} className={ways.password ? "btn" : "btn primary"} type="button" onClick={byPasskey}>Log in with a passkey</button>}
-    {ways && !ways.password && <small>{passkey ? "No passkey on this device? " : ""}Turn on Tailscale on this device and come back here. Then log in with your password{passkey ? "." : " and add a passkey in Settings, Security."}</small>}
+    {ways && !ways.password && <small>{passkey ? "No passkey on this device? " : ""}On your computer, open Settings, Phone and devices, and scan the code there.</small>}
   </form>;
 }
 
@@ -111,7 +121,7 @@ export function Security() {
       <div className="chips"><button className="btn" type="button" aria-label={`Remove the passkey of ${k.name}`} onClick={() => ask("Remove this passkey?", "Nobody can log in with it any more, and other devices that used it are logged out. Delete it on the device too: Hwee cannot do that.", "Remove", "/api/passkeys/remove", { id: k.id }, "The passkey is removed.")}>Remove</button></div>
     </li>)}</ul>}
     <div className="set">{can && browserSupportsWebAuthn() ? <div className="actions"><button ref={more} className="btn primary" type="button" onClick={add}>Add a passkey</button></div>
-      : <small>{open ? "To add a passkey, turn on Tailscale on this device and come back here." : can ? "This browser has no passkeys." : "To add a passkey, open Hwee at its https:// address."}</small>}</div>
+      : <small>{open ? "To add a passkey, turn on Tailscale on this device and come back here." : can ? "This browser has no passkeys." : <>To add a phone or another computer, go to <a href="#/settings/phone">Phone and devices</a>.</>}</small>}</div>
     <InvitePart invite={seen.invite} open={open} can={can} load={load} />
     <h3>Password</h3>{open ? <div className="set"><small>The password does not work at the public address. To change it, turn on Tailscale on this device and come back here.</small></div>
       : <form className="set" onSubmit={change}><label>Current password<input type="password" required autoComplete="current-password" /></label><label>New password<small>At least 8 characters.</small><input type="password" required minLength={8} maxLength={200} autoComplete="new-password" /></label><div className="actions"><button ref={send} className="btn primary" type="submit">Change password</button></div></form>}

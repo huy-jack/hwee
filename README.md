@@ -147,57 +147,52 @@ When open sessions have to stop for it, `hwee update` says so and changes nothin
 
 ## On your phone or another computer
 
-You do not need this on one computer. Hwee listens only on the computer it runs on. The other device needs only a browser, and one of these ways to reach it.
+You do not need this on one computer. Hwee listens only on the computer it runs on. For your phone, run this command there:
 
-| | You need | Who can open the login page |
+```sh
+hwee phone
+```
+
+It sets up [Tailscale](https://tailscale.com), a private network between your own devices, and asks before each change. Then it shows a QR code. Scan it with your phone: that logs the phone in with your face, your finger or its PIN, and you type no password. The phone then shows you how to put Hwee on the Home Screen and how to turn notifications on.
+
+Do you like a page more than a terminal? **Settings, Phone and devices** shows the same steps, and says later if all of it still works.
+
+| | On the phone | Who can open the login page |
 |---|---|---|
-| **With Tailscale** | The Tailscale app on each device, turned on | Only your own devices. This is the safest |
-| **Without a VPN on the phone** | A passkey on the phone | Everybody on the internet, but only a passkey logs in |
-| **With SSH** | `ssh` on a laptop | Only who can log in with `ssh` |
+| **`hwee phone`** | The Tailscale app, turned on | Only your own devices. This is the safest |
+| **`hwee phone --public`** | Nothing to install | Everybody on the internet, but only a passkey logs in |
+| **With SSH** | For a laptop only | Only who can log in with `ssh` |
+
+You can change it at any time: `hwee phone --public` and `hwee phone --private`.
 
 <details>
-<summary><b>With Tailscale: phone and laptop</b></summary>
+<summary><b>What the public address means</b></summary>
 
-1. Install [Tailscale](https://tailscale.com) on both devices, with the same account.
-2. On the computer where Hwee runs, run this:
+`hwee phone --public` uses [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel). It puts the page on the open internet, at the same `https://` address. The password does not work there. Only a **passkey** does: your face, your finger or the PIN of your device.
 
-   ```sh
-   tailscale serve --bg 5197
-   ```
-
-3. It prints an `https://` address. Open it on the phone and log in with your password.
-
-Only your own devices can open that address. Notifications on the phone, "Install as an app" and passkeys need it.
+- Everybody with a passkey has full access, also a person you invited.
+- On a new device, scan a new code from your computer. Or turn Tailscale on there once and log in with the password.
+- A passkey belongs to one address. After you rename the computer in Tailscale, add your devices again.
+- Before you go back to a version of Hwee older than 1.19.0, make the page private. Those versions take the password from everybody.
 </details>
 
 <details>
-<summary><b>Without a VPN on the phone: Tailscale Funnel and a passkey</b></summary>
+<summary><b>What the code does, and a lost phone</b></summary>
 
-[Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) puts the page on the open internet, at the same `https://` address. The password does not work there. Only a **passkey** does: your face, your finger or the PIN of your device. You need Tailscale on the phone only for the first two steps, and later to use the password.
+- The code works once, for 10 minutes. Who scans it is logged in as you, so show it only to your own phone. Your devices with notifications on get one when a new device comes in.
+- An iPhone app on the Home Screen has its own login. It asks once more for the same passkey. Notifications on an iPhone work only there.
+- Is a phone lost? In **Settings, Security**, log it out and remove its passkey too.
+</details>
 
-1. **Set up Tailscale** as above, and open the `https://` address on the phone with Tailscale on. If you use Hwee as an app there, do it in the app.
-2. **Add a passkey.** Log in with your password. Hwee then offers a passkey. The button is also in **Settings, Security**.
-3. **Turn Funnel on.** Run this on the computer where Hwee runs, not on the phone or on another laptop:
+<details>
+<summary><b>Invite another person</b></summary>
 
-   ```sh
-   tailscale funnel --bg 5197
-   ```
-
-   The first time, it shows a link and waits. Open the link and allow Funnel for this computer.
-4. **Look if it is on.** This must say `Funnel on`, and `hwee doctor` says how many passkeys you have:
-
-   ```sh
-   tailscale funnel status
-   ```
-
-5. **Test the passkey.** On another device, open **Settings, Security** and log out the phone. Turn Tailscale and Wi-Fi off on the phone, open the same address, and press **Log in with a passkey**. There is no field for a password now.
-
-**Invite another person.** They need no Tailscale and not your password.
+They need no Tailscale and not your password.
 
 > [!WARNING]
 > Who you invite can run commands on this computer as you. They see all your sessions, use your Claude logins, and can log out your devices and remove your passkeys. Hwee has no accounts, roles or users with fewer rights.
 
-1. Turn Funnel on, as above. Open the `https://` address with Tailscale on.
+1. Turn the public address on with `hwee phone --public`. Then open the `https://` address with Tailscale on.
 2. In **Settings, Security**, press **Invite a person** and type a name.
 3. Let them scan the QR code with the camera of their phone, or send them the link. You see it only once.
 4. They press **Add a passkey**, and then log in with it. Devices with notifications on get one, and the passkey is in your list with the name you typed.
@@ -206,29 +201,32 @@ Only your own devices can open that address. Notifications on the phone, "Instal
 - To open the link does not use it up. But the first person who adds a passkey with it is in, so send it only to that person.
 - Does Hwee say that the link was used, but your person could not log in? Then somebody else used it. Remove that passkey at once.
 - To take the access away, remove their passkey. That logs out their devices too, but it does not undo what they did. Do you not trust them any more? Look at all passkeys and devices, and change your password.
+</details>
 
-When something does not work:
+<details>
+<summary><b>When something does not work</b></summary>
+
+`hwee doctor` looks at the address and at Tailscale, and **Settings, Phone and devices** shows a warning with what to do.
 
 | You see | Do this |
 |---|---|
-| The command does not end | It waits for you: open the link that it shows, and allow Funnel |
-| `Access denied: serve config denied` | On Linux, put `sudo` before the command |
-| `tailnet only` | Funnel is off. Do step 3 again, on the computer where Hwee runs |
-| The address does not open without Tailscale | The first time it can take some minutes. Then try again |
-| A password field on the phone | Tailscale is still on, so this is the private way |
+| The command does not go on | It waits for you: open the link that Tailscale shows, and allow what it asks |
+| Tailscale was not found on a Mac | In the Tailscale app, open Settings and turn on its command line (CLI) |
+| The phone cannot open a new public address | The first time it can take 10 minutes. Then scan again, or make a new code |
+| The phone cannot open a private address | Turn Tailscale on there, with the same account as on the computer |
+| A password field on the phone | Tailscale is on, so this is the private way. Both ways work |
 | No **Add a passkey** or **Invite a person** button | Open the `https://` address, with Tailscale on |
-| The invite link opens in a chat app and makes no passkey | Copy the link, and open it in Safari or Chrome |
+| The link opens in a chat app and makes no passkey | Copy the link, and open it in Safari or Chrome |
+| After some months, no device can open Hwee | The Tailscale login of the computer ended. Run `hwee phone`. To stop that for good, choose **Disable key expiry** for this computer in your [Tailscale machines](https://login.tailscale.com/admin/machines) |
+</details>
 
-Good to know:
+<details>
+<summary><b>WSL 2, a Mac, and Tailscale by hand</b></summary>
 
-- To make the page private again: `tailscale serve --bg 5197`
-- On a new device without your passkey, turn Tailscale on once and log in with the password.
-- Is a phone lost? In **Settings, Security**, log it out and remove its passkey too.
-- Everybody with a passkey has full access, also a person you invited.
-- A passkey belongs to one address. After you rename the computer in Tailscale, add your passkeys again.
+- **WSL 2**: Tailscale in Windows and Tailscale in WSL both work. With the one in Windows, `hwee phone` shows the command that you run in PowerShell.
+- **Mac**: `hwee phone` uses the Tailscale app. Hwee must run while you use the phone, so keep the window of `hwee start` open and the Mac awake.
+- **By hand**: `tailscale serve --bg 5197` makes the private address, and `tailscale funnel --bg 5197` the public one. On Linux, put `sudo` before it. Did you set Hwee up with `--host`? Put `http://<address>:5197` in the place of `5197`.
 - Never use `tailscale funnel --tcp` or `--tls-terminated-tcp` for Hwee. It cannot see then who comes from the internet, and the password would work there.
-- Before you go back to a version older than 1.19.0, make the page private. Those versions take the password from everybody.
-- Did you set Hwee up with `--host`? Put `http://<address>:5197` in the place of `5197`.
 </details>
 
 <details>
@@ -257,7 +255,7 @@ Then open http://localhost:5198. The microphone works there too.
 ## Safety
 
 > [!IMPORTANT]
-> Who has the password can run commands on your computer as you. Choose a long one. Put the page on the open internet only with Tailscale Funnel and a passkey, as above: a mistake in Hwee would be open to everybody there.
+> Who has the password can run commands on your computer as you. Choose a long one. Put the page on the open internet only with `hwee phone --public`, as above: a mistake in Hwee would be open to everybody there.
 
 - Hwee refuses to listen on every network.
 - After 5 wrong passwords in 15 minutes, nobody can log in with it for a while. At a public address it never works.
@@ -265,6 +263,7 @@ Then open http://localhost:5198. The microphone works there too.
 - Linear, Jira and Bitbucket: Hwee uses the connection of Claude and keeps no key. It changes a ticket only when you press a button, and it changes nothing in Bitbucket.
 - A device stays logged in for 90 days, or until you do not use it for 30 days.
 - **Settings, Security** shows every device that is logged in, and logs out one of them or all others.
+- The code for your own phone logs in one device. Hwee keeps only its hash, in its own folder that only you can read, and the link is in no log.
 - An invite link adds one passkey and does nothing else. Its secret is only in the link: Hwee keeps a hash in memory, and the link is in no log.
 
 ## Help

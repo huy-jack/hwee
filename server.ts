@@ -21,7 +21,7 @@ import { listAll, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
 import { cookieOf, deviceName, endLogins, isApp, logins, startLogin, whoIs, type Login } from "./src/logins.ts";
 import { clearedIn, doneIn, pins, setDone, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
-import { askLink, closeLink, endLink, newLink, shownLink, useLink } from "./src/phone-link.ts";
+import { askLink, closeLink, endLink, lastCame, newLink, shownLink, useLink } from "./src/phone-link.ts";
 import { addPasskey, askLogin, askNew, hasPasskey, passkeys, removePasskey, siteOf, usePasskey } from "./src/passkeys.ts";
 import { findProfile, gitTop, HOME, profileIds, profiles, wrongFolder } from "./src/profile.ts";
 import { checkProfile, details, removeProfile, saveProfile, shown } from "./src/profiles.ts";
@@ -101,12 +101,12 @@ function tryAddress(address: string): { ok: boolean | null; at: number } {
 }
 /** Everything for Settings, Phone and devices, and for the steps to add one. */
 async function phoneState(me: Login, open: boolean) {
-  const now = await askTailscale(PORT), { command: _, config: __, ...tailscale } = now, hears = hearing(), all = logins(), keys = passkeys(), link = shownLink();
-  const came = link?.came && { name: link.came.name, app: all.some((l) => l.key === link.came!.key && isApp(l.name)), hears: all.some((l) => l.key === link.came!.key && hears.has(l.id)) };
+  const now = await askTailscale(PORT), { command: _, config: __, ...tailscale } = now, hears = hearing(), all = logins(), keys = passkeys(), link = shownLink("page"), came = lastCame(), its = came ? all.filter((l) => l.key === came.key) : [];
   return {
     // The app of Windows has names that a Linux in WSL does not know, so a try from here says nothing.
-    tailscale: { ...tailscale, soon: now.ends !== null && now.ends - Date.now() < ENDS_SOON }, tried: now.app === "windows" ? { ok: null, at: 0 } : tryAddress(now.address), open,
-    link: link && { made: link.made, left: link.left, came },
+    tailscale: { ...tailscale, soon: now.ends !== null && now.ends - Date.now() < ENDS_SOON }, tried: now.app === "windows" || now.state !== "on" ? { ok: null, at: 0 } : tryAddress(now.address), open, now: Date.now(), keys: keys.length,
+    link: link && { made: link.made, left: link.left },
+    came: came && { name: came.name, at: came.at, app: its.some((l) => isApp(l.name)), hears: its.find((l) => hears.has(l.id))?.id ?? "" },
     devices: all.map((l) => ({ id: l.id, name: l.name, here: l.id === me.id, passkey: keys.some((k) => k.id === l.key), hears: hears.has(l.id), seen: l.seen })),
   };
 }
@@ -390,7 +390,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     case "/api/invite/cancel": cancelInvite(); return json(res, 200, {});
     case "/api/phone/new": {
       // Not from the address of this page: you add a phone on the computer, and there that is http://127.0.0.1.
-      const { address } = await askTailscale(PORT, { fresh: true });
+      const { address, state } = await askTailscale(PORT, { fresh: true });
+      if (state !== "on") throw new HttpError(409, "Tailscale is off on this computer, so no phone can open Hwee. Run hwee phone here.");
       if (!address) throw new HttpError(409, "No https:// address leads to Hwee yet. Run hwee phone on this computer first.");
       return json(res, 200, newLink(address, me.id));
     }

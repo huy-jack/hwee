@@ -62,7 +62,7 @@ async function phone({ want = "", answers = [], does = () => {}, came = true }: 
     stop: (t) => new Error(t),
     wait: async () => { // the phone comes while the terminal waits
       const link = said.join("\n").match(/https:\/\/\S+\/#\/phone\/(\w+)/); if (!link) return;
-      if (came) links.closeLink({ name: NAME, origin: link[0].split("/#")[0] }, link[1], "key", "iPhone Safari"); else links.endLink();
+      if (came) links.closeLink({ name: NAME, origin: link[0].split("/#")[0] }, link[1], "key", "iPhone Safari"); else links.endLink("terminal");
     },
   };
   await setUpPhone(5197, "http://127.0.0.1:5197", want, io).catch((e) => { error = e.message; });
@@ -101,7 +101,7 @@ test("hwee phone: public, private again, and beside another program", async () =
 
 test("hwee phone says when the login of Tailscale ends, and when a code is over", async () => {
   fake.put(status({ KeyExpiry: new Date(Date.now() + 3 * DAY).toISOString() }), serving(5197)); let r = await phone({}); assert.match(r.text, /!! In 3 days the Tailscale login of this computer ends/); assert.match(r.text, /Disable key expiry/);
-  r = await phone({ came: false }); assert.match(r.text, /newer code was made|10 minutes are over/); assert.deepEqual(r.ran, []);
+  r = await phone({ came: false }); assert.match(r.text, /made a newer code/); assert.deepEqual(r.ran, []);
 });
 
 test("a camera can read the code in the terminal", () => {
@@ -116,10 +116,11 @@ test("the link for your own device ends with its time, its login, and a newer on
   const site = { name: NAME, origin: `https://${NAME}` }, t = Date.now(), made = startLogin({ name: "a", https: false }, t).login, tokenOf = (l: string) => l.split("/phone/")[1];
   const asks = (token: unknown, now = t, at = site) => links.askLink(at, token, now).then(() => true, () => false);
   const first = tokenOf(links.newLink(site.origin, made.id, t).link); assert.ok(await asks(first)); assert.ok(!await asks(first, t + links.LINK_LASTS)); assert.ok(!await asks(first, t - 1)); assert.ok(!await asks(`${first.slice(1)}0`)); assert.ok(!await asks(undefined));
-  assert.ok(!await asks(first, t, { name: NAME, origin: `https://${NAME}:8443` }), "only at its own address"); assert.equal(links.shownLink(t + links.LINK_LASTS)!.left, 0);
+  assert.ok(!await asks(first, t, { name: NAME, origin: `https://${NAME}:8443` }), "only at its own address"); assert.equal(links.shownLink("page", t + links.LINK_LASTS)!.left, 0);
   const second = tokenOf(links.newLink(site.origin, made.id, t).link); assert.ok(!await asks(first), "a new one takes its place"); assert.ok(await asks(second));
   endLogins((l) => l.id === made.id); assert.ok(!await asks(second), "who took your device leaves no link behind");
-  const third = tokenOf(links.newLink(site.origin, "", t).link); assert.ok(await asks(third)); links.endLink(); assert.ok(!await asks(third)); assert.equal(links.shownLink(t), null);
+  const third = tokenOf(links.newLink(site.origin, "", t).link); assert.ok(await asks(third)); const page = tokenOf(links.newLink(site.origin, startLogin({ name: "b", https: false }, t).login.id, t).link); assert.ok(await asks(third) && await asks(page), "the code of the page and the one of the terminal both work");
+  links.closeLink(site, third, "k3", "", t + 5); assert.ok(!await asks(third)); assert.ok(await asks(page)); assert.deepEqual(links.lastCame(), { key: "k3", name: "Unknown device", at: t + 5 }); links.endLink(); assert.ok(!await asks(page)); assert.equal(links.shownLink("page", t), null);
 });
 
 test("a notification comes once before the login of Tailscale ends", async () => {

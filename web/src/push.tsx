@@ -20,25 +20,32 @@ export async function keepPush() {
   const sub = await subscription();
   if (sub) await savePush(sub);
 }
+/** This browser or this address cannot do it. */
+export const isBlocked = () => !isSecureContext || !canPush;
+/** False: you said no. */
+export async function turnOnPush(key: string): Promise<boolean> {
+  if (await Notification.requestPermission() !== "granted") return false; // first: Safari wants it directly after the tap
+  await navigator.serviceWorker.register("/sw.js");
+  await savePush(await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
+  return true;
+}
+/** Asked before you press the button, for the same reason. */
+export const pushKey = async (): Promise<string> => (await call<{ key: string }>("/api/push")).key;
 export const pushPanel = () => void panel("Notifications", <Push />);
 
 /** In the panel of the bell, and in the settings. */
 export function Push() {
   const warnAt = useApp((s) => s.settings.warnAt), profiles = useApp((s) => s.profiles), [found, setFound] = useState<{ key: string; sub: PushSubscription | null } | null>(null), [, setAnswer] = useState("");
-  const blocked = !isSecureContext ? "Notifications need a secure address. Open Hwee at its https:// address on this device, and log in there once. On the computer that runs it, \"tailscale serve status\" shows the address."
+  const blocked = !isSecureContext ? "Notifications need an https:// address. In Settings, Phone and devices shows how to get one. Then open Hwee there and log in once."
     : !canPush ? "On an iPhone, notifications work only in the Home Screen app. In Safari, tap Share, then Add to Home Screen. Open Hwee from the Home Screen, log in once, and come back here."
     : Notification.permission === "denied" ? "Notifications are blocked for this page. Allow them in the settings of this device or browser, then come back here." : "";
-  const load = () => attempt(null, async () => { const [{ key }, sub] = await Promise.all([call<{ key: string }>("/api/push"), subscription()]); setFound({ key, sub: sub ?? null }); });
+  const load = () => attempt(null, async () => { const [key, sub] = await Promise.all([pushKey(), subscription()]); setFound({ key, sub: sub ?? null }); });
   useEffect(() => { if (!blocked) void load(); }, [warnAt]);
   if (blocked) return <Soft>{blocked}</Soft>;
   if (!found) return <Soft>Loading…</Soft>;
   const { key, sub } = found, what = <Soft>This device tells you when Claude needs you. It shows the name of the session, not the request.</Soft>;
   const turnOn = async () => {
-    const answer = await Notification.requestPermission(); // first: Safari wants it directly after the tap
-    if (answer !== "granted") return setAnswer(answer);
-    await navigator.serviceWorker.register("/sw.js");
-    await savePush(await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
-    await load();
+    if (await turnOnPush(key)) await load(); else setAnswer(Notification.permission);
   };
   if (!sub) return <>{what}<div className="actions"><button className="btn primary" type="button" onClick={(e) => attempt(e.currentTarget, turnOn)}>Turn on</button></div></>;
   /** Goes back when the server did not save it. */

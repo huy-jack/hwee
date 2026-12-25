@@ -26,7 +26,7 @@ export function InvitePage({ token }: { token: string }) {
     }
   });
   const copy = async () => toast(await copyText(`${location.origin}/#/invite/${token}`) ? "Copied. Paste it in Safari or Chrome." : "Could not copy. Open the link from your chat again, in Safari or Chrome.");
-  const can = browserSupportsWebAuthn(), enter = (primary: boolean) => can && <button ref={button} className={primary ? "btn primary" : "btn"} type="button" onClick={() => void attempt(button.current, logInWithPasskey)}>Log in with a passkey</button>;
+  const can = browserSupportsWebAuthn(), enter = (primary: boolean) => can && <button ref={button} className={primary ? "btn primary" : "btn"} type="button" onClick={() => void attempt(button.current, () => logInWithPasskey())}>Log in with a passkey</button>;
   return <section className="form enter" aria-live="polite">
     <img src="/icon.svg" alt="" width="44" height="44" /><h1>Hwee</h1>
     {step === "dead" ? <><p>This link does not work. It was used already, or it is too old. Ask for a new one.</p>{enter(false)}{can && <small>Did you add a passkey with it? Then you can log in.</small>}</>
@@ -39,10 +39,10 @@ export function InvitePage({ token }: { token: string }) {
 }
 
 /** Always black on white, also when the page is dark: a camera needs it so. It is drawn here, so no other computer learns the link. */
-function Code({ text }: { text: string }) {
+export function Code({ text, label = "QR code of the link" }: { text: string; label?: string }) {
   const [dots, setDots] = useState<boolean[][] | null>(null);
   useEffect(() => { let here = true; import("qr").then(({ default: encode }) => { if (here) setDots(encode(text, "raw", { ecc: "medium", border: 4 })); }, () => {}); return () => { here = false; }; }, [text]); // without it there is still the link
-  return dots && <svg className="qr" viewBox={`0 0 ${dots.length} ${dots.length}`} role="img" aria-label="QR code of the link" shapeRendering="crispEdges"><rect width="100%" height="100%" /><path d={dots.flatMap((row, y) => row.flatMap((on, x) => (on ? [`M${x} ${y}h1v1h-1z`] : []))).join("")} /></svg>;
+  return dots && <svg className="qr" viewBox={`0 0 ${dots.length} ${dots.length}`} role="img" aria-label={label} shapeRendering="crispEdges"><rect width="100%" height="100%" /><path d={dots.flatMap((row, y) => row.flatMap((on, x) => (on ? [`M${x} ${y}h1v1h-1z`] : []))).join("")} /></svg>;
 }
 
 type Made = { link: string; made: number; /** The open internet can come in. Null: not known. */ open: boolean | null };
@@ -66,7 +66,7 @@ export function InvitePart({ invite, open, can, load }: PartProps) {
     <h3>Invite a person</h3><div className="set"><small>With a link they add a passkey on their own device, without Tailscale and without your password. It works once, for 10 minutes.</small></div>
     {invite && <section className="newer invite" aria-label={`Invite link for ${invite.name}`}><h4>{`Link for ${invite.name}`}<small>{`${plural(minutes, "minute")} left`}</small></h4>
       {shown ? <><Code text={shown.link} /><p>Let them scan this code with the camera of their phone, or send them the link. You see it only now.</p><Command text={shown.link} />
-        {shown.open === false && <p className="bad">Tailscale Funnel is off, so the link opens only on devices in your Tailscale. The README says how to turn it on.</p>}
+        {shown.open === false && <p className="bad">Tailscale Funnel is off, so the link opens only on devices in your Tailscale. To change that, run this on the computer: hwee phone --public</p>}
         {shown.open === null && <p>For a person without Tailscale, Tailscale Funnel must be on.</p>}</>
         : <p>It still works, but Hwee shows a link only once. Did you lose it? Make a new one, and this one stops.</p>}
       <div className="actions"><button className="btn" type="button" onClick={cancel}>Cancel the link</button></div></section>}

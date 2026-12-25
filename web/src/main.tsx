@@ -9,6 +9,7 @@ import { InvitePage } from "./invite.tsx";
 import { $ } from "./lib.ts";
 import { List } from "./list.tsx";
 import { Login, PasskeyOffer } from "./login.tsx";
+import { NextStep, PhoneOffer, PhonePage } from "./phone.tsx";
 import { keepPush, pushPanel } from "./push.tsx";
 import { go, openNew, route, start } from "./route.ts";
 import { Meter, MeterButton } from "./server.tsx";
@@ -29,8 +30,8 @@ function App() {
   return <><Side /><main id="main"><Main /></main><Review /><Dialog /><Toast /></>;
 }
 function Main() {
-  const login = useApp((s) => s.login), invite = useApp((s) => s.invite), setPage = useApp((s) => s.setPage), view = useApp((s) => s.view?.key);
-  if (login) return invite ? <InvitePage key={invite} token={invite} /> : <Login />;
+  const login = useApp((s) => s.login), invite = useApp((s) => s.invite), own = useApp((s) => s.own), setup = useApp((s) => s.setup), setPage = useApp((s) => s.setPage), view = useApp((s) => s.view?.key);
+  if (login) return setup ? <NextStep key={setup} step={setup} /> : invite && own ? <PhonePage key={invite} token={invite} /> : invite ? <InvitePage key={invite} token={invite} /> : <Login />;
   if (setPage) return <SettingsPage key={setPage.key} at={setPage.key} />;
   return view !== undefined && <SessionView key={view} />;
 }
@@ -55,6 +56,7 @@ function Side() {
     </header>
     <UpdateRow />
     <PasskeyOffer />
+    <PhoneOffer />
     <Meter />
     <SearchBox />
     <List />
@@ -92,7 +94,7 @@ addEventListener("appinstalled", () => { installPrompt = null; set({ installed: 
 function install() {
   if (installPrompt) { const ask = installPrompt; installPrompt = null; return void ask.prompt(); }
   const agent = navigator.userAgent, apple = /iPhone|iPad/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
-  const steps = !isSecureContext ? ["Open Hwee at its https:// address on this device. On the computer that runs it, \"tailscale serve status\" shows the address.", "Log in there once.", "Press this button again."]
+  const steps = !isSecureContext ? ["Hwee needs an https:// address for this. In Settings, open Phone and devices.", "Follow the steps there, and open the new address on this device.", "Log in there once, and press this button again."]
     : apple ? ["In Safari, tap Share.", "Tap Add to Home Screen, then Add.", "Open Hwee from the Home Screen and log in once."]
     : /Safari/.test(agent) && !/Chrom/.test(agent) ? ["In the menu bar, click File, then Add to Dock.", "Open Hwee from the Dock and log in once."]
     : ["Open the menu of your browser.", "Choose Install, or Add to Home Screen.", "If you do not see it, Hwee can be installed already. Look in your apps."];

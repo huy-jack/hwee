@@ -15,11 +15,11 @@ function closeView() {
   dialog().close(); closeReview(); disconnect();
   return { dialog: null, view: null };
 }
-/** An invite link. The person has no login, so nothing is asked from the server. The secret leaves the address at once: it must not stay in the history. */
+/** An invite link, or the code for a device of your own. There is no login, so nothing is asked from the server. The secret leaves the address at once: it must not stay in the history. */
 function takeInvite(): boolean {
-  const invite = location.hash.match(/^#\/invite\/(\w+)/)?.[1];
+  const [, kind, invite] = location.hash.match(/^#\/(invite|phone)\/(\w+)/) ?? [];
   if (!invite) return false;
-  history.replaceState(null, "", "#/"); set({ invite }); showLogin();
+  history.replaceState(null, "", "#/"); set({ invite, own: kind === "phone", setup: "" }); showLogin();
   return true;
 }
 export function route() {

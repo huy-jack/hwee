@@ -306,7 +306,7 @@ test("a device of your own comes in with one scan, and the page that waits sees 
   // You press the button at http://127.0.0.1, and the link is for the https address.
   tailscale.put(tailscaleSays(), serving(port, true)); const made = await make(); assert.equal(made.status, 200); assert.match(made.data.link, /^https:\/\/box\.example\.ts\.net\/#\/phone\/[0-9a-f]{64}$/);
   assert.ok(!readFileSync(join(state, "phone-link.json"), "utf8").includes(tokenOf(made)), "the disk has only the hash");
-  await new Promise((done) => setTimeout(done, 2_100)); const waits = await look(); assert.deepEqual([waits.tailscale.way, waits.tailscale.address, waits.link.made, waits.link.came], ["public", `https://${HOST}`, made.data.made, null]); assert.ok(waits.link.left > 590_000); assert.equal(waits.tailscale.command, undefined, "no paths"); assert.equal(waits.tailscale.config, undefined, "and nothing of other programs");
+  await new Promise((done) => setTimeout(done, 2_100)); const waits = await look(); assert.deepEqual([waits.tailscale.way, waits.tailscale.address, waits.link.made, waits.came], ["public", `https://${HOST}`, made.data.made, null]); assert.ok(waits.link.left > 590_000); assert.equal(waits.tailscale.command, undefined, "no paths"); assert.equal(waits.tailscale.config, undefined, "and nothing of other programs");
   // The phone, from the open internet.
   const phone = new Phone(), at = { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1" }, asks = async (token = tokenOf(made)) => send("funnel", "POST", "/api/phone/ask", { body: { token } });
   const add = (answer: unknown, token = tokenOf(made)) => send("funnel", "POST", "/api/phone/add", { body: { token, answer }, ...at });
@@ -314,13 +314,13 @@ test("a device of your own comes in with one scan, and the page that waits sees 
   const question = (await asks()).data; assert.deepEqual([question.rp.id, question.user.name], [HOST, "Hwee"]);
   const answer = phone.add(question.challenge), came = await add(answer); assert.equal(came.status, 200); assert.match(came.cookie, /^__Host-hwee=/, "one look at your face is enough: it is logged in");
   assert.equal((await add(answer)).status, 403, "once"); assert.equal((await asks()).status, 403);
-  const seen = await look(); assert.deepEqual([seen.link.left, seen.link.came], [0, { name: "iPhone, Safari", app: false, hears: false }]); const mine = (await send("funnel", "GET", "/api/logins", { cookie: came.cookie })).data;
+  const seen = await look(); assert.ok(seen.came.at >= made.data.made && seen.came.at <= seen.now); assert.deepEqual([seen.link.left, seen.came.name, seen.came.app, seen.came.hears], [0, "iPhone, Safari", false, ""]); const mine = (await send("funnel", "GET", "/api/logins", { cookie: came.cookie })).data;
   const key = mine.passkeys.find((k: any) => k.name === "iPhone, Safari"); assert.ok(key.used && !key.invited); assert.equal(mine.logins.find((l: any) => l.here).key, "iPhone, Safari");
   // The app on the Home Screen has its own login, with the same passkey.
-  const app = await send("funnel", "POST", "/api/passkey/login", { body: { answer: phone.use(await ask()) }, "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148" }); assert.equal(app.status, 200); assert.equal((await look()).link.came.app, true);
+  const app = await send("funnel", "POST", "/api/passkey/login", { body: { answer: phone.use(await ask()) }, "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148" }); assert.equal(app.status, 200); assert.equal((await look()).came.app, true);
   assert.equal((await send("home", "POST", "/api/push/test", { body: { login: "nobody" }, cookie: home })).status, 409);
   // It has a passkey already, so its browser makes no second one: the login uses the link up.
-  const again = await make(); const use = await send("funnel", "POST", "/api/passkey/login", { body: { answer: phone.use(await ask()), token: tokenOf(again) }, ...at }); assert.equal(use.status, 200); assert.deepEqual((await look()).link.came.name, "iPhone, Safari"); assert.equal((await asks(tokenOf(again))).status, 403);
+  const again = await make(); const use = await send("funnel", "POST", "/api/passkey/login", { body: { answer: phone.use(await ask()), token: tokenOf(again) }, ...at }); assert.equal(use.status, 200); assert.ok((await look()).came.at > seen.came.at); assert.equal((await asks(tokenOf(again))).status, 403);
   const third = await make(); assert.equal((await send("funnel", "POST", "/api/phone/cancel", { body: {}, cookie: came.cookie })).status, 200, "you can end it from everywhere"); assert.equal((await asks(tokenOf(third))).status, 403);
   // An invite link for another person and this one do not touch each other.
   const guest = await send("tailnet", "POST", "/api/invite/new", { body: { name: "Bo" }, cookie: await login("tailnet") }); const fourth = await make(), guestToken = guest.data.link.split("/invite/")[1];

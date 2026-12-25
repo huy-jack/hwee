@@ -8,6 +8,7 @@ import { EFFORTS, fine, KEY, MODES, store, type Options } from "./lib.ts";
 import { Security } from "./login.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Profiles } from "./profiles.tsx";
+import { PhoneSettings } from "./phone.tsx";
 import { Push } from "./push.tsx";
 import { firstFolder, knownFolders, lastPage } from "./route.ts";
 import { savedPanel } from "./saved.tsx";
@@ -23,7 +24,7 @@ import { Updates } from "./update.tsx";
 
 /* The settings page. A choice counts at once: there is no Save button. The look and the Enter key belong to this device, the rest to the server. */
 const SECTIONS: Record<string, [name: string, sign: string, note: string, part: () => ReactNode]> = {
-  look: ["Look", "eye", "Theme, fonts and sizes", Look], profiles: ["Profiles", "plug", "Claude logins and their folders", Profiles], start: ["New sessions", "plus", "Folder, model and mode", Start], messages: ["Messages", "reply", "Enter key, speech and Run", Messages],
+  look: ["Look", "eye", "Theme, fonts and sizes", Look], phone: ["Phone and devices", "phone", "Use Hwee on your phone", PhoneSettings], profiles: ["Profiles", "plug", "Claude logins and their folders", Profiles], start: ["New sessions", "plus", "Folder, model and mode", Start], messages: ["Messages", "reply", "Enter key, speech and Run", Messages],
   notifications: ["Notifications", "bell", "What you hear, and when", Notices], sessions: ["Sessions", "side", "Restart, idle time and more", Sessions], tickets: ["Connections", "web", "Linear, Jira and Bitbucket", Links], usage: ["Usage", "tokens", "Tokens for each session", Usage], updates: ["Updates", "install", "New versions of Hwee", () => <Updates />], security: ["Security", "default", "Passkeys, password and devices", Security],
 };
 /** `at` is "" on the list of the sections, which only a phone shows alone. */
