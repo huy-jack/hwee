@@ -143,7 +143,7 @@ async function doctor(): Promise<boolean> {
     check(existsSync(`/var/lib/systemd/linger/${userInfo().username}`), "It also runs while you are not logged in", "It stops when you log out of this computer. To change that: sudo loginctl enable-linger $USER", false);
   }
   check(works("git", ["--version"]), "git is there", "git is missing, so the changes of a session do not show", false);
-  check(works("gh", ["auth", "status"]), "gh is logged in to GitHub", "gh is missing or not logged in, so pull requests do not show", false);
+  check(works("gh", ["auth", "status"]), "gh is logged in to GitHub", "gh is missing or not logged in, so the pull requests of GitHub do not show", false);
   if (LINUX) check(works("python3", ["--version"]), "python3 is there", "python3 is missing, so memory and disk do not show", false);
   // In a process of its own: a native library that does not fit can end the whole process.
   check(spawnSync(process.execPath, ["-e", 'require("sherpa-onnx-node")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "The speech library loads", "The speech library does not load on this computer, so the microphone button does not work", false);

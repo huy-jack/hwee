@@ -41,7 +41,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **Answer from the list** | Allow a command, choose an option or approve a plan, without opening the session |
 | **See the work of a session** | The right sidebar shows what runs, what ended, the changes, the pull requests, and the screenshots, links and files that Claude made. Click one to see all of it |
 | **Read the changes** | Every changed file beside the conversation, with colours for the code in 21 languages. Click a line to comment, and Claude gets your comments as one message |
-| **Follow pull requests** | Checks, reviews and conversation, with the login of `gh` |
+| **Follow pull requests** | Those of GitHub and Bitbucket in one view: checks, reviews, conversation and files. GitHub uses the login of `gh`. Bitbucket uses the connection that Claude has already, and Hwee only reads there |
 | **See the ticket** | The Linear or Jira ticket that the session works on: status, description and comments. Change its status, write a comment, or give it to Claude. Hwee finds it from the branch or your first message. It uses the connection that Claude has already, and you can disconnect it for each profile |
 | **Focus on one session** | Focus mode hides everything except the conversation and the message box. A number at the top still says how many other sessions need you. Press `Ctrl Shift .` or `⌘⇧.`, and Esc to leave it |
 | **Change your mind** | A message that waits can go now, be edited or be cancelled. Stop gives back what waits. Edit a message that Claude has answered: a new session goes on from there, and your files stay as they are. Copy, use again or save what you wrote |
@@ -70,7 +70,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 
 ## Install
 
-You need [Node.js](https://nodejs.org) 24 or newer, and [Claude Code](https://claude.com/claude-code), logged in with `claude auth login`. Good to have: `git`, and `gh` for pull requests.
+You need [Node.js](https://nodejs.org) 24 or newer, and [Claude Code](https://claude.com/claude-code), logged in with `claude auth login`. Good to have: `git`, and `gh` for the pull requests of GitHub.
 
 ```sh
 npm install -g https://github.com/huy-jack/hwee/releases/download/v1.15.0/hwee-1.15.0.tgz
@@ -182,6 +182,7 @@ Then open http://localhost:5198. The microphone works there too.
 - Hwee refuses to listen on every network.
 - After 5 wrong passwords in 15 minutes, nobody can log in for a while.
 - Your password is saved only as a hash. Hwee never sees the password or the token of your Claude login.
+- Linear, Jira and Bitbucket: Hwee uses the connection of Claude and keeps no key. It changes a ticket only when you press a button, and it changes nothing in Bitbucket.
 - **Settings, Security** logs out every other device.
 
 ## Help
@@ -209,6 +210,17 @@ A profile is one Claude Code login with its own folder, for example one for work
 - **Project folders**: sessions in these folders start in that profile only, so work never runs on your private account by mistake.
 - **API key or cloud provider**: put the variables in `~/.config/hwee/env`, one `NAME=value` on each line, and turn the switch on for that profile. Then restart Hwee: on a Mac, stop `hwee start` and run it again; on Linux, `systemctl --user restart hwee-sessions hwee`. This stops the open sessions for a moment.
 - Remove only takes a profile off the page. The folder, the login and the conversations stay.
+</details>
+
+<details>
+<summary><b>Linear, Jira and Bitbucket: how to connect them</b></summary>
+
+Hwee uses the connections of Claude Code, and each profile has its own. **Settings, Connections** shows them, with the command for one that is missing. After the command, open `claude` in that profile, type `/mcp` and log in.
+
+- Jira and Bitbucket share one connection to Atlassian. Choose your Bitbucket workspace when you log in: without it Hwee sees only Jira. An admin of your Atlassian site can have to allow it.
+- A connection that comes from a plugin of Claude Code does not count. Add it with the command.
+- Hwee knows a pull request of Bitbucket when Claude pushed its branch or made it in that session. One that Claude only read about does not show.
+- Only bitbucket.org works, not a Bitbucket server of your own (Data Center).
 </details>
 
 <details>

@@ -6,22 +6,29 @@ import { findProfile, sessionEnv, type Profile } from "./profile.ts";
 import { DIR, readState, writeState } from "./state.ts";
 
 /*
- * The connections to Linear and Jira that Claude Code has already. So Hwee needs no key and no login of its own.
+ * The connections to Linear, Jira and Bitbucket that Claude Code has already. So Hwee needs no key and no login of its own.
  * One Claude Code for each profile makes the calls. It gets no message, so it uses no tokens, and it ends when nobody needs it.
  */
-export type Service = "Linear" | "Jira";
-export const SERVICES: Service[] = ["Linear", "Jira"];
+/** The ones with tickets. */
+export type TicketService = "Linear" | "Jira";
+export type Service = TicketService | "Bitbucket";
+export const TICKETS: TicketService[] = ["Linear", "Jira"], SERVICES: Service[] = [...TICKETS, "Bitbucket"];
 /** A connection counts by its address: anybody can give another one the name "linear". */
-const HOSTS: Record<Service, string> = { Linear: process.env.DASHBOARD_LINEAR_HOST ?? "mcp.linear.app", Jira: process.env.DASHBOARD_JIRA_HOST ?? "mcp.atlassian.com" };
+const ATLASSIAN = process.env.DASHBOARD_JIRA_HOST ?? "mcp.atlassian.com"; // Jira and Bitbucket share one connection
+const HOSTS: Record<Service, string> = { Linear: process.env.DASHBOARD_LINEAR_HOST ?? "mcp.linear.app", Jira: ATLASSIAN, Bitbucket: ATLASSIAN };
 /** All that Hwee may do. A connection can do much more, such as delete a ticket: what is not here never goes out. */
 const MAY: Record<Service, string[]> = {
   Linear: ["ListTeams", "RetrieveEntities", "UpdateIssue", "PostComment"],
   Jira: ["getAccessibleAtlassianResources", "getJiraIssue", "listJiraIssueComments", "searchJiraIssuesUsingJql", "executeRead", "transitionJiraIssue", "addOrEditJiraIssueComment"],
+  Bitbucket: ["executeRead"],
 };
-/** One tool of Jira runs others by their name, so that name counts too. */
-const MAY_RUN = ["listJiraProjects", "listJiraIssueTransitions"];
+/** One tool of Atlassian runs others by their name, so that name counts too. For Bitbucket they all only read. */
+const MAY_RUN: Record<Service, string[]> = {
+  Linear: [], Jira: ["listJiraProjects", "listJiraIssueTransitions"],
+  Bitbucket: ["listBitbucketWorkspaces", "getBitbucketRepoPullRequest", "listBitbucketRepoPullRequests", "listBitbucketRepoPullRequestComments", "getBitbucketRepoPullRequestMergeability", "getBitbucketRepoPullRequestDiff", "listBitbucketRepoCommits", "listBitbucketRepoPipelines", "listBitbucketRepoCommitReports"],
+};
 
-/** "login": it must be connected again. "rights": you may not do this there. "busy": too many requests. "gone": there is no such ticket. "says": it has a reason of its own. "down": no answer, or one that says nothing. */
+/** "login": it must be connected again. "rights": you may not do this there. "busy": too many requests. "gone": there is no such ticket or pull request. "says": it has a reason of its own. "down": no answer, or one that says nothing. */
 export type Trouble = "login" | "rights" | "busy" | "gone" | "says" | "down";
 export class ServiceError extends Error {
   kind: Trouble;
@@ -35,14 +42,14 @@ let off = readState<Record<Profile, Service[]>>(OFF, {});
 export const isOff = (p: Profile, s: Service): boolean => Object.hasOwn(off, p) && off[p].includes(s);
 /** The one that runs is connected to it, so it ends. */
 export function setOff(p: Profile, some: Service[]): void { off = Object.fromEntries([...Object.entries(off).filter(([x]) => x !== p), ...(some.length ? [[p, some]] : [])]); writeState(OFF, off); endHelper(p); }
-export const offText = (s: Service) => `${s} is disconnected in this profile. Connect it again in Settings, Tickets.`;
+export const offText = (s: Service) => `${s} is disconnected in this profile. Connect it again in Settings, Connections.`;
 
 /* ---------- one Claude Code ---------- */
 export type Server = { name: string; status: McpServerStatus["status"]; host: string; /** Comes from the Claude account, not from this computer. */ account: boolean; /** Null: not known. */ tools: string[] | null };
 export type Helper = { servers(): Promise<Server[]>; call(tool: string, args: object): Promise<any>; close(): void; /** Ends when it is gone. */ over: Promise<unknown> };
 const hostOf = (config: object | undefined): string => { try { return new URL((config as { url: string }).url).host; } catch { return ""; } };
 
-/** The connections to the two services in the settings of the profile. Only these: the others start programs. They can hold a key, so they are never shown. */
+/** The connections to these services in the settings of the profile. Only these: the others start programs. They can hold a key, so they are never shown. */
 function ownServers(p: Profile): Record<string, McpServerConfig> {
   let conf: any;
   try { conf = JSON.parse(readFileSync(join(findProfile(p)?.dir ?? HOME, ".claude.json"), "utf8")); } catch { return {}; }
@@ -131,7 +138,7 @@ const waits = new Map<string, number>();
 const AGAIN = (s: Service) => `Claude is not connected to ${s} any more. Connect it again.`, BUSY = (s: Service) => `${s} got too many requests. Try again in a minute.`;
 /** `tool` runs on `server`. An error never holds what was asked. */
 export async function ask(p: Profile, service: Service, server: string, tool: string, args: Record<string, unknown>): Promise<any> {
-  if (!MAY[service].includes(tool) || (tool === "executeRead" && !MAY_RUN.includes(String(args.name)))) throw new Error(`Hwee may not use ${tool}.`);
+  if (!MAY[service].includes(tool) || (tool === "executeRead" && !MAY_RUN[service].includes(String(args.name)))) throw new Error(`Hwee may not use ${tool}.`);
   if (isOff(p, service)) throw new ServiceError("down", offText(service));
   const name = `${p} ${service}`;
   if ((waits.get(name) ?? 0) > Date.now()) throw new ServiceError("busy", BUSY(service));
@@ -150,12 +157,12 @@ function read(e: Error, service: Service): ServiceError {
   let text = e?.message ?? "", code = 0;
   const from = text.indexOf("{"); // Claude Code can put its own words before the answer
   if (from >= 0) try { const body = JSON.parse(text.slice(from)); code = Number(body.statusCode ?? body.status) || 0; text = String(body.message ?? body.error ?? text); } catch { /* only words */ }
-  if (/^Tool\b.*\bnot found/i.test(text)) return new ServiceError("down", `The connection to ${service} has other tools now. Look again in Settings, Tickets.`);
+  if (/^Tool\b.*\bnot found/i.test(text)) return new ServiceError("down", `The connection to ${service} has other tools now. Look again in Settings, Connections.`);
   const is = (n: number, words: RegExp) => code === n || (!code && words.test(text));
   if (is(429, /rate.?limit|too many requests/i)) return new ServiceError("busy", BUSY(service));
   if (is(401, /unauthori[sz]ed|authentication|re-?auth|token (has )?expired/i)) return new ServiceError("login", AGAIN(service));
   if (is(403, /forbidden|permission/i)) return new ServiceError("rights", `${service} does not let you do this.`);
-  if (code === 404) return new ServiceError("gone", `${service} has no such ticket, or you cannot see it.`);
+  if (code === 404) return new ServiceError("gone", `${service} has no such ${service === "Bitbucket" ? "pull request" : "ticket"}, or you cannot see it.`);
   if (code >= 500 || /timed? ?out|fetch failed|network|socket|ECONN|not connected|connection closed|aborted/i.test(text)) return new ServiceError("down", `${service} did not answer.`);
   const line = text.replace(/\s+/g, " ").trim();
   return line ? new ServiceError("says", `${service} says: ${line.length > 200 ? `${line.slice(0, 200)}…` : line}`) : new ServiceError("down", `${service} answered with an error.`);

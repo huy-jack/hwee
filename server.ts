@@ -13,12 +13,14 @@ import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from 
 import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
 import { closeUnused, forward, openSessions } from "./src/link.ts";
 import { withAsking } from "./src/asking.ts";
-import { listAll, prLinks, transcripts } from "./src/list.ts";
+import { listAll, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
 import { pins, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
 import { findProfile, gitTop, HOME, profileIds, profiles, wrongFolder } from "./src/profile.ts";
 import { checkProfile, details, removeProfile, saveProfile, shown } from "./src/profiles.ts";
+import { prLink } from "./src/prlinks.ts";
 import { addPrompt, removePrompt, savedPrompts } from "./src/prompts.ts";
+import { readPullFiles, readPulls, withPulls } from "./src/pulls.ts";
 import { addDevice, findDevice, keepDevice, parseDevice, publicKey, removeDevice, send, watch } from "./src/push.ts";
 import { describe } from "./src/sessions.ts";
 import { change, settings } from "./src/settings.ts";
@@ -33,7 +35,7 @@ import { look, shownUpdate, skip, startUpdate, updateNow, watchUpdates } from ".
 import { whoUses } from "./src/usage.ts";
 import { hear, isAwake, NO_MODEL, readSound, wake } from "./src/voice.ts";
 import { voiceFiles, type Voice } from "./src/voices.ts";
-import { prLink, readChanges, readDiff, readPr, readPrFile, readPrFiles, trace } from "./src/work.ts";
+import { readChanges, readDiff, readPrFile, trace } from "./src/work.ts";
 
 const HOST = process.env.DASHBOARD_HOST ?? "127.0.0.1";
 const PORT = Number(process.env.DASHBOARD_PORT ?? 5197);
@@ -110,7 +112,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     const profile = (findProfile(url.searchParams.get("profile")) ?? profiles()[0]).id;
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, problem: e.message }));
     const { sessions, errors } = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem);
-    return json(res, 200, { profile, profiles: shown(), sessions: await withAsking(await withBrowsers(sessions)), errors, pins: pins(profile), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
+    return json(res, 200, { profile, profiles: shown(), sessions: await withPulls(await withAsking(await withBrowsers(sessions))), errors, pins: pins(profile), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
   }
   if (req.method === "GET" && url.pathname === "/api/folder") { const cwd = parseFolder(url.searchParams.get("cwd")); return json(res, 200, { git: gitTop(cwd) === cwd }); }
   if (req.method === "GET" && url.pathname === "/api/folders") return json(res, 200, await lookFolder(parseProfile(url.searchParams.get("profile")), (url.searchParams.get("path") ?? "").slice(0, 1_000)));
@@ -161,9 +163,10 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     return json(res, 200, { sessions, more });
   }
   if (req.method === "GET" && url.pathname === "/api/pr/files") {
-    const link = prLink(`https://github.com/${url.searchParams.get("repo")}/pull/${url.searchParams.get("number")}`);
+    // The address is made here, so a request can never name another computer.
+    const of = `${url.searchParams.get("repo")}`, n = url.searchParams.get("number"), link = prLink(url.searchParams.get("on") === "bitbucket" ? `https://bitbucket.org/${of}/pull-requests/${n}` : `https://github.com/${of}/pull/${n}`);
     if (!link) throw new HttpError(400, "This is not a pull request.");
-    const files = await readPrFiles(link);
+    const files = await readPullFiles(parseProfile(url.searchParams.get("profile")), link);
     if ("error" in files) throw new HttpError(502, files.error);
     return json(res, 200, { files });
   }
@@ -195,10 +198,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       const seen = path ? await trace(path) : { edited: [], visited: [], commits: [] };
       return json(res, 200, { folders: await readChanges([...seen.edited, ...seen.visited, ...((cwd) => (cwd ? [cwd] : []))(await openFolder(id))], seen.commits) });
     }
-    if (what === "prs") {
-      const links = await prLinks(profile, id, path);
-      return json(res, 200, { prs: await Promise.all(links.slice(0, 10).map((p) => readPr(p, url.searchParams.has("fresh")))), more: Math.max(0, links.length - 10) });
-    }
+    if (what === "prs") return json(res, 200, await readPulls(profile, id, path, url.searchParams.has("fresh")));
     if (what === "ticket") return json(res, 200, await lookTicket(profile, id, path, { fresh: url.searchParams.has("fresh"), peek: url.searchParams.has("peek") }));
     if (what === "tickets") return json(res, 200, await listTickets(profile, path));
     if (what === "earlier") { // "peek" asks only if there is more than that many items

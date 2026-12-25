@@ -4,7 +4,7 @@ import type { Link, Named, Ticket, TicketLook } from "../src/tickets.ts";
 import type { Item } from "../src/transcript.ts";
 import type { FolderLook } from "../src/folders.ts";
 import type { Change, Folder, Pr } from "../src/work.ts";
-import type { Session } from "../src/sessions.ts";
+import type { Listed as Session } from "../src/asking.ts";
 
 export const NOW = Date.parse("2026-12-23T10:00:30Z");
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -117,8 +117,8 @@ export const folders = (): Folder[] => [
     branchFiles: [change("src/total.ts", "changed", 12, 3), change("docs/notes.md", "untracked", 4, 0, { viewed: "again" }), change("src/pages/public/cart.tsx", "added", 40, 0), change("src/pages/public/old.tsx", "deleted", 0, 22), change("src/lib/money.ts", "renamed", 0, 0, { old: "src/money.ts" }), change("logo.png", "added", 0, 0, { binary: true }), change("private.txt", "added", 1, 0, { hidden: true })] },
   { path: TREE, branch: "checkout-fix", base: "", commits: 0, more: 0, mine: [], mineCommits: 0, mineMore: 0, openFiles: [change("a.ts", "changed", 1, 1)], branchFiles: [change("a.ts", "changed", 1, 1)] },
 ];
-const pr = (number: number, title: string, more: Partial<Pr>): Pr => ({ repo: "acme/shop", number, url: `https://github.com/acme/shop/pull/${number}`, title, state: "open", author: "dev-one", base: "main", head: "fix-total", text: "Fixes the total.\n\n- [x] tests", made: NOW - 2 * DAY, ended: 0, endedBy: "", review: "none", reviewers: [], conflict: "no",
-  checks: [{ name: "test", url: "https://example.com/1", state: "good", seconds: 95 }, { name: "lint", url: "", state: "good", seconds: 0 }, { name: "docs", url: "", state: "skip", seconds: 0 }], commits: [{ id: "abc1234", title: "Fix the total", who: "dev-one", at: NOW - 3 * HOUR }],
+const pr = (number: number, title: string, more: Partial<Pr>): Pr => ({ on: "github", repo: "acme/shop", number, url: `https://github.com/acme/shop/pull/${number}`, title, state: "open", author: "dev-one", base: "main", head: "fix-total", text: "Fixes the total.\n\n- [x] tests", made: NOW - 2 * DAY, ended: 0, endedBy: "", review: "none", reviewers: [], conflict: "no",
+  checks: [{ name: "test", url: "https://example.com/1", state: "good", seconds: 95 }, { name: "lint", url: "", state: "good", seconds: 0 }, { name: "docs", url: "", state: "skip", seconds: 0 }], commits: [{ id: "abc1234", url: `https://github.com/acme/shop/pull/${number}/commits/abc1234`, title: "Fix the total", who: "dev-one", at: NOW - 3 * HOUR }],
   talk: [{ who: "dev-two", at: NOW - 2 * HOUR, kind: "comment", text: "Looks `good`." }], files: 2, plus: 12, minus: 3, ...more });
 export const prs = (): Pr[] => [
   pr(41, "Make the total right", { review: "approved", reviewers: [{ who: "dev-two", kind: "approved" }], files: 5, talk: [{ who: "dev-two", at: NOW - 2 * HOUR, kind: "comment", text: "Looks `good`." }, { who: "dev-two", at: NOW - HOUR, kind: "approved", text: "" }] }),
@@ -127,6 +127,13 @@ export const prs = (): Pr[] => [
   pr(39, "Dropped", { state: "closed", ended: NOW - 3 * DAY, checks: [], conflict: "unknown" }),
   pr(38, "Cannot read", { error: "GitHub did not answer." }),
 ];
+/** The same shape from Bitbucket: other words, open tasks, and no answer of GitHub. */
+export const bitbucketPrs = (): Pr[] => { const one = (n: number, title: string, more: Partial<Pr>): Pr => pr(n, title, { on: "bitbucket", url: `https://bitbucket.org/acme/shop-web/pull-requests/${n}`, repo: "acme/shop-web", tasks: 0, checks: [{ name: "Pipeline for the pull request", url: "https://bitbucket.org/acme/shop-web/pipelines/results/5", state: "good", seconds: 1042 }], commits: [{ id: "def5678", url: "https://bitbucket.org/acme/shop-web/commits/def5678", title: "Change the basket", who: "Dev One", at: NOW - 3 * HOUR }], ...more }); return [
+  one(12, "Change the basket", { tasks: 2, talk: [{ who: "Dev Two", at: NOW - HOUR, kind: "comment", text: "`src/total.ts:12`\n\nIs this right, @Dev One?" }] }),
+  one(11, "Merged with one commit", { state: "merged", ended: NOW - DAY, endedBy: "Dev Two", review: "approved", checks: [], unread: true }),
+  one(10, "Another way", { state: "closed", ended: NOW - 2 * DAY, files: null, plus: 0, minus: 0 }),
+  one(9, "Pull request #9", { error: "Claude is not connected to Bitbucket in this profile.", connect: true }),
+]; };
 /** The ticket of a session. By default there is none, and no connection. */
 export const ticketLook = (more: Partial<TicketLook> = {}): TicketLook => ({ set: false, off: false, wait: false, main: null, none: false, others: 0, ticket: null, at: 0, problem: "", trouble: "", ...more });
 export const ticket: Ticket = { service: "Linear", ref: "r1", desk: false, id: "ENG-123", statusId: "s3", statuses: [{ id: "s1", name: "Backlog", group: "todo" }, { id: "s2", name: "In Progress", group: "doing" }, { id: "s3", name: "In Review", group: "doing" }, { id: "s4", name: "Done", group: "done" }, { id: "s5", name: "Canceled", group: "dropped" }], url: "https://linear.app/shop/issue/ENG-123", title: "The total of an order is wrong when it has more than one discount", status: { name: "In Review", group: "doing" }, priority: "High", person: "dev-one", changed: NOW - 2 * HOUR, older: true,
@@ -136,9 +143,9 @@ export const mine = (more: Partial<TicketLook> = {}) => ticketLook({ set: true, 
 /** One of a service desk in Jira. */
 export const desk: Ticket = { ...ticket, service: "Jira", ref: "", desk: true, id: "HELP-12", url: "https://acme.atlassian.net/browse/HELP-12", title: "The basket is empty after the login", older: false, pulls: [], statusId: "now", statuses: [{ id: "11", name: "To Do", group: "todo" }, { id: "now", name: "In Review", group: "doing" }, { id: "31", name: "Done", group: "done" }] };
 export const deskLook = (more: Partial<TicketLook> = {}) => mine({ main: { id: desk.id, url: desk.url, why: "message", service: "Jira" }, others: 0, ticket: desk, ...more });
-/** Both, after "Connect". */
-export const linked: Record<Link["service"], Link> = { Linear: { service: "Linear", state: "on", where: ["shop"], how: "claude" }, Jira: { service: "Jira", state: "on", where: ["acme.atlassian.net"], how: "claude" } };
-export const links: Link[] = [{ service: "Linear", state: "on", where: ["shop"], how: "claude" }, { service: "Jira", state: "none", where: [], how: "claude mcp add --scope user --transport http atlassian https://mcp.atlassian.com/v2/mcp" }];
+/** All of them, after "Connect". */
+export const linked: Record<Link["service"], Link> = { Linear: { service: "Linear", state: "on", where: ["shop"], how: "claude" }, Jira: { service: "Jira", state: "on", where: ["acme.atlassian.net"], how: "claude" }, Bitbucket: { service: "Bitbucket", state: "on", where: ["acme"], how: "claude" } };
+export const links: Link[] = [{ service: "Linear", state: "on", where: ["shop"], how: "claude" }, { service: "Jira", state: "none", where: [], how: "claude mcp add --scope user --transport http atlassian https://mcp.atlassian.com/v2/mcp" }, { service: "Bitbucket", state: "none", where: [], how: "claude mcp add --scope user --transport http atlassian https://mcp.atlassian.com/v2/mcp" }];
 export const named: { list: Named[]; more: number; problem: string } = { list: [{ id: "ENG-123", count: 14, title: ticket.title, status: ticket.status }, { id: "ENG-98", count: 3, title: "Discounts in the list of orders", status: { name: "Done", group: "done" } }, { id: "OPS-7", count: 1, title: "", status: null }], more: 0, problem: "" };
 export const prFiles = [{ ...change("src/total.ts", "changed", 2, 1), text: diff }, { ...change("logo.png", "changed", 0, 0), text: null }, { ...change("b.ts", "renamed", 0, 0, { old: "a.ts" }), text: null }];
 export const doc = { path: `${REPO}/docs/notes.md`, changed: NOW - 3 * HOUR, text: `---\ntitle: Notes\n---\n# Notes\n\n[Go to the end](#the-end) and see other/file.md.\n\n${"A line of text.\n\n".repeat(40)}## The end\n\nDone.` };

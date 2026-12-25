@@ -19,7 +19,8 @@ import { isLoop } from "../src/reopen.ts";
 import type { Session } from "../src/sessions.ts";
 import { earlierPrompts, fileName, pasted, rankFiles, searchConversation } from "../src/extras.ts";
 import { findImage, imagesBeside, searchAll } from "../src/extras.ts";
-import { foldersIn, parseChanges, prLink, readChanges, readDiff, readPrFile, toPr, toPrFile, trace, type FileDiff } from "../src/work.ts";
+import { foldersIn, parseChanges, readChanges, readDiff, readPrFile, toPr, toPrFile, trace, type FileDiff } from "../src/work.ts";
+import { prLink } from "../src/prlinks.ts";
 import { endsAsking, isAsking } from "../src/asking.ts";
 import { readFrom, readTail, statusLine, toItems, toolDiff } from "../src/transcript.ts";
 
@@ -334,7 +335,7 @@ test("the line Claude Code writes when there is no answer is not shown", () => {
 });
 
 test("a pull request comes from its whole address only", () => {
-  assert.deepEqual(prLink("https://github.com/Some-Org/app/pull/12"), { repo: "Some-Org/app", number: 12 });
+  assert.deepEqual(prLink("https://github.com/Some-Org/app/pull/12"), { on: "github", repo: "Some-Org/app", number: 12 });
   for (const bad of ["https://github.com/a/b/pull/12/files", "https://evil.com/a/b/pull/1", "https://github.com/-x/b/pull/1", "https://github.com/a/--b/pull/1", 12, undefined]) assert.equal(prLink(bad), null);
 });
 
@@ -344,12 +345,12 @@ test("a pull request from GitHub: each check once, reviews and comments in order
     reviews: [{ author: { login: "bob" }, state: "APPROVED", submittedAt: "2026-01-03T00:00:00Z", body: "" }, { author: { login: "cy" }, state: "PENDING" }], comments: [{ author: { login: "ann" }, createdAt: "2026-01-02T00:00:00Z", body: "hi" }, { isMinimized: true }],
     commits: [{ oid: "0123456789", messageHeadline: "first", authors: [{ login: "ann", email: "ann@x.io" }], committedDate: "2026-01-01T00:00:00Z" }],
     statusCheckRollup: [run("unit", "FAILURE", "1"), run("unit", "SUCCESS", "5"), run("e2e", "TIMED_OUT", "5"), run("lint", "SKIPPED", "5"), run("build", "", "5", "IN_PROGRESS"), { context: "vercel", state: "ERROR", targetUrl: "javascript:alert(1)" }] };
-  const pr = toPr({ repo: "a/b", number: 1 }, raw);
+  const pr = toPr({ on: "github", repo: "a/b", number: 1 }, raw);
   assert.deepEqual(pr.checks.map((c) => [c.name, c.state, c.seconds, c.url]), [["CI / unit", "good", 60, "https://github.com/unit"], ["CI / e2e", "bad", 60, "https://github.com/e2e"], ["CI / lint", "skip", 60, "https://github.com/lint"], ["CI / build", "wait", 60, "https://github.com/build"], ["vercel", "bad", 0, ""]]);
   assert.deepEqual([pr.state, pr.review, pr.conflict, pr.reviewers], ["open", "approved", "unknown", [{ who: "bob", kind: "approved" }]]);
   assert.deepEqual(pr.talk.map((t) => [t.who, t.kind, t.text]), [["ann", "comment", "hi"], ["bob", "approved", ""]]);
   assert.deepEqual([pr.commits[0].id, JSON.stringify(pr).includes("@")], ["0123456", false]);
-  assert.equal(toPr({ repo: "a/b", number: 1 }, { ...raw, reviewDecision: "REVIEW_REQUIRED" }).review, "none");
+  assert.equal(toPr({ on: "github", repo: "a/b", number: 1 }, { ...raw, reviewDecision: "REVIEW_REQUIRED" }).review, "none");
 });
 
 test("a changed file of a pull request keeps its lines, and says when there are none", async () => {
@@ -399,7 +400,7 @@ test("a conversation tells the folders it worked in, the latest first", async ()
   const path = join(mkdtempSync(join(tmpdir(), "trace-")), "s.jsonl"), use = (name: string, input: object) => JSON.stringify({ cwd: "/start", message: { content: [{ type: "tool_use", name, input }] } });
   const pr = (n: number) => JSON.stringify({ type: "pr-link", prUrl: `https://github.com/a/b/pull/${n}` });
   writeFileSync(path, [use("Edit", { file_path: "/w1/a.ts" }), pr(1), pr(2), pr(1), use("Write", { file_path: "/w2/b.ts" }), use("Read", { file_path: "/w3/c.ts" }), use("Bash", { command: "cd /w4/x && git status" }), '{"half'].join("\n"));
-  assert.deepEqual(await trace(path), { edited: ["/w2", "/w1"], visited: ["/w4/x", "/start"], prs: [{ repo: "a/b", number: 1 }, { repo: "a/b", number: 2 }], commits: [] });
+  assert.deepEqual(await trace(path), { edited: ["/w2", "/w1"], visited: ["/w4/x", "/start"], prs: [{ on: "github", repo: "a/b", number: 1 }, { on: "github", repo: "a/b", number: 2 }], commits: [] });
 });
 
 test("the folders of a command, also behind a name", () => {

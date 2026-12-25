@@ -2,9 +2,10 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isOver, OTHER } from "./holder.ts";
 import { dirOf, type Profile } from "./profile.ts";
+import { prLink, unique, type PrLink } from "./prlinks.ts";
 import { listRunning, runningToSession, saved, type Session } from "./sessions.ts";
 import { findTranscript, statusLine } from "./transcript.ts";
-import { prLink, trace, type PrLink } from "./work.ts";
+import { trace } from "./work.ts";
 
 type Job = { line: string; at: number; links: PrLink[] };
 const jobFiles = new Map<string, { mtime: number; ids: string[]; job: Job }>();
@@ -34,13 +35,13 @@ async function jobs(profile: Profile): Promise<Map<string, Job>> {
 /** The job's line is better text, but it stays old when the session continues somewhere else. */
 function withJob(s: Session, job?: Job): Session {
   if (!job) return s;
-  return { ...s, line: job.line && job.at > s.answeredAt - 120_000 && s.control !== "view" ? job.line : s.line, prs: [...new Set([...job.links.map((p) => p.number), ...s.prs])] };
+  return { ...s, line: job.line && job.at > s.answeredAt - 120_000 && s.control !== "view" ? job.line : s.line, prs: [...new Set([...job.links.filter((p) => p.on === "github").map((p) => p.number), ...s.prs])] };
 }
 
-/** The pull requests of one session with their repository, the latest first. */
+/** The pull requests of one session that Claude Code wrote down, with their repository. */
 export async function prLinks(profile: Profile, id: string, path: string | null): Promise<PrLink[]> {
   const links = [...((await jobs(profile)).get(id)?.links ?? []), ...(path ? (await trace(path)).prs : [])];
-  return [...new Map(links.map((p) => [`${p.repo}#${p.number}`, p])).values()].sort((a, b) => b.number - a.number);
+  return unique(links);
 }
 
 /** Saved conversations that changed after `since`. */

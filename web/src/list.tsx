@@ -8,7 +8,7 @@ import { Icon } from "./icons.tsx";
 import { $, ago, joined, shortPath, store } from "./lib.ts";
 import { allPanel } from "./panels.tsx";
 import { focusHome, pickables } from "./route.ts";
-import { get, isNew, isOpen, isPinned, place, set, setNow, toast, useApp, type Attached } from "./state.ts";
+import { get, isNew, isOpen, isPinned, place, pullsIn, set, setNow, toast, useApp, type Attached, type Pull } from "./state.ts";
 import type { Ask, Option, Session } from "./types.ts";
 import { Choice, confirmDialog, panel, Soft, useMedia } from "./ui.tsx";
 
@@ -82,11 +82,12 @@ class Steady extends Component<SteadyProps> {
 }
 
 /* ---------- a row ---------- */
+const numbers = (pulls: Pull[]) => pulls.map((p) => `#${p.number}`).join(", ");
 function Row({ s, on, phone }: { s: Session; on: boolean; phone: boolean }) {
-  const where = place(s.cwd), kind = rowDot(s, phone);
+  const where = place(s.cwd), kind = rowDot(s, phone), pulls = pullsIn(s);
   return <div className={["row", s.status === "stopped" && kind !== "new" && "old", on && "picked"].filter(Boolean).join(" ")} id={`s-${s.id}`} data-id={s.id}>
     <a href={hrefOf(s)} aria-current={isOpen(s) ? "page" : undefined}><Dot kind={kind} /><span className="t">{s.title}</span><span className="l">{s.line}</span>{s.control === "view" ? <small className="held" title={holderOf(s)}>{holderSign(s.held)}</small> : s.also && <small className="held also" title={`Open here and in ${appOf(s.also)}`}>{`Also ${holderSign(s.also).replace("In", "in")}`}</small>}{where && <span className="p">{where}</span>}
-      {s.prs.length > 0 && <span className="pr" title={s.prs.map((n) => `#${n}`).join(", ")}>{s.prs.length === 1 ? `#${s.prs[0]}` : `${s.prs.length} PRs`}</span>}{kind !== "busy" && <time>{ago(s.updatedAt)}</time>}</a>
+      {pulls.length > 0 && <span className="pr" title={numbers(pulls)}>{pulls.length === 1 ? numbers(pulls) : `${pulls.length} PRs`}</span>}{kind !== "busy" && <time>{ago(s.updatedAt)}</time>}</a>
     <span className="do"><button className="ico more" type="button" aria-label={`More: ${s.title}`} title="More" onClick={() => rowPanel(s)}><Icon name="dots" /></button>{/* on a phone, instead of the buttons */}
       {s.control !== "view" ? <Mini s={s} sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Mini s={s} sign="take" label="Take over" fn={() => takeOver(s)} />}{canEnd(s) && <Mini s={s} sign={s.control === "background" ? "stop" : "close"} label={s.control === "background" ? "Stop" : "Close"} fn={() => endSession(s)} />}</span>
   </div>;
@@ -94,7 +95,7 @@ function Row({ s, on, phone }: { s: Session; on: boolean; phone: boolean }) {
 const Mini = ({ s, sign, label, fn }: { s: Session; sign: string; label: string; fn: () => void }) => <button className="mini" type="button" aria-label={`${label}: ${s.title}`} title={label} onClick={fn}><Icon name={sign} /><span>{label}</span></button>;
 function rowPanel(s: Session) {
   const stop = s.control === "background";
-  panel(s.title, <><Soft>{joined(holderOf(s), place(s.cwd), s.prs.map((n) => `#${n}`).join(", "))}</Soft>{s.line && <p>{s.line}</p>}
+  panel(s.title, <><Soft>{joined(holderOf(s), place(s.cwd), numbers(pullsIn(s)))}</Soft>{s.line && <p>{s.line}</p>}
     <div className="choices">
       {s.control !== "view" ? <Choice sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Choice sign="take" label="Take over" note="Close it there and open it here" fn={() => takeOver(s)} />}
       <Choice sign="out" label="Open" fn={() => { location.hash = hrefOf(s); }} />

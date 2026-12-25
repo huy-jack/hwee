@@ -1,6 +1,6 @@
 import { HttpError } from "./http.ts";
 import { Keep } from "./keep.ts";
-import { offText, SERVICES, ServiceError, type Service, type State, type Trouble } from "./connect.ts";
+import { offText, SERVICES, ServiceError, TICKETS, type Service, type State, type TicketService, type Trouble } from "./connect.ts";
 import * as jira from "./jira.ts";
 import * as linear from "./linear.ts";
 import { reader } from "./lines.ts";
@@ -8,10 +8,11 @@ import { setTicket, ticketOf } from "./marks.ts";
 import { ageOf, connect, forgetPlaces, look, loggedOut, placeOf, sitesOf, type Site } from "./places.ts";
 import { findProfile, type Profile } from "./profile.ts";
 import { inFolder } from "./profiles.ts";
+import { forgetPulls } from "./pulls.ts";
 import { toItems } from "./transcript.ts";
 
 /* The ticket that a session works on. What a ticket is does not depend on the service it comes from. */
-export type { Service, State } from "./connect.ts";
+export type { Service, State, TicketService } from "./connect.ts";
 export type { Site } from "./places.ts";
 export type Group = "todo" | "doing" | "done" | "dropped";
 /** Each team has its own names for a status. The group is what they mean. */
@@ -20,7 +21,7 @@ export type Title = { id: string; title: string; status: Status };
 export type Comment = { id: string; who: string; at: number; text: string };
 export type Ticket = Title & {
   /** What it can become, in the order of the service. The ids mean something only to that service. */ statuses: (Status & { id: string })[]; statusId: string;
-  service: Service; /** What the service calls it, for a change. */ ref: string; url: string; /** Empty: none. */ priority: string; /** Who has it. Empty: nobody. */ person: string; text: string; changed: number;
+  service: TicketService; /** What the service calls it, for a change. */ ref: string; url: string; /** Empty: none. */ priority: string; /** Who has it. Empty: nobody. */ person: string; text: string; changed: number;
   pulls: { title: string; url: string }[]; talk: Comment[]; /** There are older comments that are not here. */ older: boolean;
   /** It is from a customer: a comment is a note for your team. */ desk: boolean;
 };
@@ -30,7 +31,7 @@ export type TicketLook = {
   /** Claude is connected to the service of this ticket, or without a ticket to one of them. */ set: boolean;
   /** You disconnected the service of this ticket in Hwee. */ off: boolean;
   /** Nobody looked yet what Claude is connected to: ask again, that takes some seconds. */ wait: boolean;
-  main: { id: string; url: string; why: Why; service: Service } | null;
+  main: { id: string; url: string; why: Why; service: TicketService } | null;
   /** You said that this session has no ticket. */ none: boolean;
   /** How many others the session names. */ others: number;
   ticket: Ticket | null; /** When the service sent it. */ at: number;
@@ -58,9 +59,9 @@ const ID = /(?<![a-z0-9])([a-z][a-z0-9]{0,9})-(\d{1,7})(?![a-z0-9])/gi, teamOf =
 /** Many words look like the number of a ticket: "utf-8", "node-24". So only the teams that are known count. */
 const idIn = (text: string, teams: Set<string>) => [...text.matchAll(ID)].map((m) => `${m[1]}-${m[2]}`.toUpperCase()).find((id) => teams.has(teamOf(id)));
 
-const APIS = { Linear: linear, Jira: jira }, serviceOf = (space: string): Service => (space.includes(".") ? "Jira" : "Linear");
+const APIS = { Linear: linear, Jira: jira }, serviceOf = (space: string): TicketService => (space.includes(".") ? "Jira" : "Linear");
 /** The tickets whose address is in the text. */
-export const linksIn = (text: string): { id: string; space: string }[] => SERVICES.flatMap((s) => [...text.matchAll(APIS[s].LINK)]).sort((a, b) => a.index - b.index).map((m) => ({ id: m[2].toUpperCase(), space: m[1].toLowerCase() }));
+export const linksIn = (text: string): { id: string; space: string }[] => TICKETS.flatMap((s) => [...text.matchAll(APIS[s].LINK)]).sort((a, b) => a.index - b.index).map((m) => ({ id: m[2].toUpperCase(), space: m[1].toLowerCase() }));
 const addressOf = (id: string, space: string) => (space ? APIS[serviceOf(space)].addressOf(id, space) : "");
 
 type Main = { id: string; space: string; why: Why };
@@ -101,7 +102,7 @@ export async function lookTicket(p: Profile, session: string, path: string | nul
     const age = ageOf(p), again = fresh && main !== null && !["on", "off"].includes(placeOf(p, serviceOf(main.space)).state);
     if (age === "never" || again) { await look(p, again); main = find(); } else if (age === "old") void look(p); // nobody waits for a new team
   }
-  const wait = may && ageOf(p) === "never", service = main && serviceOf(main.space), set = wait || (service ? [service] : SERVICES).some((s) => !["none", "off"].includes(placeOf(p, s).state));
+  const wait = may && ageOf(p) === "never", service = main && serviceOf(main.space), set = wait || (service ? [service] : TICKETS).some((s) => !["none", "off"].includes(placeOf(p, s).state));
   const out: TicketLook = { set, off: service !== null && placeOf(p, service).state === "off", wait, main: main && { id: main.id, url: addressOf(main.id, main.space), why: main.why, service: service! }, none: choice?.id === "", others: [...book.named.keys()].filter((id) => id !== main?.id).length, ticket: null, at: 0, problem: "", trouble: "" };
   if (!main || !set || wait) return out;
   const key = keyOf(p, main), at = reach(p, main);
@@ -162,7 +163,7 @@ export const setStatus = (p: Profile, session: string, path: string | null, id: 
   return { make: (at, t) => APIS[at.site.service].move(at, t, to.id), there: (now) => now.status.name === to.name, then: (now) => ({ ...now, status: { name: to.name, group: to.group } }) };
 });
 /** The services write a text in their own way: with other signs, and with a tag for the address of a ticket. So only the words count. */
-const TICKET_LINK = SERVICES.map((s) => new RegExp(`(?:https?:\\/\\/)?${APIS[s].LINK.source}[^\\s)\\]<>"]*`, "gi"));
+const TICKET_LINK = TICKETS.map((s) => new RegExp(`(?:https?:\\/\\/)?${APIS[s].LINK.source}[^\\s)\\]<>"]*`, "gi"));
 const words = (text: string): string => {
   const flat = text.replace(/\[([^\]]*)\]\(([^)\s]*)[^)]*\)/g, (_, label: string, url: string) => (label === url || linksIn(url).length ? url : `${label} ${url}`)).replace(/<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?>/gi, " ");
   return TICKET_LINK.reduce((t, link) => t.replace(link, "$2"), flat).replace(/[^\p{L}\p{N}]+/gu, "").toUpperCase() || text.trim();
@@ -220,16 +221,17 @@ export async function chooseTicket(p: Profile, session: string, path: string | n
 /** What the settings show. */
 export type Link = { service: Service; state: State; /** Its workspace or its sites. */ where: string[]; /** The command to connect it, or to log in again. */ how: string };
 /** From the guides of Linear and Atlassian. For all your folders: else it counts only in the one where you ran it. */
-const ADD: Record<Service, string> = { Linear: "claude mcp add --scope user --transport http linear https://mcp.linear.app/mcp", Jira: "claude mcp add --scope user --transport http atlassian https://mcp.atlassian.com/v2/mcp" };
+const ATLASSIAN = "claude mcp add --scope user --transport http atlassian https://mcp.atlassian.com/v2/mcp", ADD: Record<Service, string> = { Linear: "claude mcp add --scope user --transport http linear https://mcp.linear.app/mcp", Jira: ATLASSIAN, Bitbucket: ATLASSIAN };
 /** Null: nobody looked yet. */
 export const linksOf = (p: Profile): Link[] | null => (ageOf(p) === "never" ? null : SERVICES.map((service) => { const { state, sites } = placeOf(p, service); return { service, state, where: sites.map((s) => s.space), how: inFolder({ dir: findProfile(p)?.dir ?? null }, state === "none" ? ADD[service] : "claude") }; }));
 export async function lookAgain(p: Profile): Promise<Link[]> { await look(p, true); return linksOf(p)!; }
 /** "Disconnect" and "Connect" in the settings. What Hwee read there goes too. */
 export async function connectTickets(p: Profile, service: unknown, on: unknown): Promise<Link[] | null> {
   const s = SERVICES.find((x) => x === service);
-  if (!s || typeof on !== "boolean") throw new HttpError(400, "Choose Linear or Jira, and on or off.");
-  for (const { space } of await connect(p, s, on)) { tickets.drop(`${p} ${space} `); titles.drop(`${p} ${space} `); }
+  if (!s || typeof on !== "boolean") throw new HttpError(400, "Choose Linear, Jira or Bitbucket, and on or off.");
+  const sites = await connect(p, s, on);
+  if (s === "Bitbucket") { if (!on) forgetPulls(p); } else for (const { space } of sites) { tickets.drop(`${p} ${space} `); titles.drop(`${p} ${space} `); }
   return linksOf(p);
 }
 /** A new profile with this name must not get what the old one could see. */
-export function forgetTickets(p: Profile): void { forgetPlaces(p); tickets.drop(`${p} `); titles.drop(`${p} `); }
+export function forgetTickets(p: Profile): void { forgetPlaces(p); forgetPulls(p); tickets.drop(`${p} `); titles.drop(`${p} `); }

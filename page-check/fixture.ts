@@ -98,6 +98,8 @@ export class Fixture {
   }
   /** `peek`: the real server asks nobody then, so a new session has only the number. */
   #ticket(id: string, peek: boolean): TicketLook { const t = this.tickets[id] ?? data.ticketLook(); return peek ? { ...t, ticket: null, at: 0, problem: "", trouble: "" } : t; }
+  /** The page asks for every session: the server also finds those that the list does not know yet. */
+  #pulls(id: string) { const s = this.get(id); return s?.pulls?.length ? { prs: data.bitbucketPrs(), more: 0 } : s?.prs.length ? { prs: data.prs(), more: 2 } : { prs: [], more: 0 }; }
   #normal(what: string, url: URL, body: any): unknown {
     const q = url.searchParams, profile = q.get("profile") ?? body?.profile;
     switch (what) {
@@ -148,7 +150,7 @@ export class Fixture {
     const m = what.match(/^(GET|POST) \/api\/sessions\/[^/]+\/(\w+)$/);
     if (m?.[1] === "GET" && (m[2] === "shot" || m[2] === "photo")) return data.PNG;
     if (m?.[1] === "GET" && m[2] === "output") { const out = data.outputs[q.get("work")!]; if (!out) throw Object.assign(new Error("The output is no longer there. The computer deletes temporary files after some time."), { status: 404 }); return out; }
-    if (m?.[1] === "GET") return { ticket: this.#ticket(what.split("/")[3], q.has("peek")), tickets: this.named, results: this.results[what.split("/")[3]] ?? { done: [], shots: [], links: [], files: [] }, pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: { prs: data.prs(), more: 2 }, search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
+    if (m?.[1] === "GET") return { ticket: this.#ticket(what.split("/")[3], q.has("peek")), tickets: this.named, results: this.results[what.split("/")[3]] ?? { done: [], shots: [], links: [], files: [] }, pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: this.#pulls(what.split("/")[3]), search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
     if (m && (m[2] === "ticketstatus" || m[2] === "ticketcomment")) {
       const look = this.tickets[what.split("/")[3]], t = look.ticket!, to = t.statuses.find((s) => s.id === body.status);
       return (this.tickets[what.split("/")[3]] = { ...look, at: data.NOW, ticket: to ? { ...t, statusId: to.id, status: { name: to.name, group: to.group } } : { ...t, talk: [...t.talk, { id: `c${t.talk.length + 1}`, who: "dev-one", at: data.NOW, text: body.text }] } });

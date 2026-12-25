@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { fileName, store } from "./lib.ts";
 import type { Log } from "./log.ts";
 import type { Remark } from "./remarks.tsx";
-import type { Halted, Health, Item, Meter, Pending, Pr, Profile, Results, Session, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
+import type { Halted, Health, Item, Meter, Pending, Platform, Pr, Profile, Results, Session, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
 
 /** A file you added to a message. `data` is a photo inside the message, `path` is a file that was sent before it. */
 export type Attached = { id: number; name: string; busy: boolean; photo: boolean; data?: string; thumb?: string; path?: string };
@@ -99,8 +99,14 @@ export function sawUntil(id: string, at: number) {
   store.set("seen", JSON.stringify(seen)); set({ seen });
 }
 export const isPinned = (id: string) => state.pins.includes(id);
-/** The pull requests of the open session: the list is asked more often than the session itself. */
-export const prNumbers = (v: View) => state.sessions.find((s) => s.id === v.id)?.prs ?? v.session!.prs;
+/** What the list knows about a pull request before its platform answers. */
+export type Pull = { on: Platform; number: number; repo?: string };
+export const pullsIn = (s: Session): Pull[] => [...s.prs.map((number) => ({ on: "github" as const, number })), ...(s.pulls ?? [])];
+/** The open session: the list is asked more often than the session itself. */
+export const listed = (v: View): Session => state.sessions.find((s) => s.id === v.id) ?? v.session!;
+export const isSame = (a: Pull, b: Pull) => a.on === b.on && a.number === b.number && (!a.repo || !b.repo || a.repo === b.repo);
+/** The pull requests of the open session. Hwee finds some of Bitbucket only when it asks: the session sent a branch, and somebody made the pull request later. */
+export const pullsOf = (v: View): Pull[] => { const known = pullsIn(listed(v)); return [...known, ...(v.prs ?? []).filter((p) => p.on === "bitbucket" && !known.some((k) => isSame(k, p)))]; };
 
 /** The folder most sessions use says nothing, so only another folder or a worktree is shown. */
 export function place(cwd: string): string {

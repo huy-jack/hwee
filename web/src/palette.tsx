@@ -15,7 +15,7 @@ import { savedPanel } from "./saved.tsx";
 import { serverPanel } from "./server.tsx";
 import { keysPanel, openPick, pickOf } from "./shortcuts.tsx";
 import { toggleSide } from "./side.tsx";
-import { get, isOpen, isPinned, place, prNumbers } from "./state.ts";
+import { get, isOpen, isPinned, place, pullsIn, pullsOf } from "./state.ts";
 import { hasTicket, openTicket } from "./ticket.tsx";
 import { closeDialog, openDialog, Soft } from "./ui.tsx";
 
@@ -29,12 +29,12 @@ export function togglePalette() {
 const act = (group: string, sign: string, label: string, run: () => void, more = ""): Entry => ({ group, sign: <Icon name={sign} />, label, note: "", more, run });
 const ORDER = { "needs-you": 0, busy: 1, idle: 2, stopped: 3 };
 const sessionEntries = (): Entry[] => get().sessions.filter((s) => !isOpen(s)).sort((a, b) => ORDER[a.status] - ORDER[b.status] || Number(isPinned(b.id)) - Number(isPinned(a.id)) || b.updatedAt - a.updatedAt)
-  .map((s) => ({ group: "Sessions", sign: <Dot kind={s.status === "needs-you" ? "need" : dotOf(s)} />, label: s.title, note: place(s.cwd), more: `${s.cwd} ${s.prs.map((n) => `#${n}`).join(" ")}`, run: () => go(`#/s/${s.profile}/${s.id}`) }));
+  .map((s) => ({ group: "Sessions", sign: <Dot kind={s.status === "needs-you" ? "need" : dotOf(s)} />, label: s.title, note: place(s.cwd), more: `${s.cwd} ${pullsIn(s).map((p) => `#${p.number}`).join(" ")}`, run: () => go(`#/s/${s.profile}/${s.id}`) }));
 function hereEntries(): Entry[] {
   const v = get().view, s = v?.session, here = (sign: string, label: string, run: () => void, more = "") => act("This session", sign, label, run, more);
   if (!v || !s) return [];
   const full = s.control === "full";
-  return [s.status === "busy" && full && here("stop", "Stop what Claude does now", () => $("#act .stop")?.click(), "interrupt cancel"), here("diff", "Changes", () => changesPanel(), "diff files review"), prNumbers(v).length > 0 && here("pull", "Pull requests", prsPanel, "pr github checks"), hasTicket(v.ticket) && here("ticket", v.ticket.main ? `Ticket ${v.ticket.main.id}` : "Choose a ticket", openTicket, "linear issue status"), here("read", "Markdown files", () => docsPanel(), "docs"),
+  return [s.status === "busy" && full && here("stop", "Stop what Claude does now", () => $("#act .stop")?.click(), "interrupt cancel"), here("diff", "Changes", () => changesPanel(), "diff files review"), pullsOf(v).length > 0 && here("pull", "Pull requests", prsPanel, "pr github bitbucket checks"), hasTicket(v.ticket) && here("ticket", v.ticket.main ? `Ticket ${v.ticket.main.id}` : "Choose a ticket", openTicket, "linear issue status"), here("read", "Markdown files", () => docsPanel(), "docs"),
     here("panel", get().review?.kind === "side" ? "Hide the details" : "Show the details", toggleSide, "right sidebar panel finished screenshots links results"), !slim() && here("focus", isFocused() ? "Leave focus mode" : "Focus mode", toggleFocus, "zen simple quiet hide panels only conversation"), here("tasks", "Tasks", tasksPanel), full && here("gauge", "Context", contextPanel, "tokens compact clear"), full && here("plug", "MCP servers", mcpPanel), here("search", "Search this conversation", searchPanel, "find"), boxes.session && here("history", "Earlier prompts", promptsPanel),
     here("copy", "Copy conversation", copyPanel, "fork branch"), here("pin", isPinned(s.id) ? "Unpin" : "Pin to the top", () => void setPin(s, !isPinned(s.id))), full && here("pencil", "Rename", renameDialog), full && here("close", "Close session", askClose)].filter((x) => x !== false && x !== null);
 }
@@ -45,7 +45,7 @@ function allEntries(): Entry[] {
   const { profile, view } = get(), hidden = isListHidden(), all = (sign: string, label: string, run: () => void, more = "") => act("Everywhere", sign, label, run, more);
   return [all("plus", "New session", openNew, "start prompt"), view?.session && all("side", hidden ? "Show the session list" : "Hide the session list", () => showList(hidden), "sidebar panel"),
     all("gear", "Settings", () => go("#/settings"), "preferences look theme dark light colour font size password quiet hours"), all("tokens", "Usage", () => go("#/settings/usage"), "tokens limit sessions cost"), all("bell", "Notifications", pushPanel, "push phone"), all("install", "Updates", () => go("#/settings/updates"), "new version upgrade release"), get().measures && all("gauge", "Server", serverPanel, "memory ram swap disk space full slow close idle clean"), all("page", "Keys", keysPanel, "keyboard shortcuts help"), all("model", "Saved prompts", () => savedPanel(profile)),
-    all("ticket", "Linear key", () => go("#/settings/tickets"), "tickets issues connect"), all("default", "Profiles", () => go("#/settings/profiles"), "account login add"), ...get().profiles.filter((p) => p.id !== profile).map((p) => all("history", `Switch to ${p.name}`, () => { switchProfile(p.id); if (get().view) go("#/"); else route(); }, "profile account"))].filter((x) => x !== undefined && x !== null && x !== false);
+    all("web", "Connections", () => go("#/settings/tickets"), "linear jira bitbucket tickets issues pull requests connect"), all("default", "Profiles", () => go("#/settings/profiles"), "account login add"), ...get().profiles.filter((p) => p.id !== profile).map((p) => all("history", `Switch to ${p.name}`, () => { switchProfile(p.id); if (get().view) go("#/"); else route(); }, "profile account"))].filter((x) => x !== undefined && x !== null && x !== false);
 }
 function Palette() {
   const [found] = useState(() => ({ sessions: sessionEntries(), here: [...hereEntries(), ...pickEntries()], all: allEntries() })), [text, setText] = useState(""), [active, setActive] = useState(0), list = useRef<HTMLDivElement>(null);

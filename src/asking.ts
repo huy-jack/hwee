@@ -1,9 +1,10 @@
 import { stat } from "node:fs/promises";
+import type { PrLink } from "./prlinks.ts";
 import type { Session } from "./sessions.ts";
 import { FILLER, findTranscript, parseLines, readFrom, toItems } from "./transcript.ts";
 
 /** Only the page service loads this file. The sessions do not, so an update of it does not restart them. */
-export type Listed = Session & { /** Claude's last message ends with a question, and you wrote nothing after it. */ asks?: true };
+export type Listed = Session & { /** Claude's last message ends with a question, and you wrote nothing after it. */ asks?: true; /** Its pull requests on Bitbucket. Those on GitHub are the numbers in `prs`. */ pulls?: PrLink[] };
 
 /** Does the answer end with a question to you? Its last part counts, because more can follow the question there: "Shall I go on? It takes an hour." A question higher up is not found. */
 export function endsAsking(text: string): boolean {

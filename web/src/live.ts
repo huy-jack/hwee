@@ -5,7 +5,7 @@ import { isNear, keepPlace, toBottom, toFirstNew } from "./layout.tsx";
 import { dialog, fine, isLogin, store } from "./lib.ts";
 import { addItem, delivered, emptyLog, endSteps, joinEarlier, shellEnded, without } from "./log.ts";
 import { isOpen, savedRemarks } from "./remarks.tsx";
-import { get, isCurrent, lastSeen, newKey, prNumbers, sawUntil, setNow, setView, toast, withView, type View } from "./state.ts";
+import { get, isCurrent, lastSeen, newKey, sawUntil, setNow, setView, toast, withView, type View } from "./state.ts";
 import { offerSide } from "./side.tsx";
 import { firstNew } from "./text.ts";
 import { loadTicket } from "./ticket.tsx";
@@ -146,11 +146,14 @@ export const review: { reload: (() => void) | null; waits: boolean } = { reload:
 /** The numbers on the buttons: when a session opens, and each time Claude finishes. They come together, so the buttons move once. */
 async function loadSums() {
   const v = get().view!, was = v.sum, results = loadResults(), ticket = loadTicket();
-  const [changes, pulls] = await Promise.all([readChanges(v).catch(() => null), prNumbers(v).length ? call<{ prs: Pr[] }>(`/api/sessions/${v.id}/prs?profile=${v.session!.profile}`).catch(() => null) : null]);
+  // Nothing waits long for the pull requests: the first question to Bitbucket starts Claude Code, and that takes some seconds.
+  const asks = call<{ prs: Pr[] }>(`/api/sessions/${v.id}/prs?profile=${v.session!.profile}`).catch(() => null), [changes, pulls] = await Promise.all([readChanges(v).catch(() => null), Promise.race([asks, new Promise<undefined>((r) => setTimeout(r, 1500))])]);
   if (!isCurrent(v)) return;
   setView({ ...(changes && { sum: changes.sum, branch: changes.branch }), ...(pulls && { prs: pulls.prs }) });
   if (changes && was !== undefined && JSON.stringify(changes.sum) !== JSON.stringify(was) && get().review?.kind === "diff") { if (get().view!.remarks.some(isOpen)) review.waits = true; else review.reload?.(); }
   await Promise.all([results, ticket]); offerSide(v, true);
+  const late = pulls === undefined && await asks;
+  if (late && isCurrent(v)) setView({ prs: late.prs });
 }
 /** Claude Code writes down how work ended a moment after it ended: most of the time at once, sometimes after 2 seconds. So one more look when it is not there yet. */
 function lookFor(v: View, ended: string[], again = true) {

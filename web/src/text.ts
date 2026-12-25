@@ -41,8 +41,8 @@ const RISKS: [RegExp, string, string][] = [
   [runs("rm|rmdir|unlink|shred|dd|mkfs\\S*"), "It deletes or overwrites files. They do not come back.", "delete"],
   [new RegExp(`${runs("find").source}${LINE}\\s-delete\\b`, "im"), "It deletes files. They do not come back.", "delete"],
   [runs("git", `${LINE}\\sclean\\b`), "It deletes files that Git does not keep.", "delete"],
-  [runs("git", `${LINE}\\spush\\b${LINE}\\s(?:-f|--force\\S*|\\+\\S+)(?=\\s|$)`), "It overwrites the branch on GitHub.", "overwrite"],
-  [runs("git", `${LINE}\\spush\\b${LINE}\\s(?:-d|--delete|:\\S+)(?=\\s|$)`), "It deletes a branch on GitHub.", "delete"],
+  [runs("git", `${LINE}\\spush\\b${LINE}\\s(?:-f|--force\\S*|\\+\\S+)(?=\\s|$)`), "It overwrites the branch that everybody shares.", "overwrite"],
+  [runs("git", `${LINE}\\spush\\b${LINE}\\s(?:-d|--delete|:\\S+)(?=\\s|$)`), "It deletes a branch that everybody shares.", "delete"],
   [runs("git", `${LINE}\\spush\\b${LINE}\\s(?:\\S+:)?(?:main|master)(?=\\s|$)`), "It pushes to the main branch.", "push"],
   [runs("git", `${LINE}\\s(?:reset\\b${LINE}--hard|checkout\\s+(?:${LINE}\\s)?(?:--|\\.)(?=\\s|$)|restore\\b|stash\\s+(?:drop|clear)|worktree\\s+remove)`), "It throws away work that is not saved in Git.", "throw away"],
   [/\bgit\b[^\n;&|]*\sbranch\b[^\n;&|]*\s-D\b/, "It deletes a branch, also when its work is nowhere else.", "delete"], // -d is safe: Git refuses

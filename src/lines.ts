@@ -4,7 +4,7 @@ import { open, type FileHandle } from "node:fs/promises";
 
 /** The place of one line in the file, in bytes: big parts are read again only when you open them. */
 export type Ref = { at: number; size: number };
-const STEP = 4_000_000, NEWLINE = 10, MAX_BOOKS = 30;
+const STEP = 4_000_000, NEWLINE = 10;
 
 export async function readAt(file: FileHandle, from: number, size: number): Promise<Buffer> {
   const buffer = Buffer.alloc(size);
@@ -29,8 +29,8 @@ async function goOn<B extends { next: number }>(book: B, file: FileHandle, size:
     if (from < part.length) { rest.push(part.subarray(from)); held += part.length - from; }
   }
 }
-/** Gives the book of a file, with everything in it until now. */
-export function reader<B extends { next: number }>(empty: () => B, take: Take<B>): (path: string) => Promise<B> {
+/** Gives the book of a file, with everything in it until now. It keeps the last `max` books. */
+export function reader<B extends { next: number }>(empty: () => B, take: Take<B>, max = 30): (path: string) => Promise<B> {
   const books = new Map<string, Promise<B>>();
   // One read at a time for each file: the page can ask again before the first answer is there.
   return (path) => {
@@ -46,7 +46,7 @@ export function reader<B extends { next: number }>(empty: () => B, take: Take<B>
     })();
     books.delete(path); books.set(path, now); // the latest goes last
     now.catch(() => { if (books.get(path) === now) books.delete(path); });
-    if (books.size > MAX_BOOKS) books.delete(books.keys().next().value!);
+    if (books.size > max) books.delete(books.keys().next().value!);
     return now;
   };
 }

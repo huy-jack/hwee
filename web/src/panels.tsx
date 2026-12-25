@@ -12,7 +12,7 @@ import { say } from "./live.ts";
 import { Markdown } from "./markdown.tsx";
 import { checksOf, Mark, prsPanel } from "./prs.tsx";
 import { sidePanel, toggleSide } from "./side.tsx";
-import { nameOf, get, isCurrent, place, prNumbers, sawUntil, toast, useApp, useView } from "./state.ts";
+import { nameOf, get, isCurrent, listed, place, pullsOf, sawUntil, toast, useApp, useView } from "./state.ts";
 import type { Match, McpServer, Todo, Work } from "./types.ts";
 import { Choice, closeDialog, confirmDialog, ErrorLine, openDialog, panel, Soft } from "./ui.tsx";
 
@@ -20,7 +20,7 @@ import { Choice, closeDialog, confirmDialog, ErrorLine, openDialog, panel, Soft 
 type ViewButton = { kind: "side" | "diff" | "pull" | "page" | "web"; title: string; label: React.ReactNode; end?: React.ReactNode; fn: () => void; /** Of the browser: Claude waits for you there, a page is open, or none is. */ state?: "need" | "on" | "off" };
 /** Buttons in the header on a wide screen; on a phone, pills above the message box and tiles in the menu. */
 export function ViewButtons({ place }: { place: "top" | "strip" | "menu" }) {
-  const v = useView((v) => v), numbers = useApp((s) => (s.view?.session ? prNumbers(s.view) : null)) ?? [], shown = useApp((s) => s.review?.kind), browsing = useApp((s) => s.sessions.find((x) => x.id === s.view?.id)?.browsing) === true, asks = useView((v) => v.pending.some((p) => p.tool === "AskUserQuestion")), { sum, prs } = v, line = useWorkLine();
+  const v = useView((v) => v), known = useApp((s) => (s.view?.session ? listed(s.view) : null)), numbers = known ? pullsOf(v) : [], shown = useApp((s) => s.review?.kind), browsing = useApp((s) => s.sessions.find((x) => x.id === s.view?.id)?.browsing) === true, asks = useView((v) => v.pending.some((p) => p.tool === "AskUserQuestion")), { sum, prs } = v, line = useWorkLine();
   const marks = (prs ?? []).filter((p) => !p.error && (p.state === "open" || p.state === "draft") && p.checks.length).map((p) => checksOf(p).mark), state = (["bad", "wait", "good"] as const).find((k) => marks.includes(k));
   const all: (ViewButton | false)[] = [
     { kind: "diff", title: sum?.files ? plural(sum.files, "changed file") : "What this session changed", label: place === "strip" && sum ? plural(sum.files, "file") : "Changes", fn: () => changesPanel(), end: sum && sum.files > 0 && <small><ins>{`+${sum.plus}`}</ins> <del>{`−${sum.minus}`}</del></small> },

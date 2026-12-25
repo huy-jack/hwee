@@ -7,8 +7,8 @@ import { isFocused, leaveReview, setSide } from "./layout.tsx";
 import { ago, dialog, fileName, joined, plural, shortPath, store } from "./lib.ts";
 import { Markdown } from "./markdown.tsx";
 import { copyPanel, mcpPanel, promptsPanel, searchPanel, TodoList } from "./panels.tsx";
-import { checksOf, Mark, Outside, prsPanel } from "./prs.tsx";
-import { get, isCurrent, prNumbers, useApp, useView, type View } from "./state.ts";
+import { checksOf, Mark, Outside, prsPanel, stateOf } from "./prs.tsx";
+import { get, isCurrent, isSame, listed, pullsOf, useApp, useView, type View } from "./state.ts";
 import { hasTicket, TicketCard } from "./ticket.tsx";
 import type { Done, Output, Pr, Work } from "./types.ts";
 import { CopyButton, ErrorLine, panel, Small, Soft } from "./ui.tsx";
@@ -22,7 +22,7 @@ export function toggleSide() { if (get().review?.kind === "side") leaveReview();
 
 /** Wide enough for the list, the conversation and the sidebar together. */
 export const roomForSide = () => matchMedia("(min-width: 1360px)").matches;
-const hasMore = (v: View) => Boolean(v.work.length || v.todos.length || v.sum?.files || v.ticket?.main || prNumbers(v).length || v.results?.done.length || v.results?.shots.length || v.results?.links.length || v.results?.files.length);
+const hasMore = (v: View) => Boolean(v.work.length || v.todos.length || v.sum?.files || v.ticket?.main || pullsOf(v).length || v.results?.done.length || v.results?.shots.length || v.results?.links.length || v.results?.files.length);
 let decided = 0, asked = 0, since = 0;
 /** Only while a session opens, and only when there is something to see. What comes later never moves the conversation. `last`: everything is loaded, so this was the last chance. */
 export function offerSide(v: View, last = false) {
@@ -53,19 +53,19 @@ function Short<T>({ of, children }: { of: T[]; children: (x: T) => ReactNode }) 
 const MARK = { good: "good", bad: "bad", end: "skip" } as const, SAYS = { good: "Worked", bad: "Failed", end: "Stopped" } as const;
 /** The server sends at most 200 of each. */
 const count = (n: number, word: string) => (n === 200 ? `200+ ${word}s` : plural(n, word));
-const prMark = (p?: Pr) => (!p || p.error ? undefined : p.state === "merged" ? "Merged" : p.state === "closed" ? "Closed" : p.checks.length ? <>{{ bad: "checks failed", wait: "checks running", good: "checks passed" }[checksOf(p).mark]}<Mark kind={checksOf(p).mark} /></> : p.state === "draft" ? "Draft" : "Open");
+const prMark = (p?: Pr) => (!p ? undefined : p.error ? p.connect && "Not loaded" : p.state === "merged" || p.state === "closed" ? stateOf(p) : p.checks.length ? <>{{ bad: "checks failed", wait: "checks running", good: "checks passed" }[checksOf(p).mark]}<Mark kind={checksOf(p).mark} /></> : p.state === "draft" ? "Draft" : "Open");
 
 function Side() {
-  const s = useView((v) => v.session)!, work = useView((v) => v.work), todos = useView((v) => v.todos), sum = useView((v) => v.sum), branch = useView((v) => v.branch), prs = useView((v) => v.prs), results = useView((v) => v.results), ticket = useView((v) => v.ticket), numbers = useApp((s) => (s.view?.session ? prNumbers(s.view) : null)) ?? NONE;
+  const s = useView((v) => v.session)!, work = useView((v) => v.work), todos = useView((v) => v.todos), sum = useView((v) => v.sum), branch = useView((v) => v.branch), prs = useView((v) => v.prs), results = useView((v) => v.results), ticket = useView((v) => v.ticket), known = useApp((s) => (s.view?.session ? listed(s.view) : null)), pulls = known ? pullsOf(get().view!) : NONE;
   const running = new Set(work.map((w) => w.id)), done = (results?.done ?? NONE as Done[]).filter((d) => !running.has(d.id)), { shots = NONE, links = NONE, files = NONE } = results ?? {}, ready = todos.filter((t) => t.status === "completed").length;
-  const some = ticket?.main || work.length || done.length || sum?.files || numbers.length || shots.length || links.length || files.length || todos.length;
+  const some = ticket?.main || work.length || done.length || sum?.files || pulls.length || shots.length || links.length || files.length || todos.length;
   return <div className="side" data-side>
     <Card name="Where"><p className="where" title={s.cwd}><Icon name="folder" /><span>{shortPath(s.cwd)}</span></p>{branch && <p className="where" title={branch}><Icon name="branch" /><span>{branch}</span></p>}</Card>
     {hasTicket(ticket) && <TicketCard t={ticket} />}
     {work.length > 0 && <Card name="Running">{work.map((w) => <Running key={w.id} w={w} />)}</Card>}
     {done.length > 0 && <Card name="Finished"><Short of={done}>{(d) => <Row key={d.id} go={`done ${d.id}`} sign={<span title={SAYS[d.state]}><Mark kind={MARK[d.state]} /></span>} label={d.title} end={joined(d.note, ago(d.at))} fn={() => outputPanel(d.id, d.title)} />}</Short></Card>}
     {sum && sum.files > 0 && <Card name="Changes"><Row go="diff" sign="diff" label={plural(sum.files, "file")} end={<><ins>{`+${sum.plus}`}</ins> <del>{`−${sum.minus}`}</del></>} fn={() => changesPanel()} /></Card>}
-    {numbers.length > 0 && <Card name={numbers.length === 1 ? "Pull request" : "Pull requests"}><Short of={numbers}>{(n) => { const p = prs?.find((x) => x.number === n); return <Row key={n} go={`pull ${n}`} sign="pull" label={<>{`#${n}`}{p && !p.error && ` ${p.title}`}</>} end={prMark(p)} fn={prsPanel} />; }}</Short></Card>}
+    {pulls.length > 0 && <Card name={pulls.length === 1 ? "Pull request" : "Pull requests"}><Short of={pulls}>{(n) => { const p = prs?.find((x) => isSame(n, x)), key = joined(n.on === "bitbucket" && n.repo, n.number); return <Row key={key} go={`pull ${key}`} sign="pull" label={<>{`#${n.number}`}{p && !p.error && ` ${p.title}`}</>} end={prMark(p)} fn={prsPanel} />; }}</Short></Card>}
     {(shots.length > 0 || links.length > 0 || files.length > 0) && <Card name="Results">
       {shots.length > 0 && <Row go="shots" sign="image" label={count(shots.length, "screenshot")} fn={shotsPanel} />}
       {links.length > 0 && <Row go="links" sign="out" label={count(links.length, "link")} fn={linksPanel} />}

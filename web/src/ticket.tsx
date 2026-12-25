@@ -4,8 +4,7 @@ import { boxes, write } from "./boxes.ts";
 import { Icon } from "./icons.tsx";
 import { joined, plural, store } from "./lib.ts";
 import { Markdown } from "./markdown.tsx";
-import { before, Comment, Outside } from "./prs.tsx";
-import { go } from "./route.ts";
+import { before, Comment, Outside, toLinks } from "./prs.tsx";
 import { Card, offerSide, Row } from "./side.tsx";
 import { get, isCurrent, setView, toast, useApp, useView, type View } from "./state.ts";
 import { ticketText } from "./text.ts";
@@ -43,7 +42,6 @@ export function TicketCard({ t }: { t: TicketLook }) {
 const FOUND: Record<Why, string> = { you: "You chose this ticket", branch: "Found in the branch name", message: "Found in your first message", only: "The only ticket named here" };
 export const openTicket = () => (get().view!.ticket?.main ? ticketPanel : choosePanel)();
 const ticketPanel = () => void panel("Ticket", <Whole />, { kind: "ticket", doc: true });
-const toLinks = () => { closeDialog(); go("#/settings/tickets"); };
 function Whole() {
   const look = useView((v) => v.ticket), control = useView((v) => v.session?.control), writes = control === "full" || control === "resume" /* else another program has it, and there is no message box */, [asks, setAsks] = useState(false), alive = useRef(true), top = useRef<HTMLDivElement>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -154,12 +152,12 @@ function Choose() {
   </>;
 }
 
-/* ---------- Settings, Tickets ---------- */
+/* ---------- Settings, Connections ---------- */
 export function Links() {
   const all = useApp((s) => s.profiles);
-  return <><small>Hwee shows the ticket of a session in its details. It uses the connections to Linear and Jira that Claude has already, so there is no key to make here.</small>
+  return <><small>Hwee shows the ticket and the pull requests of a session in its details. For Linear, Jira and Bitbucket it uses the connections that Claude has already, so there is no key to make here. Jira and Bitbucket share one connection. GitHub needs none of them.</small>
     {all.map((p) => <Place key={p.id} id={p.id} name={p.name} />)}
-    <small>Hwee changes a ticket only when you press a button. It can read a ticket, change its status and add a comment, with your name. Everything else that these connections can do stays off.</small>
+    <small>Hwee changes a ticket only when you press a button. It can read a ticket, change its status and add a comment, with your name. In Bitbucket it only reads. Everything else that these connections can do stays off.</small>
     <small>When you disconnect one, only Hwee stops using it. Claude keeps its connection.</small></>;
 }
 const SAYS: Record<Link["state"], [kind: string, sign: string, text: string]> = { on: ["good", "yes", "Connected"], login: ["wait", "alert", "Log in again"], none: ["off", "todo", "Not connected"], odd: ["wait", "alert", "This version of Hwee does not know its tools"], down: ["wait", "alert", "Does not answer now"], off: ["off", "skip", "Disconnected"] };
@@ -177,9 +175,10 @@ function Place({ id, name }: { id: string; name: string }) {
   useEffect(() => { alive.current = true; void read(false).catch(() => {}).then(() => { if (alive.current) void look(); }); return () => { alive.current = false; }; }, [id]);
   return <section className="set ticketlinks"><h3>{name}</h3>
     {error && <ErrorLine>{error}</ErrorLine>}
-    {links?.map((l) => { const [kind, sign, text] = SAYS[l.state]; return <div key={l.service}>
+    {links?.map((l) => { const only = l.service === "Bitbucket" && l.state === "on" && !l.where.length, [kind, sign, text] = only ? ["off", "todo", "Claude may not read it"] : SAYS[l.state]; return <div key={l.service}>
       <p><i className={`mark ${kind}`}><Icon name={sign} /></i><b>{l.service}</b><span>{l.state === "on" && l.where.length ? `Connected to ${l.where.join(", ")}` : text}</span>{l.state !== "none" && <button className="copy" type="button" disabled={turns !== null} aria-label={`${l.state === "off" ? "Connect" : "Disconnect"} ${l.service} in ${name}`} onClick={() => void turn(l.service, l.state === "off")}>{l.state === "off" ? turns === l.service ? "Connecting…" : "Connect" : "Disconnect"}</button>}</p>
       {(l.state === "none" || l.state === "login") && <details open={l.state === "login" || undefined}><summary>{l.state === "none" ? `How to connect ${l.service}` : "How to log in"}</summary><small>{l.state === "none" ? "Run this in a terminal on the computer. Then start claude there, write /mcp and log in." : "Run this in a terminal on the computer, write /mcp and log in."}</small><Command text={l.how} /><small>A connection of your Claude account counts too. You find it in claude.ai, in the settings, at Connectors.</small></details>}
+      {only && <details><summary>How to allow it</summary><small>Claude is connected to Atlassian, but it sees no workspace of Bitbucket. Run this in a terminal on the computer, write /mcp, log in to Atlassian again and allow Bitbucket.</small><Command text={l.how} /></details>}
     </div>; })}
     <div className="actions"><small role="status">{looks && "Looking at the connections of Claude…"}</small>{!links?.every((l) => l.state === "off") && <button className="btn" type="button" disabled={looks} aria-label={`Look again at the connections of ${name}`} onClick={() => void look()}>Look again</button>}</div>
   </section>;

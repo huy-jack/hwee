@@ -1,5 +1,5 @@
 /*
- * A made-up Linear and a made-up Jira for the tests, with the answers of the real tools in September 2026. They refuse an input that the real ones refuse,
+ * A made-up Linear, Jira and Bitbucket for the tests, with the answers of the real tools in September 2026, and of Bitbucket in December 2026. They refuse an input that the real ones refuse,
  * so a wrong name of a field fails here and not at your ticket.
  */
 export type Ask = { on: string; tool: string; args: any };
@@ -39,6 +39,44 @@ const linear: Record<string, (a: any) => unknown> = {
   PostComment: (a) => { only(a, ["body", "target"]); only(a.target, ["type", "id"]); if (a.target.type !== "Issue" || !UUID.test(a.target.id)) bad("Invalid target"); (world.talk[byRef.get(a.target.id)!] ??= []).push({ id: uid(2_000 + ++world.n), at: new Date().toISOString(), text: a.body.replace(/https:\/\/linear\.app\/shop\/issue\/([A-Z]+-\d+)\S*/g, '<issue id="x" label="$1" href="$&" />') }); return { ok: true }; },
 };
 
+/* ---------- Bitbucket: a part of the connection of Jira ---------- */
+const HASH = (c: string) => c.repeat(40), ann = { display_name: "Ann", account_id: "1:a" }, bob = { display_name: "Bob", account_id: "1:b" };
+export const DIFF = `diff --git a/src/total.ts b/src/total.ts\nindex 1..2 100644\n--- a/src/total.ts\n+++ b/src/total.ts\n@@ -1,2 +1,2 @@\n const a = 1;\n-old\n+new\ndiff --git a/docs/new.md b/docs/new.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/new.md\n@@ -0,0 +1 @@\n+Hello\n`;
+const pull = (id: number, more: object = {}) => ({ id, title: `Number ${id}`, state: "OPEN", draft: false, author: ann, summary: { raw: "Fixes it. Ask @{1:b}, see [a page](https://example.com){: data-inline-card='' }" }, source: { branch: { name: `fix-${id}` }, commit: { hash: HASH("a").slice(0, 12) }, repository: { full_name: "acme/shop" } }, destination: { branch: { name: "main" }, commit: { hash: HASH("b").slice(0, 12) } },
+  created_on: "2026-12-20T08:00:00+00:00", updated_on: "2026-12-22T08:00:00+00:00", task_count: 0, participants: [], links: { html: { href: `https://bitbucket.org/acme/shop/pull-requests/${id}` } }, ...more });
+/** `fails`: what one question answers instead. `gone`: the branches were deleted after the merge. */
+export const bucket: { workspaces: string[]; pulls: Record<number, any>; talk: any[]; runs: any[]; reports: any[]; clean: string; gone: boolean; fails: Record<string, Error> } = { workspaces: ["acme"], clean: "PASSED", gone: false, fails: {}, reports: [],
+  pulls: { 7: pull(7, { task_count: 2, participants: [{ state: "approved", participated_on: "2026-12-21T10:00:00+00:00", user: bob }, { state: null, user: ann }] }), 8: pull(8, { state: "MERGED", closed_by: bob, merge_commit: { hash: HASH("c").slice(0, 12) } }), 9: pull(9, { state: "DECLINED", participants: [{ state: "changes_requested", participated_on: "2026-12-21T10:00:00+00:00", user: bob }] }), 10: pull(10, { draft: true, source: { branch: { name: "main" }, commit: { hash: "e".repeat(12) }, repository: { full_name: "someone/shop" } } }), 11: pull(11, { state: "SUPERSEDED" }) },
+  talk: [{ id: 1, created_on: "2026-12-21T09:00:00+00:00", deleted: false, pending: false, content: { raw: "Is this right, @{1:a} and @{9:z}?" }, inline: { path: "src/total.ts", to: 12 }, user: bob }, { id: 2, deleted: true, created_on: "2026-12-21T09:01:00+00:00", content: { raw: "gone" }, user: bob }, { id: 3, pending: true, created_on: "2026-12-21T09:01:00+00:00", content: { raw: "not sent" }, user: bob }, { id: 4, created_on: "2026-12-21T11:00:00+00:00", content: { raw: "Yes" }, user: null }],
+  runs: [["pull-requests", "**", 5, "COMPLETED", "SUCCESSFUL"], ["pull-requests", "**", 4, "COMPLETED", "FAILED"], ["branches", "fix-*", 3, "IN_PROGRESS", ""], ["custom", "nightly", 2, "COMPLETED", "STOPPED"]].map(([type, pattern, n, name, result]) => ({ build_number: n, state: { name, ...(result && { result: { name: result } }) }, created_on: `2026-12-22T08:0${n}:00Z`, duration_in_seconds: 60, target: { selector: { type, pattern } } })) };
+const missing = (): never => { throw new Error(JSON.stringify({ error: true, message: "Not found", statusCode: 404 })); };
+const inRepo = (i: any, must: string[] = [], may: string[] = []) => { only(i, ["workspaceId", "repoId", ...must], may); if (!bucket.workspaces.includes(i.workspaceId)) throw new Error("Bitbucket workspace: {1} isn't explicitly granted by the user."); if (i.repoId !== "shop") missing(); };
+const one = (i: any, may: string[] = []) => { inRepo(i, ["prId"], may); if (typeof i.prId !== "number") bad("prId"); return bucket.pulls[i.prId] ?? missing(); };
+const commit = (c: string, message: string, date: string) => ({ hash: HASH(c), message: `${message}\n\nMore.`, date, author: c === "a" ? { raw: "Ann <ann@example.com>", user: ann } : { raw: "Build Robot <robot@example.com>" } });
+const bitbucket: Record<string, (i: any) => any> = Object.fromEntries(Object.entries<(i: any) => any>({
+  listBitbucketWorkspaces: (i) => { only(i, [], ["limit", "page"]); return { values: bucket.workspaces.map((slug) => ({ uuid: "{1}", slug })) }; },
+  getBitbucketRepoPullRequest: (i) => one(i),
+  listBitbucketRepoPullRequests: (i) => { inRepo(i, [], ["q", "state", "pagelen"]); const branch = /^source\.branch\.name="([^"]+)"$/.exec(i.q)?.[1] ?? bad("q"); return { values: Object.values(bucket.pulls).filter((p) => p.source.branch.name === branch) }; },
+  listBitbucketRepoPullRequestComments: (i) => { one(i, ["pagelen", "page"]); return { values: i.prId === 7 ? bucket.talk : [], size: 4 }; },
+  getBitbucketRepoPullRequestMergeability: (i) => { one(i); return { values: [{ type: "git_mergeability_check", status: bucket.clean, blocking: true }] }; },
+  getBitbucketRepoPullRequestDiff: (i) => { one(i); return { diff: DIFF }; },
+  listBitbucketRepoCommits: (i) => { inRepo(i, ["include", "exclude", "pagelen"]); return { values: i.include.startsWith("c") ? [commit("c", "All in one", "2026-12-22T08:00:00+00:00")] : bucket.gone || !i.include.startsWith("a") ? [] : [commit("a", "Second", "2026-12-21T08:00:00+00:00"), commit("d", "First", "2026-12-20T08:00:00+00:00")] }; },
+  listBitbucketRepoPipelines: (i) => { inRepo(i, ["targetCommitHash"], ["sort", "pagelen"]); return { values: i.targetCommitHash === HASH("a") ? bucket.runs : [] }; },
+  listBitbucketRepoCommitReports: (i) => { inRepo(i, ["commitHash"]); return { values: bucket.reports }; },
+}).map(([name, run]) => [name, (i: any) => { if (bucket.fails[name]) throw bucket.fails[name]; return run(i); }]));
+/** The real one leaves out what nobody asked for, so a field that is missing in the question is missing here too. */
+function fieldsOf(all: any, fields?: string[]): any {
+  if (!fields) return all;
+  if (fields.length > 50) bad("responseFields");
+  const pick = (from: any, paths: string[][]): any => {
+    if (Array.isArray(from)) return from.map((x) => pick(x, paths));
+    if (from === null || typeof from !== "object") return from;
+    const out: any = {}; for (const key of new Set(paths.map((p) => p[0]))) if (key in from) { const deep = paths.filter((p) => p[0] === key); out[key] = deep.some((p) => p.length === 1) ? from[key] : pick(from[key], deep.map((p) => p.slice(1))); }
+    return out;
+  };
+  return pick(all, fields.map((f) => f.split(".")));
+}
+
 /* ---------- Jira ---------- */
 const JSTATES: Record<string, [name: string, group: string]> = { "11": ["To Do", "new"], "21": ["In Progress", "indeterminate"], "22": ["In Progress", "indeterminate"], "31": ["Done", "done"], "41": ["In Review", "indeterminate"] };
 const jstate = (name: string) => { const [, group] = Object.values(JSTATES).find(([n]) => n === name)!; return { id: "1", name, statusCategory: { key: group } }; };
@@ -49,6 +87,7 @@ const jnode = (key: string) => ({ key, webUrl: `https://${PLACES.site}/browse/${
 const jira: Record<string, (a: any) => unknown> = {
   getAccessibleAtlassianResources: (a) => { only(a, []); return { data: { resources: [{ cloudId: uid(78), url: "https://docs-only.atlassian.net", products: [{ id: "confluence" }] }, { cloudId: PLACES.cloud, url: `https://${PLACES.site}`, products: [{ id: "jira" }, { id: "confluence" }] }] } }; },
   executeRead: (a) => {
+    if (a.name in bitbucket) { only(a, ["name", "inputs"], ["responseFields"]); return { data: fieldsOf(bitbucket[a.name](a.inputs), a.responseFields) }; }
     at(a, [], ["name", "inputs"]);
     if (a.name === "listJiraProjects") { only(a.inputs, [], ["maxResults", "startAt"]); return { data: { values: PLACES.projects.map(([key, projectTypeKey]) => ({ id: "1", key, name: key, projectTypeKey })), isLast: true, total: 2 } }; }
     if (a.name === "listJiraIssueTransitions") { only(a.inputs, ["issueIdOrKey"]); exists(a.inputs.issueIdOrKey); return { data: { transitions: Object.entries(JSTATES).map(([id, [name]]) => ({ id, name: `To ${name}`, to: jstate(name), hasScreen: false, isAvailable: true })) } }; }

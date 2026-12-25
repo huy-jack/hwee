@@ -106,11 +106,11 @@ test("the connection: Claude Code starts only when the session can name a ticket
 
 test("the connection: what is saved, and what the settings show", async () => {
   await connect("acme", LINEAR, JIRA);
-  assert.deepEqual(linksOf("acme")!.map((l) => [l.service, l.state, l.where]), [["Linear", "on", ["shop"]], ["Jira", "on", ["acme.atlassian.net"]]], "a site without Jira does not count");
+  assert.deepEqual(linksOf("acme")!.map((l) => [l.service, l.state, l.where]), [["Linear", "on", ["shop"]], ["Jira", "on", ["acme.atlassian.net"]], ["Bitbucket", "on", ["acme"]]], "a site without Jira does not count");
   assert.deepEqual(saved().acme.places.Jira, { state: "on", server: "claude.ai Atlassian", sites: [{ service: "Jira", space: "acme.atlassian.net", ref: PLACES.cloud, teams: ["SHOP", "HELP"], desks: ["HELP"] }] });
   const states = async (...list: Server[]) => (servers.private = list, (await lookAgain("private")).map((l) => l.state));
-  assert.deepEqual(await states(server("linear", "example.com"), server("x", "mcp.atlassian.com", { status: "needs-auth" })), ["none", "login"], "the address counts, not the name");
-  assert.deepEqual(await states(server("a", "mcp.linear.app", { tools: ["get_issue"] }), server("b", "mcp.atlassian.com", { status: "failed" })), ["odd", "down"]);
+  assert.deepEqual(await states(server("linear", "example.com"), server("x", "mcp.atlassian.com", { status: "needs-auth" })), ["none", "login", "login"], "the address counts, not the name");
+  assert.deepEqual(await states(server("a", "mcp.linear.app", { tools: ["get_issue"] }), server("b", "mcp.atlassian.com", { status: "failed" })), ["odd", "down", "down"]);
   assert.match(linksOf("private")![0].how, /^claude$/); await states(); assert.match(linksOf("private")![1].how, /^claude mcp add .*atlassian/); assert.match((servers.acme = [], (await lookAgain("acme"))[0]).how, /^CLAUDE_CONFIG_DIR=~\/\.claude-acme claude mcp add/); await connect("acme", LINEAR, JIRA);
 });
 
@@ -234,14 +234,14 @@ test("disconnect: nothing goes to that service, and what Hwee read there is gone
   await connect("acme", LINEAR, JIRA); await connect("private", LINEAR, JIRA);
   const path = start(user("Fix it", "eng-7-total"), says(url("ENG-7"), "eng-7-total"), says(page("HELP-7"), "eng-7-total")), of = (more = {}) => lookTicket("acme", "off", path, more);
   const before = await of(); assert.ok(before.ticket && !before.off);
-  const links = await connectTickets("acme", "Linear", false); assert.deepEqual(links!.map((l) => [l.service, l.state, l.where]), [["Linear", "off", []], ["Jira", "on", ["acme.atlassian.net"]]]); assert.deepEqual(offs(), { acme: ["Linear"] });
+  const links = await connectTickets("acme", "Linear", false); assert.deepEqual(links!.map((l) => [l.service, l.state, l.where]), [["Linear", "off", []], ["Jira", "on", ["acme.atlassian.net"]], ["Bitbucket", "on", ["acme"]]]); assert.deepEqual(offs(), { acme: ["Linear"] });
   const n = asked.length, linear = () => asked.slice(n).filter((a) => a.p === "acme" && a.on === "linear").length;
   for (const more of [{}, { peek: true }, { fresh: true }]) { const t = await of(more); assert.deepEqual([t.main?.id, t.main?.url, t.off, t.set, t.ticket, t.problem], ["ENG-7", "https://linear.app/shop/issue/ENG-7", true, false, null, ""], "the number and its link stay: the conversation has them"); }
-  await assert.rejects(setStatus("acme", "off", path, "ENG-7", stateId("Done")), /Linear is disconnected in this profile/); await assert.rejects(addComment("acme", "off", path, "ENG-7", "Hi", 0), (e: any) => e.status === 409 && /Settings, Tickets/.test(e.message)); await assert.rejects(ask("acme", "Linear", "linear", "ListTeams", {}), /disconnected/);
+  await assert.rejects(setStatus("acme", "off", path, "ENG-7", stateId("Done")), /Linear is disconnected in this profile/); await assert.rejects(addComment("acme", "off", path, "ENG-7", "Hi", 0), (e: any) => e.status === 409 && /Settings, Connections/.test(e.message)); await assert.rejects(ask("acme", "Linear", "linear", "ListTeams", {}), /disconnected/);
   const list = await listTickets("acme", path); assert.deepEqual([list.list.map((t) => [t.id, Boolean(t.title)]), list.problem], [[["HELP-7", true], ["ENG-7", false]], ""]);
   await lookAgain("acme"); await later(25 * 3_600_000, () => of()); await wait(300); assert.equal(linear(), 0, "also after Look again and after a day"); assert.equal(linksOf("acme")![0].state, "off");
   assert.notEqual(linksOf("private")![0].state, "off", "the other profile has it"); assert.equal((await lookTicket("private", "off", path)).off, false);
-  assert.deepEqual((await connectTickets("acme", "Linear", true))!.map((l) => [l.state, l.where]), [["on", ["shop"]], ["on", ["acme.atlassian.net"]]]); assert.equal((await of()).ticket?.id, "ENG-7"); assert.deepEqual(offs(), {});
+  assert.deepEqual((await connectTickets("acme", "Linear", true))!.map((l) => [l.state, l.where]), [["on", ["shop"]], ["on", ["acme.atlassian.net"]], ["on", ["acme"]]]); assert.equal((await of()).ticket?.id, "ENG-7"); assert.deepEqual(offs(), {});
 });
 
 test("disconnect: the same letters in both then mean the other service, but a ticket that you chose stays where it is", async () => {
@@ -252,11 +252,11 @@ test("disconnect: the same letters in both then mean the other service, but a ti
   await connectTickets("acme", "Jira", true); assert.equal((await lookTicket("acme", "found", path)).ticket?.service, "Jira"); setTicket("chosen", null);
 });
 
-test("disconnect: with both off no Claude Code starts. A connection that comes back while Hwee looks counts", async () => {
-  forgetTickets("acme"); servers.acme = [LINEAR, JIRA]; await connectTickets("acme", "Linear", false); await connectTickets("acme", "Jira", false); const n = starts, path = start(user("Do ENG-5"), says(url("ENG-5")));
+test("disconnect: with all of them off no Claude Code starts. A connection that comes back while Hwee looks counts", async () => {
+  forgetTickets("acme"); servers.acme = [LINEAR, JIRA]; await connectTickets("acme", "Linear", false); await connectTickets("acme", "Jira", false); await connectTickets("acme", "Bitbucket", false); const n = starts, path = start(user("Do ENG-5"), says(url("ENG-5")));
   const t = await lookTicket("acme", "both", path); assert.deepEqual([t.off, t.wait, t.main?.id], [true, false, "ENG-5"], "also when nobody looked before"); await lookAgain("acme"); assert.equal(starts, n);
-  await connectTickets("acme", "Jira", true); assert.equal(starts, n + 1); slow = 100; const runs = lookAgain("acme"); await wait(20); const links = await connectTickets("acme", "Linear", true); slow = 0; await runs;
-  assert.deepEqual(links!.map((l) => l.state), ["on", "on"]); for (const [s, on] of [["GitHub", true], ["constructor", false], ["Jira", "no"], [undefined, true]]) await assert.rejects(connectTickets("acme", s, on), (e: any) => e.status === 400);
+  await connectTickets("acme", "Jira", true); await connectTickets("acme", "Bitbucket", true); assert.equal(starts, n + 2, "each looks once"); slow = 100; const runs = lookAgain("acme"); await wait(20); const links = await connectTickets("acme", "Linear", true); slow = 0; await runs;
+  assert.deepEqual(links!.map((l) => l.state), ["on", "on", "on"]); for (const [s, on] of [["GitHub", true], ["constructor", false], ["Jira", "no"], [undefined, true]]) await assert.rejects(connectTickets("acme", s, on), (e: any) => e.status === 400);
   await connectTickets("acme", "Jira", false); forgetTickets("acme"); assert.deepEqual(offs(), {}, "a new profile with this name starts with all of it"); await connect("acme", LINEAR, JIRA);
 });
 
@@ -336,7 +336,7 @@ test("kept answers: the oldest go first, and a key that goes while it is asked l
 });
 
 test("a pull request: when GitHub fails, the last answer stays", async () => {
-  const link = { repo: "me/shop", number: 7 }; writeFileSync(off, "");
+  const link = { on: "github" as const, repo: "me/shop", number: 7 }; writeFileSync(off, "");
   const none = await readPr(link); assert.deepEqual([none.title, none.error, none.old], ["Pull request #7", "no network", undefined]);
   rmSync(off); const good = await readPr(link); assert.deepEqual([good.title, good.error, good.old], ["Search page", undefined, undefined], "an error does not count for a minute");
   writeFileSync(off, ""); const old = await later(61_000, () => readPr(link)); assert.deepEqual([old.title, old.error, old.old?.why, typeof old.old?.at], ["Search page", undefined, "no network", "number"]);

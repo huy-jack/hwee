@@ -7,22 +7,15 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { Keep } from "./keep.ts";
 import { viewedIn } from "./marks.ts";
+import { addressOf, nameOf, prLink, type PrLink } from "./prlinks.ts";
 import { gitTop, HOME } from "./profile.ts";
 
 const run = promisify(execFile);
 
 /* ---------- where a session worked ---------- */
-export type PrLink = { repo: string; number: number };
 /** One command that made a commit: when it ran, in seconds, and its text with its output. */
 export type CommitCall = { from: number; to: number; said: string };
 export type Trace = { edited: string[]; visited: string[]; prs: PrLink[]; commits: CommitCall[] };
-const REPO = /^[\w][\w.-]*\/[\w][\w.-]*$/;
-
-/** A pull request from its address, so its repository is known too. */
-export function prLink(url: unknown): PrLink | null {
-  const m = typeof url === "string" ? url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/) : null;
-  return m && REPO.test(m[1]) ? { repo: m[1], number: Number(m[2]) } : null;
-}
 
 /** The folders a command goes to with `cd`. Knows ~, $HOME and a name set earlier in the same command; any other name is left out. */
 export function foldersIn(command: string): string[] {
@@ -54,7 +47,7 @@ export async function trace(path: string): Promise<Trace> {
     try { line = JSON.parse(l); } catch { continue; } // half-written last line
     const at = Date.parse(line.timestamp) / 1000; // some lines are copies of earlier ones, and those have no time
     const pr = line.type === "pr-link" && prLink(line.prUrl);
-    if (pr) { const key = `${pr.repo}#${pr.number}`; prs.delete(key); prs.set(key, pr); }
+    if (pr) { const key = nameOf(pr); prs.delete(key); prs.set(key, pr); }
     for (const b of Array.isArray(line.message?.content) ? line.message.content : []) {
       const call = at && b?.type === "tool_result" && asked.get(b.tool_use_id);
       if (call) { asked.delete(b.tool_use_id); commits.push({ ...call, to: at, said: `${call.said}\n${JSON.stringify(b.content ?? "").slice(0, 50_000)}` }); }
@@ -79,7 +72,7 @@ export type Change = { path: string; old?: string; kind: "added" | "changed" | "
 export type Folder = { path: string; branch: string; base: string; commits: number; branchFiles: Change[]; openFiles: Change[]; more: number;
   /** What this session committed itself, also when it is in the main branch already. */ mine: Change[]; mineCommits: number; mineMore: number };
 export type Scope = "branch" | "open" | "session";
-const MAX_FILES = 300;
+export const MAX_FILES = 300;
 const MAX_DIFF = 400_000;
 /** Reading must never hold a lock that a session needs for its commit, and never start a program from the repo's settings. */
 const git = async (cwd: string, args: string[], ok: number[] = []): Promise<string> => {
@@ -235,14 +228,15 @@ export async function readDiff(cwd: string, scope: Scope, path: string, old?: st
   return lines === null ? "missing" : joinParts([{ text: lines, file: lines ? await fileNow(cwd, path) : null }]);
 }
 /** The changed parts, without the lines about the file itself. Null when nothing changed. */
-const linesOf = (text: string) => { if (!text) return null; const at = text.search(/^@@/m); return at < 0 ? "" : text.slice(at).replace(/\n$/, ""); };
+export const linesOf = (text: string) => { if (!text) return null; const at = text.search(/^@@/m); return at < 0 ? "" : text.slice(at).replace(/\n$/, ""); };
+export const shorten = (text: string) => (text.length > MAX_DIFF ? text.slice(0, text.lastIndexOf("\n", MAX_DIFF)) : text);
 type Part = { text: string; file: string | null };
 /** One text of all parts. The files together stay below five times its limit. */
 function joinParts(parts: Part[]): FileDiff {
-  const some = parts.filter((p) => p.text), text = some.map((p) => p.text).join("\n"), cut = text.length > MAX_DIFF;
+  const some = parts.filter((p) => p.text), text = some.map((p) => p.text).join("\n");
   let room = 5 * MAX_DIFF;
   const files = some.map(({ text, file }) => ({ lines: text.split("\n").length, file: file !== null && (room -= file.length) >= 0 ? file : null }));
-  return { text: cut ? text.slice(0, text.lastIndexOf("\n", MAX_DIFF)) : text, cut, files };
+  return { text: shorten(text), cut: text.length > MAX_DIFF, files };
 }
 const notLong = (text: string) => (text.length > MAX_DIFF ? null : text);
 /** The file as it is in a commit. Null when it is not there, or too long for colours. */
@@ -259,10 +253,12 @@ async function fileNow(cwd: string, path: string): Promise<string | null> {
 /* ---------- pull requests ---------- */
 export type Check = { name: string; url: string; state: "good" | "bad" | "wait" | "skip"; seconds: number };
 export type Talk = { who: string; at: number; kind: "comment" | "approved" | "changes" | "reviewed"; text: string };
+/** One shape for both platforms: only the file that reads a platform knows where an answer came from. */
 export type Pr = PrLink & {
   url: string; title: string; state: "open" | "draft" | "merged" | "closed"; author: string; base: string; head: string; text: string; made: number; ended: number; endedBy: string;
   review: "approved" | "changes" | "none"; reviewers: { who: string; kind: Talk["kind"] }[]; conflict: "yes" | "no" | "unknown";
-  checks: Check[]; commits: { id: string; title: string; who: string; at: number }[]; talk: Talk[]; files: number; plus: number; minus: number; error?: string; /** GitHub failed now, so this is its answer from before. */ old?: { at: number; why: string };
+  checks: Check[]; commits: { id: string; url: string; title: string; who: string; at: number }[]; talk: Talk[]; /** Null: not known. */ files: number | null; plus: number; minus: number; /** Tasks that are still open. Only Bitbucket has them. */ tasks?: number; /** This login may not read what ran for it, so no checks does not mean that nothing ran. */ unread?: true;
+  error?: string; /** Claude has to be connected first: the page shows the way to it. */ connect?: true; /** The platform failed now, so this is its answer from before. */ old?: { at: number; why: string };
 };
 const FIELDS = "title,url,state,isDraft,author,baseRefName,headRefName,body,createdAt,mergedAt,mergedBy,closedAt,reviewDecision,latestReviews,reviews,comments,commits,mergeable,statusCheckRollup,changedFiles,additions,deletions";
 const time = (t: unknown) => Date.parse(String(t)) || 0;
@@ -293,20 +289,22 @@ export function toPr(link: PrLink, raw: any): Pr {
     author: who(raw.author), base: String(raw.baseRefName), head: String(raw.headRefName), text: String(raw.body ?? ""), made: time(raw.createdAt), ended: time(raw.mergedAt) || time(raw.closedAt), endedBy: raw.mergedBy ? who(raw.mergedBy) : "",
     review: said("CHANGES_REQUESTED") ? "changes" : said("APPROVED") ? "approved" : "none", reviewers: last.map((r) => ({ who: who(r.author), kind: reviewKind(r) })),
     conflict: raw.mergeable === "CONFLICTING" ? "yes" : raw.mergeable === "MERGEABLE" ? "no" : "unknown", checks: toChecks(raw.statusCheckRollup ?? []),
-    commits: (raw.commits ?? []).map((c: any) => ({ id: String(c.oid).slice(0, 7), title: String(c.messageHeadline), who: who(c.authors?.[0]), at: time(c.committedDate) })),
+    commits: (raw.commits ?? []).map((c: any) => ({ id: String(c.oid).slice(0, 7), url: `${raw.url}/commits/${String(c.oid).slice(0, 7)}`, title: String(c.messageHeadline), who: who(c.authors?.[0]), at: time(c.committedDate) })),
     talk: talk.sort((a, b) => a.at - b.at), files: raw.changedFiles ?? 0, plus: raw.additions ?? 0, minus: raw.deletions ?? 0,
   };
 }
 const gh = async (args: string[]) => JSON.parse((await run("gh", args, { cwd: HOME, timeout: 20_000, maxBuffer: 64_000_000 })).stdout);
 const ghError = (e: any) => (e.code === "ENOENT" ? "The GitHub program is not installed." : e.killed ? "GitHub did not answer in 20 seconds." : String(e.stderr ?? "").trim().split("\n")[0].slice(0, 200) || "GitHub did not answer.");
+/** Nothing is known but its address. */
+export const without = (link: PrLink, error: string): Pr => ({ ...toPr(link, { url: addressOf(link), title: `Pull request #${link.number}` }), error });
 const prs = new Keep<Pr>();
 /** GitHub is asked when a session opens, when Claude finishes and when you open the panel. */
 export async function readPr(link: PrLink, fresh = false): Promise<Pr> {
-  const { value, at, error } = await prs.get(`${link.repo}#${link.number}`, async () => toPr(link, await gh(["pr", "view", String(link.number), "--repo", link.repo, "--json", FIELDS])), fresh);
+  const { value, at, error } = await prs.get(nameOf(link), async () => toPr(link, await gh(["pr", "view", String(link.number), "--repo", link.repo, "--json", FIELDS])), fresh);
   if (value) return error ? { ...value, old: { at, why: ghError(error) } } : value;
-  return { ...toPr(link, { url: `https://github.com/${link.repo}/pull/${link.number}`, title: `Pull request #${link.number}` }), error: ghError(error) };
+  return without(link, ghError(error));
 }
-/** `text` is null when GitHub sends no lines: an image, or a very large change. `blob` is the name of the file with this content. */
+/** `text` is null when there are no lines to show: an image, or a very large change. `blob` is the name of the file with this content, only from GitHub. */
 export type PrFile = Change & { text: string | null; blob?: string };
 export const toPrFile = (f: any): PrFile => {
   const hidden = isSecret(f.filename) || isSecret(f.previous_filename ?? "");
