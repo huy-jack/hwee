@@ -2,7 +2,7 @@
 /* How this device shows the page. It runs before the first paint, so a chosen theme never flashes. */
 const LOOK = {
   scheme: ["Light or dark", [["auto", "Same as the device"], ["light", "Light"], ["dark", "Dark"]]],
-  theme: ["Theme", [["quiet", "Quiet"], ["paper", "Paper"], ["slate", "Slate"], ["black", "Black"], ["contrast", "High contrast"]]],
+  theme: ["Theme", [["quiet", "Quiet"], ["paper", "Paper"], ["slate", "Slate"], ["black", "Black"], ["dracula", "Dracula"], ["contrast", "High contrast"]]],
   accent: ["Main colour", [["normal", "Normal"], ["none", "None"], ["blue", "Blue"], ["purple", "Purple"], ["green", "Green"], ["orange", "Orange"], ["pink", "Pink"]]],
   font: ["Text font", [["system", "System"], ["inter", "Inter"], ["vietnam", "Be Vietnam Pro"], ["serif", "Source Serif 4"], ["lexend", "Lexend"]]],
   code: ["Code font", [["system", "System"], ["jetbrains", "JetBrains Mono"], ["plex", "IBM Plex Mono"]]],
@@ -14,6 +14,8 @@ const LOOK = {
   motion: ["Motion", [["auto", "Same as the device"], ["off", "Off"]]],
   mark: ["Colour mark for each profile", [["off", "Off"], ["on", "On"]]],
 };
+/** These themes have no light side. look.css says the same with `color-scheme: dark`. */
+const LOOK_DARK = ["black", "dracula"];
 /** The look from before these choices: "normal", or the first one. */
 const lookFirst = (key) => (LOOK[key][1].some(([v]) => v === "normal") ? "normal" : LOOK[key][1][0][0]);
 function lookOf(key) {

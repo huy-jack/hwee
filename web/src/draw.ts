@@ -5,7 +5,7 @@ import type { Ask, Face, Look, Picture, Said } from "./diagram.ts";
 /* ---------- the look of the page ---------- */
 const COLOURS = { bg: "--panel", box: "--sunk", edge: "--soft", text: "--text", soft: "--soft" };
 /** The main colours of the settings, and a second green. They tell parts apart, so their order puts unlike ones side by side. */
-const TONES = ["light-dark(#1d5fd0, #7db0ff)", "light-dark(#9c4700, #ffab5e)", "light-dark(#17693a, #6fd09a)", "light-dark(#6b3bd0, #b79bff)", "light-dark(#b01f68, #ff93c2)", "light-dark(#0b6e6e, #5cc8c0)"];
+const TONES = ["blue", "orange", "green", "purple", "pink", "teal"].map((hue) => `var(--hue-${hue})`);
 const pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
 /** The browser writes a mixed colour in a form that Mermaid does not know, so read back what it paints. */
 const plain = (colour: string) => { pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); return `#${[...pen.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((n) => n.toString(16).padStart(2, "0")).join("")}`; };

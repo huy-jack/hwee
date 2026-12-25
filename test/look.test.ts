@@ -28,6 +28,8 @@ const light = (c: Rgb) => { const [r, g, b] = c.map((n) => (n / 255 <= .04045 ? 
 export const contrast = (a: Rgb, b: Rgb) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + .05) / (y + .05); };
 
 const LOOKS = Object.fromEntries([...readFileSync(`${import.meta.dirname}/../public/look.js`, "utf8").matchAll(/^ {2}(\w+): \["[^"]+", (\[\[.*\]\])\],$/gm)].map((m) => [m[1], (JSON.parse(m[2]) as [string, string][]).map(([v]) => v)]));
+/** The themes without a light side, as the style file says it. */
+const DARK = LOOKS.theme.filter((t) => rules.some((r) => r.s === `[data-theme="${t}"]` && r.dark));
 /** [text, background, least contrast]. "tint" is the 12% colour behind a coloured word. */
 const PAIRS: [string, string, number][] = [
   ...["bg", "panel", "sunk", "hover", "on"].flatMap((b): [string, string, number][] => [["text", b, 4.5], ["soft", b, 4.5]]),
@@ -41,7 +43,7 @@ const PAIRS: [string, string, number][] = [
 export function weak(limit = (n: number, _look: Record<string, string>) => n) {
   const out: string[] = [];
   for (const theme of LOOKS.theme) for (const accent of LOOKS.accent) for (const lines of LOOKS.lines) for (const dark of [false, true]) {
-    if (theme === "black" && !dark) continue; // always dark
+    if (DARK.includes(theme) && !dark) continue;
     const look = Object.fromEntries(Object.entries({ theme, accent, lines }).filter(([k, v]) => v !== LOOKS[k][0])), all = tokens(look);
     for (const [t, b, min] of PAIRS) {
       const c = contrast(colour(all[`--${t}`], all, dark), colour(all[`--${b}`], all, dark));
@@ -60,4 +62,5 @@ test("a box has one of three corner sizes: a control 8, a card 12, a window or t
   const known = ["8px", "12px", "20px", "20px 20px 0 0", "calc(20px - 1px)", /* round, and no box */ "0", "50%", "99px", /* inside a line, or a bar */ "2px", "3px", "4px", "5px"];
   assert.deepEqual([...css.matchAll(/border-radius:\s*([^;}]+)/g)].map((m) => m[1].trim()).filter((r) => !known.includes(r)), []);
 });
+test("the settings and the styles name the same themes that are always dark", () => assert.deepEqual(JSON.parse(readFileSync(`${import.meta.dirname}/../public/look.js`, "utf8").match(/^const LOOK_DARK = (\[.*\]);$/m)![1]), DARK));
 test("every theme and main colour is readable, light and dark (WCAG AA)", () => assert.deepEqual(weak().filter((w) => !KNOWN.test(w)), []));

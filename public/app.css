@@ -17,6 +17,9 @@
   --cmd: light-dark(#8f4100, #ffab5e); --skill: light-dark(#6536c6, #b79bff); --file: light-dark(#1955bd, #7db0ff);
   /* The parts of code. No red and no green: those mean removed and added. They can be read on every line of a change. */
   --code-word: light-dark(#6536c6, #c9b3ff); --code-text: light-dark(#0b5f5f, #7fd8d0); --code-number: light-dark(#863d00, #ffbe85); --code-name: light-dark(#184fae, #9cc4ff); --code-type: light-dark(#8a1a52, #ffa9cf); --code-note: light-dark(#55544f, #b9b8b0);
+  /* The main button, and the hues that the main colours, the marks of the profiles and the diagrams share. A theme can give its own. */
+  --brand: light-dark(#1f6b4a, #4fae85); --on-brand: light-dark(#fff, #151514);
+  --hue-blue: light-dark(#1d5fd0, #7db0ff); --hue-purple: light-dark(#6b3bd0, #b79bff); --hue-green: light-dark(#17693a, #6fd09a); --hue-orange: light-dark(#9c4700, #ffab5e); --hue-pink: light-dark(#b01f68, #ff93c2); --hue-teal: light-dark(#0b6e6e, #5cc8c0);
   --sans: system-ui, sans-serif; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; --col: 700px;
   /* Steps of the Look settings. 1 is normal: `fs` text, `cs` code, `sp` rows, `gap` between messages. */
   --fs: 1; --cs: 1; --sp: 1; --gap: 1; --lh: 1.6;
