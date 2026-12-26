@@ -5,7 +5,7 @@ import { ago, plural, store } from "./lib.ts";
 import { InvitePart, type Invite } from "./invite.tsx";
 import { endpointHere, keepPush } from "./push.tsx";
 import { isPhoneApp, nextStep } from "./phone.tsx";
-import { route } from "./route.ts";
+import { route, showLogin } from "./route.ts";
 import { get, hideToast, set, toast, useApp } from "./state.ts";
 import { confirmDialog, Soft } from "./ui.tsx";
 
@@ -113,6 +113,7 @@ export function Security() {
   const logOut = () => confirmDialog("Log out all other devices?", "They have to log in again, and their notifications stop. Their passkeys still work. This device stays logged in.", "Log out the others", () => attempt(out.current, async () => {
     await call("/api/logout-others", { endpoint: await endpointHere() }); await load(); toast("All other devices are logged out.");
   }));
+  const leave = () => confirmDialog("Log out this device?", `Its notifications stop. To come back you need ${open ? "your passkey" : "the password or a passkey"}.`, "Log out", () => attempt(null, async () => { await call("/api/logout", {}); showLogin(); }));
   return <>
     <h3>Passkeys</h3><div className="set"><small>Log in with your face, your finger or the PIN of your device. On a public address this is the only way in.</small></div>
     {passkeys.length > 0 && <ul className="profiles plain">{passkeys.map((k) => <li key={k.id}>
@@ -128,7 +129,7 @@ export function Security() {
     <h3>Devices</h3><div className="set"><small>{others ? `${plural(others, "other device")} ${others === 1 ? "is" : "are"} logged in. Log out a phone or a computer that is lost, and remove its passkey too.` : "Only this device is logged in. One that was logged in before can still get notifications: the button below stops them."}</small></div>
     <ul className="profiles plain">{logins.map((l) => <li key={l.id}>
       <b>{l.name}</b><small>{`${l.here ? "This device. " : ""}Logged in ${since(l.made)} with ${l.key ? `the passkey "${l.key}"` : l.passkey ? "a passkey" : "the password"}${l.here ? "" : `, used ${since(l.seen)}`}`}</small>
-      {!l.here && <div className="chips"><button className="btn" type="button" aria-label={`Log out ${l.name}`} onClick={() => ask(`Log out ${l.name}?`, `It has to log in again, and its notifications stop.${l.passkey ? " Its passkey still works. Is the device lost? Then remove the passkey too." : ""}`, "Log out", "/api/logins/end", { id: l.id }, `${l.name} is logged out.`)}>Log out</button></div>}
+      {l.here ? <div className="chips"><button className="btn" type="button" aria-label="Log out this device" onClick={leave}>Log out</button></div> : <div className="chips"><button className="btn" type="button" aria-label={`Log out ${l.name}`} onClick={() => ask(`Log out ${l.name}?`, `It has to log in again, and its notifications stop.${l.passkey ? " Its passkey still works. Is the device lost? Then remove the passkey too." : ""}`, "Log out", "/api/logins/end", { id: l.id }, `${l.name} is logged out.`)}>Log out</button></div>}
     </li>)}</ul>
     <div className="set"><div className="actions"><button ref={out} className="btn bad" type="button" onClick={logOut}>Log out all other devices</button></div></div>
   </>;

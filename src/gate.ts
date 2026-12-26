@@ -21,6 +21,17 @@ export function isPublic(headers: IncomingHttpHeaders): boolean {
   const via = headers["x-forwarded-for"];
   return via !== undefined && String(via).split(",").some((one) => !isNear(one.trim()));
 }
+/**
+ * The device that tries a password, as far as it can be known: the count of wrong tries is for each one. A proxy on this
+ * computer, such as Tailscale, says for whom it asks, and its last word is the one that it saw itself. Nobody else is
+ * believed: a sender could give another name with every try.
+ */
+export function sourceOf(peer: string | undefined, here: string | undefined, headers: IncomingHttpHeaders): string {
+  const clean = (a = "") => a.replace(/%.*$/, "").replace(/^::ffff:(?=\d+\.)/i, "").toLowerCase(), from = clean(peer);
+  if (from !== clean(here) && from !== "::1" && !from.startsWith("127.")) return from;
+  const via = clean(String(headers["x-forwarded-for"] ?? "").split(",").pop()!.trim());
+  return isIP(via) ? via : from;
+}
 /** Hwee itself speaks only HTTP. Who says this and has no HTTPS gets a cookie that their own browser refuses, nothing more. */
 export const isHttps = (headers: IncomingHttpHeaders): boolean => headers["x-forwarded-proto"] === "https";
 

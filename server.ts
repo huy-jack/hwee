@@ -10,7 +10,8 @@ import { endHelpers } from "./src/connect.ts";
 import { earlier, promptAt } from "./src/earlier.ts";
 import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
 import { lookFolder } from "./src/folders.ts";
-import { isHttps, isPublic } from "./src/gate.ts";
+import { isHttps, isPublic, sourceOf } from "./src/gate.ts";
+import { isKnown, ownNames, refusal } from "./src/hosts.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
 import { closeUnused, forward, openSessions, relay, wholeBody } from "./src/link.ts";
@@ -19,7 +20,7 @@ import { isKey, once } from "./src/once.ts";
 import { withAsking } from "./src/asking.ts";
 import { listAll, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
-import { cookieOf, deviceName, endLogins, isApp, logins, startLogin, whoIs, type Login } from "./src/logins.ts";
+import { cookieOf, deviceName, endLogins, isApp, logins, noCookie, startLogin, whoIs, type Login } from "./src/logins.ts";
 import { clearedIn, doneIn, pins, setDone, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
 import { askLink, closeLink, endLink, lastCame, newLink, shownLink, useLink } from "./src/phone-link.ts";
 import { addPasskey, askLogin, askNew, hasPasskey, passkeys, removePasskey, siteOf, usePasskey } from "./src/passkeys.ts";
@@ -110,14 +111,26 @@ async function phoneState(me: Login, open: boolean) {
     devices: all.map((l) => ({ id: l.id, name: l.name, here: l.id === me.id, passkey: keys.some((k) => k.id === l.key), hears: hears.has(l.id), seen: l.seen })),
   };
 }
-/** The wrong tries of the login screen and of "Change password" count together. */
-function checkPassword(value: unknown): void {
+/** The wrong tries of the login screen and of "Change password" count together, for each device. */
+function checkPassword(req: IncomingMessage, value: unknown): void {
   // Who can write that file already controls this computer, so a new password also ends the wait.
   if (triesFor !== passwordTime()) { tries = new TryLimit(); triesFor = passwordTime(); }
-  const wait = tries.wait();
+  const from = sourceOf(req.socket.remoteAddress, req.socket.localAddress, req.headers), wait = tries.wait(from);
   if (wait) throw new HttpError(429, `Too many wrong passwords. Try again in ${wait} min.`);
-  if (typeof value !== "string" || !canLogIn(value)) { tries.fail(); throw new HttpError(401, "That password is not correct."); }
+  if (typeof value !== "string" || !canLogIn(value)) { tries.fail(from); throw new HttpError(401, "That password is not correct."); }
 }
+/**
+ * A Funnel that sends plain TCP on hides who comes: a stranger looks like you at home. Until it is off, nothing works
+ * that the internet must not do. Asked only for those few requests, because Tailscale needs a moment to answer.
+ */
+async function refuseHidden(what: string): Promise<void> {
+  const t = await askTailscale(PORT, { wait: 3_000 });
+  if (t.way === "raw") throw new HttpError(403, `Tailscale Funnel sends this port on as plain TCP, so Hwee cannot see who comes from the internet. Until that Funnel is off, nobody can ${what}. On the computer, run: ${t.app === "linux" ? "sudo " : ""}tailscale funnel reset`);
+}
+/** Before a login, a request has this long to arrive as a whole. A sender who holds a line open and sends nothing must not keep it. */
+const SOON = 10_000;
+/** How long a browser remembers to use only HTTPS for this name. Short at first: it also counts for the same name with a port of plain HTTP. */
+const HTTPS_ONLY = 7 * 86_400;
 
 const ROOT = import.meta.dirname;
 const VERSION = BUILD ? { id: BUILD.version, date: BUILD.date } : (() => { try { const [id, date] = execFileSync("git", ["log", "-1", "--format=%h %cs"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split(" "); return { id, date }; } catch { return { id: "", date: "" }; } })(), STARTED = Date.now();
@@ -366,9 +379,15 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       return json(res, 200, { places: await diskUse() });
     }
     case "/api/password": {
-      checkPassword(body.now);
+      checkPassword(req, body.now);
       if (typeof body.next !== "string" || body.next.length < 8 || body.next.length > 200) throw new HttpError(400, "The new password needs at least 8 characters.");
       writeSecret(PASSWORD_FILE, hashPassword(body.next));
+      return json(res, 200, {});
+    }
+    case "/api/logout": {
+      asked.delete(res); // this answer must still go out
+      logOut((l) => l.id === me.id);
+      res.setHeader("set-cookie", noCookie());
       return json(res, 200, {});
     }
     case "/api/logout-others": keepDevicesOf(me.id, body.endpoint); logOut((l) => l.id !== me.id); return json(res, 200, {});
@@ -449,23 +468,36 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
 }
 
 const isOwn = (origin: string, host?: string) => URL.canParse(origin) && new URL(origin).host === host;
-const server = createServer(async (req, res) => {
+const server = createServer({ connectionsCheckingInterval: 5_000 }, async (req, res) => {
   res.setHeader("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("referrer-policy", "no-referrer");
+  if (isHttps(req.headers)) res.setHeader("strict-transport-security", `max-age=${HTTPS_ONLY}`);
+  if (!whoIs(req.headers)) {
+    const late = setTimeout(() => { if (!req.complete) req.socket.destroy(); }, SOON);
+    res.on("close", () => { if (req.complete) clearTimeout(late); });
+  }
   try {
     if (!URL.canParse(req.url ?? "/", "http://dashboard")) throw new HttpError(400, "Bad address.");
     const url = new URL(req.url ?? "/", "http://dashboard");
+    // Before everything else: a page of another site that took this address gets nothing, not even the login page.
+    if (!isKnown(req.headers.host) && !isKnown(req.headers.host, ownNames(HOST))) {
+      if (url.pathname.startsWith("/api/")) throw new HttpError(403, refusal(req.headers.host));
+      return void res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }).end(refusal(req.headers.host));
+    }
     if (sendFile(PAGE, req, res, url.pathname)) return;
     // A page on another site must not be able to drive this server through your browser.
     if (req.method === "POST" && req.headers.origin && !isOwn(req.headers.origin, req.headers.host)) throw new HttpError(403, "Wrong origin.");
     const open = isPublic(req.headers), at = `${req.method} ${url.pathname}`;
     // Before the password is read and before a wrong try counts: a stranger must not be able to stop your own login.
-    if (open && req.method === "POST" && Object.hasOwn(NOT_PUBLIC, url.pathname)) throw new HttpError(403, `This is the public address. Turn on Tailscale on this device to ${NOT_PUBLIC[url.pathname]}.`);
+    if (req.method === "POST" && Object.hasOwn(NOT_PUBLIC, url.pathname)) {
+      if (open) throw new HttpError(403, `This is the public address. Turn on Tailscale on this device to ${NOT_PUBLIC[url.pathname]}.`);
+      await refuseHidden(NOT_PUBLIC[url.pathname]);
+    }
     if (at === "GET /api/login") return json(res, 200, { password: !open, passkey: hasPasskey(siteOf(req.headers)) });
     if (at === "POST /api/login") {
       const body = await readBody(req);
-      checkPassword(body?.password);
+      checkPassword(req, body?.password);
       logIn(req, res);
       return json(res, 200, {});
     }
@@ -504,13 +536,16 @@ const server = createServer(async (req, res) => {
     await api(req, res, url, me);
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 500;
-    if (status === 500) console.error(e);
+    // A sender who was cut off is no error of the server, and must not be able to fill the log.
+    if (status === 500 && (e as { code?: string }).code !== "ECONNRESET") console.error(e);
     if (res.headersSent) res.end();
     else json(res, status, { error: (e as Error).message, full: (e as { full?: true }).full });
   }
 });
 // Node before 24.18.1 drops every header after the 1000th without a word. The mark of Funnel can be one of those, and then a stranger looks like you at home. The limit of 16 KB stays.
 server.maxHeadersCount = 0;
+// The headers of a request are short, so they come at once. Node waits a minute for them, which is long for a line that a stranger holds.
+server.headersTimeout = SOON;
 /** With DASHBOARD_SPLIT=1 the sessions are in their own service (host.ts), and a restart here does not stop them. Without it, this one service runs both. */
 const host = process.env.DASHBOARD_SPLIT === "1" ? null : await import("./host.ts");
 await host?.listen();

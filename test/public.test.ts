@@ -9,7 +9,8 @@ import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, mock, test } from "node:test";
-import { funnelOf, isPublic } from "../src/gate.ts";
+import { funnelOf, isPublic, sourceOf } from "../src/gate.ts";
+import { isKnown, nameOf } from "../src/hosts.ts";
 import { fakeTailscale, serving, status as tailscaleSays } from "../scripts/fake-tailscale.ts";
 import { privateWords } from "../scripts/private.ts";
 import { hashPassword } from "../src/login.ts";
@@ -329,7 +330,72 @@ test("a device of your own comes in with one scan, and the page that waits sees 
   await send("home", "POST", "/api/phone/cancel", { body: {}, cookie: home });
 });
 
-test("5 wrong passwords at home still stop the tries there", async () => {
-  for (let i = 0; i < 5; i++) assert.equal((await send("home", "POST", "/api/login", { body: i ? { password: "wrong" } : null })).status, 401);
-  assert.equal((await send("tailnet", "POST", "/api/login", { body: { password: PASSWORD } })).status, 429);
+/* ---------- what the check of 1.24.0 found ---------- */
+const lines = (way: Way) => Object.entries(HEADERS[way]).map(([n, v]) => `${n}: ${v}`);
+test("a name that a page of another site could own gets no answer, and a name of your own does", async () => {
+  for (const name of ["127.0.0.1:5197", "[::1]:5197", "10.0.0.1", "localhost:5197", "app.localhost", "box", "box:5197", "Box.Example.ts.net", "box.example.ts.net.", "box.example.ts.net:8443", "nas.local", "nas.lan:5197", "nas.home.arpa", "nas.internal"]) assert.ok(isKnown(name), name);
+  for (const name of ["evil.example", "evil.example:5197", "ts.net.evil.example", "evilts.net", "127.0.0.1.evil.example", "localhost.evil.example", "a@box.example.ts.net", "box.example.ts.net/x", "", " ", "a b"]) assert.ok(!isKnown(name), name || "(empty)");
+  assert.ok(isKnown(undefined), "HTTP 1.0 has no Host, and no browser speaks it"); assert.ok(isKnown("my.example.com", ["my.example.com"])); assert.equal(nameOf("[::1]:80"), "::1");
+  const evil = { host: `evil.example:${port}` }, page = await send("home", "GET", "/", evil), asked = await send("home", "GET", "/api/login", evil);
+  assert.equal(page.status, 403); assert.match(page.data, /does not know the address "evil\.example"[^]*hosts/); assert.equal(asked.status, 403); assert.match(asked.data.error, /does not know the address/);
+  assert.equal((await send("home", "GET", "/api/login", { host: `<script>:${port}` })).status, 403);
+  // The page of that site sends its own name as Origin, so the look at the origin alone lets it through.
+  for (let i = 0; i < 7; i++) assert.equal((await send("home", "POST", "/api/login", { body: { password: "wrong" }, ...evil, origin: `http://evil.example:${port}` })).status, 403);
+  assert.ok(await login("home"), "and its tries did not count");
+  for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `box:${port}`, HOST]) assert.equal((await send("home", "GET", "/api/login", { host })).status, 200, host);
+  // A proxy of your own has a name that Hwee cannot know. One line in a file, and no restart.
+  assert.equal((await send("home", "GET", "/api/login", { host: "hwee.my.example" })).status, 403);
+  writeFileSync(join(state, "hosts"), "# my proxy\nHwee.My.Example\n"); assert.equal((await send("home", "GET", "/api/login", { host: "hwee.my.example" })).status, 200); assert.equal((await send("home", "GET", "/api/login", { host: "other.my.example" })).status, 403);
+});
+
+test("the device in use can log itself out, and the browser forgets the cookie", async () => {
+  const me = await login("tailnet"), other = await login("tailnet"), out = await raw(["POST /api/logout HTTP/1.1", ...lines("tailnet"), `cookie: ${me}`, "content-type: application/json", "content-length: 2", "connection: close"], "{}");
+  assert.match(out, /^HTTP\/1.1 200 /); assert.match(out, /set-cookie: __Host-hwee=; Secure; HttpOnly; SameSite=Strict; Path=\/; Max-Age=0/i); assert.match(out, /set-cookie: hwee=; HttpOnly; SameSite=Strict; Path=\/; Max-Age=0/i);
+  assert.equal((await send("tailnet", "GET", "/api/logins", { cookie: me })).status, 401); assert.equal((await send("tailnet", "GET", "/api/logins", { cookie: other })).status, 200, "the other device stays");
+  assert.equal((await send("tailnet", "POST", "/api/logout", { body: {}, cookie: me })).status, 401, "a second time is nothing");
+  assert.equal((await send("tailnet", "POST", "/api/logout", { body: {}, cookie: other, origin: "https://evil.example" })).status, 403, "a page of another site cannot log you out");
+});
+
+test("over HTTPS the browser is told to stay there, and over plain HTTP it is not", async () => {
+  const head = (way: Way) => raw(["GET /api/login HTTP/1.1", ...(way === "home" ? [`host: 127.0.0.1:${port}`] : lines(way)), "connection: close"]);
+  for (const way of ["tailnet", "funnel"] as Way[]) assert.match(await head(way), /strict-transport-security: max-age=604800\r\n/i, way);
+  assert.doesNotMatch(await head("home"), /strict-transport-security/i);
+});
+
+test("a sender without a login who holds the line open is cut after 10 seconds", { timeout: 40_000 }, async () => {
+  const start = Date.now(), took = (answer: Promise<string>) => answer.then((text) => ({ text, after: Date.now() - start }));
+  const [body, head, mine] = await Promise.all([
+    took(raw(["POST /api/phone/ask HTTP/1.1", ...lines("funnel"), "content-type: application/json", "content-length: 100"], "{")),
+    took(raw(["GET /api/login HTTP/1.1", ...lines("funnel"), "connection: close"])),
+    login("tailnet").then(async (cookie) => { const held = raw(["POST /api/logout-others HTTP/1.1", ...lines("tailnet"), `cookie: ${cookie}`, "content-type: application/json", "content-length: 2"]); return Promise.race([held, new Promise<string>((done) => setTimeout(done, 13_000, "still open").unref())]); }),
+  ]);
+  assert.ok(body.after > 9_000 && body.after < 14_000, `a body that never ends: cut after ${body.after} ms`); assert.doesNotMatch(body.text, /set-cookie/i);
+  assert.match(head.text, /^HTTP\/1.1 200 /, "a whole request is answered as always");
+  assert.equal(mine, "still open", "a device that is logged in can send as slowly as its network is");
+});
+
+test("headers that never end are cut too", { timeout: 40_000 }, async () => {
+  const start = Date.now(), text = await new Promise<string>((done, fail) => { let t = ""; const s = connect(port, "127.0.0.1", () => s.write("GET /api/login HTTP/1.1\r\nhost: box\r\n")); s.setEncoding("utf8").on("data", (d) => { t += d; }).on("close", () => done(t)).on("error", fail); });
+  const after = Date.now() - start; assert.ok(after > 9_000 && after < 20_000, `cut after ${after} ms`); assert.doesNotMatch(text, / 200 /);
+});
+
+test("each device has its own count of wrong passwords, and a Funnel that hides who comes closes the password", async () => {
+  const from = (n: number) => ({ "x-forwarded-for": `10.0.0.${n}` }), tries = (n: number, password = "wrong") => send("tailnet", "POST", "/api/login", { body: { password }, ...from(n) });
+  assert.equal(sourceOf("10.0.0.5", "10.0.0.1", from(9)), "10.0.0.5", "a device that comes straight to the port cannot give another name");
+  assert.equal(sourceOf("::ffff:127.0.0.1", "127.0.0.1", from(9)), "10.0.0.9", "a proxy on this computer says for whom it asks");
+  assert.equal(sourceOf("10.0.0.1", "10.0.0.1", { "x-forwarded-for": "8.8.8.8, 10.0.0.9" }), "10.0.0.9", "its last word"); assert.equal(sourceOf("127.0.0.1", "127.0.0.1", { "x-forwarded-for": "nonsense" }), "127.0.0.1"); assert.equal(sourceOf("::1", "::1", {}), "::1");
+  // The Funnel that hides who comes: a stranger would look like you at home.
+  const cookie = await login("home"), hidden = { TCP: { 443: { TCPForward: `127.0.0.1:${port}` } }, AllowFunnel: { [`${HOST}:443`]: true } }, later = () => new Promise((done) => setTimeout(done, 2_100));
+  tailscale.put(tailscaleSays(), hidden); await later();
+  const closed = await send("home", "POST", "/api/login", { body: { password: PASSWORD } }); assert.deepEqual([closed.status, closed.cookie], [403, ""]); assert.match(closed.data.error, /plain TCP[^]*sudo tailscale funnel reset/);
+  assert.equal((await send("home", "POST", "/api/password", { body: { now: PASSWORD, next: "another-one-1" }, cookie })).status, 403); assert.equal((await send("home", "GET", "/api/logins", { cookie })).status, 200, "who is logged in stays in");
+  for (let i = 0; i < 7; i++) assert.equal((await send("home", "POST", "/api/login", { body: { password: "wrong" } })).status, 403, "and no try counts");
+  tailscale.put(null); await later(); assert.ok(await login("home"), "a Tailscale that says nothing closes nothing");
+  // One device guesses. Only that one waits.
+  for (let i = 0; i < 5; i++) assert.equal((await tries(1, i ? "wrong" : (null as any))).status, 401);
+  assert.equal((await tries(1, PASSWORD)).status, 429); assert.equal((await tries(2, PASSWORD)).status, 200, "your own device still comes in"); assert.ok(await login("home"));
+  // Many devices guess, or one that comes from many addresses: 20 wrong tries in all, and then nobody tries.
+  for (const n of [3, 4, 5]) for (let i = 0; i < 5; i++) assert.equal((await tries(n)).status, 401);
+  for (const way of [tries(2, PASSWORD), tries(6, PASSWORD), send("home", "POST", "/api/login", { body: { password: PASSWORD } })]) assert.equal((await way).status, 429);
+  assert.equal((await send("home", "GET", "/api/logins", { cookie })).status, 200);
 });

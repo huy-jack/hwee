@@ -142,6 +142,7 @@ export class Fixture {
       case "POST /api/phone/ask": return this.#normal("POST /api/invite/ask", url, body);
       case "POST /api/phone/add": case "POST /api/passkey/login": this.locked = false; return {};
       case "POST /api/passkey/ask": return { challenge: "AAAA", rpId: "127.0.0.1", allowCredentials: [], userVerification: "required" };
+      case "POST /api/logout": this.locked = true; return {};
       case "POST /api/logins/end": this.access = { ...this.access, logins: this.access.logins.filter((l: any) => l.id !== body.id) }; return {};
       case "POST /api/passkeys/remove": this.access = { ...this.access, passkeys: this.access.passkeys.filter((k: any) => k.id !== body.id) }; return {};
       case "GET /api/profiles": return this.details;

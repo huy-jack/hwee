@@ -21,17 +21,22 @@ export function isPassword(password: string, saved: string): boolean {
 }
 
 /**
- * A short password is safe only when nobody can try many. One count for everybody: only your own network
- * can try at all (gate.ts). Devices that are logged in do not use this.
+ * A short password is safe only when nobody can try many. Each device has its own count, so one that guesses does not
+ * stop yours. All together have a second, larger count: a sender who comes from many addresses still gets no more
+ * than that. Only your own network can try at all (gate.ts). Devices that are logged in do not use this.
  */
 export class TryLimit {
   static readonly MAX = 5;
+  static readonly ALL = 20;
   static readonly WINDOW = 15 * 60_000;
-  private wrong: number[] = [];
-  /** Minutes to wait, or 0 when you can try now. */
-  wait(now = Date.now()): number {
-    this.wrong = this.wrong.filter((at) => now - at < TryLimit.WINDOW);
-    return this.wrong.length < TryLimit.MAX ? 0 : Math.ceil((this.wrong[0] + TryLimit.WINDOW - now) / 60_000);
+  /** Never more than ALL: a wrong try counts only when no wait is on. */
+  private wrong: { at: number; from: string }[] = [];
+  /** Minutes that this device has to wait, or 0 when it can try now. */
+  wait(from: string, now = Date.now()): number {
+    this.wrong = this.wrong.filter((w) => now - w.at < TryLimit.WINDOW);
+    const until = (list: { at: number }[], max: number) => (list.length < max ? 0 : list[list.length - max].at + TryLimit.WINDOW);
+    const free = Math.max(until(this.wrong.filter((w) => w.from === from), TryLimit.MAX), until(this.wrong, TryLimit.ALL));
+    return free ? Math.ceil((free - now) / 60_000) : 0;
   }
-  fail(now = Date.now()): void { this.wrong.push(now); }
+  fail(from: string, now = Date.now()): void { this.wrong.push({ at: now, from }); }
 }

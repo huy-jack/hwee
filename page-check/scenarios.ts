@@ -1042,6 +1042,11 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.click("#offer .btn:not(.primary)"); await t.settle(); await t.snap("offer-ended"); t.check(!(await offer.count()), "Not now ends it");
     await enter(true); t.check(!(await offer.count()), "it does not ask again on this device");
   },
+  /** The device in use logs itself out: a borrowed computer must not stay logged in for 90 days. */
+  async logout(t) {
+    await t.go("#/settings/security"); await t.click('.setbody button[aria-label="Log out this device"]'); await t.snap("asks"); t.check((await t.page.locator("#dialog").innerText()).includes("the password or a passkey"), "it says how to come back");
+    await t.click("#dialog .primary"); await t.settle(); await t.snap("logged-out"); t.check(t.fx.log.some((l) => l.startsWith("POST /api/logout")) && await t.page.locator("#main input[type=password]").count() === 1, "the login page comes, and the server was told");
+  },
   /** The link in Settings, and the page of the person who opens it. */
   async invite(t) {
     const body = t.page.locator(".setbody"), card = t.page.locator(".invite"), main = t.page.locator("#main"), asked = (what: string) => t.fx.log.filter((l) => l.startsWith(`POST /api/invite/${what}`));

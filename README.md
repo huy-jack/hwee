@@ -226,7 +226,13 @@ They need no Tailscale and not your password.
 - **WSL 2**: Tailscale in Windows and Tailscale in WSL both work. With the one in Windows, `hwee phone` shows the command that you run in PowerShell.
 - **Mac**: `hwee phone` uses the Tailscale app. Hwee must run while you use the phone, so keep the window of `hwee start` open and the Mac awake.
 - **By hand**: `tailscale serve --bg 5197` makes the private address, and `tailscale funnel --bg 5197` the public one. On Linux, put `sudo` before it. Did you set Hwee up with `--host`? Put `http://<address>:5197` in the place of `5197`.
-- Never use `tailscale funnel --tcp` or `--tls-terminated-tcp` for Hwee. It cannot see then who comes from the internet, and the password would work there.
+- Never use `tailscale funnel --tcp` or `--tls-terminated-tcp` for Hwee. It cannot see then who comes from the internet. While such a Funnel is on, Hwee takes no password at all.
+</details>
+
+<details>
+<summary><b>With a proxy and a name of your own</b></summary>
+
+Hwee answers only under names that a page of another site cannot take: an address of numbers, `localhost`, a name without a dot, and names that end in `.ts.net`, `.local`, `.lan`, `.internal` or `.home.arpa`. Under every other name it says that it does not know the address. Is the name yours? Write it as one line in the file `~/.config/hwee/hosts`. An older setup has `~/.config/claude-dashboard/hosts`: the page that refuses shows the right path. It works at once, without a restart.
 </details>
 
 <details>
@@ -258,11 +264,13 @@ Then open http://localhost:5198. The microphone works there too.
 > Who has the password can run commands on your computer as you. Choose a long one. Put the page on the open internet only with `hwee phone --public`, as above: a mistake in Hwee would be open to everybody there.
 
 - Hwee refuses to listen on every network.
-- After 5 wrong passwords in 15 minutes, nobody can log in with it for a while. At a public address it never works.
+- After 5 wrong passwords in 15 minutes, that device waits. Your other devices can still log in. After 20 wrong ones from all devices together, everybody waits. At a public address the password never works.
+- A page of another site cannot reach Hwee through your browser: Hwee answers only under its own names, and a request with the origin of another site is refused.
 - Your password is saved only as a hash. Hwee never sees the password or the token of your Claude login.
 - Linear, Jira and Bitbucket: Hwee uses the connection of Claude and keeps no key. It changes a ticket only when you press a button, and it changes nothing in Bitbucket.
 - A device stays logged in for 90 days, or until you do not use it for 30 days.
-- **Settings, Security** shows every device that is logged in, and logs out one of them or all others.
+- **Settings, Security** shows every device that is logged in, and logs out this one, another one, or all others. Log out when you used a computer that is not yours.
+- Before a release, the packages that Hwee ships with are checked against the list of known holes. A release with a serious one is not made.
 - The code for your own phone logs in one device. Hwee keeps only its hash, in its own folder that only you can read, and the link is in no log.
 - An invite link adds one passkey and does nothing else. Its secret is only in the link: Hwee keeps a hash in memory, and the link is in no log.
 

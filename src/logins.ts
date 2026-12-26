@@ -43,6 +43,8 @@ export function endLogins(which: (l: Login) => boolean): string[] {
 /* The cookie. With "__Host-" a browser takes it only over HTTPS and never sends it over HTTP, also not to a false network. */
 const nameOf = (https: boolean) => (https ? "__Host-hwee" : "hwee");
 export const cookieOf = (secret: string, https: boolean): string => `${nameOf(https)}=${secret}; ${https ? "Secure; " : ""}HttpOnly; SameSite=Strict; Path=/; Max-Age=${LASTS / 1000}`;
+/** Takes the cookie away from the browser, under both names. */
+export const noCookie = (): string[] => [true, false].map((https) => `${nameOf(https)}=; ${https ? "Secure; " : ""}HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
 export function whoIs(headers: IncomingHttpHeaders, now?: number): Login | null {
   const https = isHttps(headers), start = `${nameOf(https)}=`;
   const secret = headers.cookie?.split(";").map((c) => c.trim()).find((c) => c.startsWith(start))?.slice(start.length) ?? "";

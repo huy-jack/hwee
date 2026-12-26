@@ -309,9 +309,12 @@ test("a password is saved as a hash, and wrong tries are limited", () => {
   assert.ok(!saved.includes("test-only-1") && isPassword("test-only-1", saved) && !isPassword("test-only-2", saved));
   assert.throws(() => hashPassword("short"));
   const tries = new TryLimit();
-  for (let i = 0; i < 5; i++) { assert.equal(tries.wait(i), 0); tries.fail(i); }
-  assert.equal(tries.wait(5), 15);
-  assert.equal(tries.wait(TryLimit.WINDOW), 0);
+  for (let i = 0; i < 5; i++) { assert.equal(tries.wait("a", i), 0); tries.fail("a", i); }
+  assert.equal(tries.wait("a", 5), 15); assert.equal(tries.wait("b", 5), 0, "another device is not stopped by it");
+  assert.equal(tries.wait("a", TryLimit.WINDOW), 0);
+  const many = new TryLimit();
+  for (let i = 0; i < 20; i++) { assert.equal(many.wait(`d${i}`, i), 0, `device ${i}`); many.fail(`d${i}`, i); }
+  assert.equal(many.wait("new", 20), 15, "20 wrong tries of all devices together stop everybody"); assert.equal(many.wait("new", TryLimit.WINDOW), 0); assert.equal(many.wait("new", TryLimit.WINDOW + 18), 0);
 });
 
 test("the MCP status never carries a key", () => {
