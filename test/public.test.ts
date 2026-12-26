@@ -356,10 +356,9 @@ test("the device in use can log itself out, and the browser forgets the cookie",
   assert.equal((await send("tailnet", "POST", "/api/logout", { body: {}, cookie: other, origin: "https://evil.example" })).status, 403, "a page of another site cannot log you out");
 });
 
-test("over HTTPS the browser is told to stay there, and over plain HTTP it is not", async () => {
+test("no answer tells the browser to use only HTTPS for the name, because that would count for every port of it", async () => {
   const head = (way: Way) => raw(["GET /api/login HTTP/1.1", ...(way === "home" ? [`host: 127.0.0.1:${port}`] : lines(way)), "connection: close"]);
-  for (const way of ["tailnet", "funnel"] as Way[]) assert.match(await head(way), /strict-transport-security: max-age=604800\r\n/i, way);
-  assert.doesNotMatch(await head("home"), /strict-transport-security/i);
+  for (const way of ["tailnet", "funnel", "home"] as Way[]) { const text = await head(way); assert.match(text, /^HTTP\/1.1 200 /, way); assert.doesNotMatch(text, /strict-transport-security/i, way); }
 });
 
 test("a sender without a login who holds the line open is cut after 10 seconds", { timeout: 60_000 }, async () => {

@@ -129,8 +129,6 @@ async function refuseHidden(what: string): Promise<void> {
 }
 /** Before a login, a request has this long to arrive as a whole. A sender who holds a line open and sends nothing must not keep it. */
 const SOON = 10_000;
-/** How long a browser remembers to use only HTTPS for this name. Short at first: it also counts for the same name with a port of plain HTTP. */
-const HTTPS_ONLY = 7 * 86_400;
 
 const ROOT = import.meta.dirname;
 const VERSION = BUILD ? { id: BUILD.version, date: BUILD.date } : (() => { try { const [id, date] = execFileSync("git", ["log", "-1", "--format=%h %cs"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split(" "); return { id, date }; } catch { return { id: "", date: "" }; } })(), STARTED = Date.now();
@@ -473,7 +471,7 @@ const server = createServer({ connectionsCheckingInterval: 5_000 }, async (req, 
   res.setHeader("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("referrer-policy", "no-referrer");
-  if (isHttps(req.headers)) res.setHeader("strict-transport-security", `max-age=${HTTPS_ONLY}`);
+  // No strict-transport-security: a browser keeps it for the name on every port, and the same name has other programs on plain HTTP.
   if (!whoIs(req.headers)) {
     // The line itself is kept here: a request that ended early has none any more.
     const line = req.socket, late = setTimeout(() => { if (!req.complete && !line.destroyed) line.destroy(); }, SOON);
