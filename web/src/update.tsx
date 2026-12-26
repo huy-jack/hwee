@@ -36,6 +36,7 @@ function Progress({ job }: { job: NonNullable<Update["job"]> }) {
 function Rest({ text }: { text: string }) { const [says, command] = text.split(/(?=npm install)/); return <><small>{says}</small>{command && <Command text={command} />}</>; }
 /** What the update does to your open sessions. */
 function effect(n: NonNullable<Update["next"]>): string {
+  if (n.terminals) { const closed = `${plural(n.terminals, "open terminal")} ${n.terminals === 1 ? "closes" : "close"}, with what runs in ${n.terminals === 1 ? "it" : "them"}.`; return n.open === 0 ? closed : `${effect({ ...n, terminals: 0 })} ${closed}`; }
   if (n.open === 0) return "No session is open now.";
   if (!n.stops) return `Your ${n.open === 1 ? "open session goes" : `${n.open} open sessions go`} on.`;
   const what = n.open === null ? "Open sessions restart." : `${plural(n.open, "open session")} ${n.open === 1 ? "restarts" : "restart"}.`;
@@ -62,7 +63,7 @@ export function Updates() {
   const ask = (path: string, body: object, button: HTMLButtonElement | null) => attempt(button, async () => { try { const got = await call<Update>(`/api/update/${path}`, body); if (on.current) setU(got); } catch (e) { void load(); throw e; } await refreshList(); });
   const start = (button: HTMLButtonElement) => {
     const n = u!.next!, go = () => void ask("start", { version: n.version, sessions: n.stops }, button);
-    if (n.stops && n.open !== 0) confirmDialog(`Update to ${n.version}?`, effect(n), "Update now", go); else go();
+    if (n.stops && (n.open !== 0 || n.terminals)) confirmDialog(`Update to ${n.version}?`, effect(n), "Update now", go); else go();
   };
   if (!u) return error ? <ErrorLine>{error}</ErrorLine> : <Soft>Loading…</Soft>;
   const is = <Soft>{joined(u.version ? `Version ${u.version}` : "The project folder", started > 0 && `running since ${moment(started)}`)}</Soft>;

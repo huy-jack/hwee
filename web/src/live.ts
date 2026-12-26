@@ -3,7 +3,7 @@ import { boxes } from "./boxes.ts";
 import { goOnEditing, savedEdit } from "./edit.tsx";
 import { isNear, keepPlace, toBottom, toFirstNew } from "./layout.tsx";
 import { dialog, fine, isLogin, store } from "./lib.ts";
-import { addItem, delivered, emptyLog, endSteps, joinEarlier, shellEnded, without } from "./log.ts";
+import { addItem, delivered, emptyLog, endSteps, joinEarlier, shellEnded, shellSays, without } from "./log.ts";
 import { isOpen, savedRemarks } from "./remarks.tsx";
 import { get, isCurrent, lastSeen, newKey, sawUntil, setNow, setView, toast, withView, type View } from "./state.ts";
 import { offerSide } from "./side.tsx";
@@ -76,6 +76,7 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
       void loadSums(); warnUsage(); return;
     }
     case "item": known.push(e.item); saw([e.item]); return follow({ log: addItem(log, e.item), ...(e.item.kind === "user" ? { firstNew: 0 } : {}), ...(e.item.kind === "text" ? { partial: "" } : {}) });
+    case "output": return follow({ log: shellSays(log, e.id, e.text) });
     case "shell": return follow({ log: shellEnded(log, e.id, e.output, e.failed) });
     case "work": lookFor(v, v.work.filter((w) => !e.work.some((x) => x.id === w.id)).map((w) => w.id)); return follow({ work: e.work });
     case "todos": return follow({ todos: e.todos });
@@ -121,7 +122,7 @@ function goOn(log: View["log"], items: Item[]) {
   const at = known.findLastIndex(idOf), id = at < 0 ? "" : idOf(known[at]), there = items.findLastIndex((i) => idOf(i) === id), rest = known.slice(at + 1);
   if (at < 0 || there < 0 || !rest.every((r, n) => same(r, items[there + 1 + n]))) return null;
   for (const i of items) {
-    if (i.kind === "shell" && i.id && !i.running) log = shellEnded(log, i.id, i.output, Boolean(i.failed));
+    if (i.kind === "shell" && i.id) log = i.running ? shellSays(log, i.id, i.output, true) : shellEnded(log, i.id, i.output, Boolean(i.failed));
     if (i.kind === "user" && i.uuid && !i.queued) log = delivered(log, i.uuid, i.mid);
   }
   const fresh = items.slice(there + 1 + rest.length);

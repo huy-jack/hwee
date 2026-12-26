@@ -49,7 +49,8 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **Change your mind** | A message that waits can go now, be edited or be cancelled. Stop gives back what waits. Edit a message that Claude has answered: a new session goes on from there, and your files stay as they are. Copy, use again or save what you wrote |
 | **Talk instead of typing** | Hold a key or a button, speak, release. The words are made on your own computer |
 | **Hear a short summary** | Press Speak under a long answer, in English or Vietnamese. An AI voice on your own computer says the main points. It can also speak by itself when Claude finishes |
-| **Run a command** | Commands in an answer have a Run button. The ones known as risky ask first |
+| **Run a command** | Commands in an answer have a Run button. The ones known as risky ask first. You see the output while it comes |
+| **Use a real terminal** | The terminal button, or ``Ctrl ` ``, opens a shell in the folder of the session, also on your phone. It goes on when you close the page. A command that asks for a password or needs a full screen goes there with one click, and you press Enter. **Ask Claude** puts what you see in the message box |
 | **Play sound and video** | Click the path of a sound or video file in an answer to play it. Download saves it on the device that you hold |
 | **See diagrams** | A diagram in an answer is a picture. Zoom in, copy it or save it |
 | **Watch the browser** | See the page that Claude has open, and take over for a login |
@@ -128,6 +129,7 @@ A line above the list says when a new version is out. **Settings, Updates** show
 To know about a new version, Hwee asks GitHub once a day. Nothing about you goes with it, and **Off** stops it.
 
 - Before the click you see if your open sessions go on or restart. After a restart they open again by themselves; one that works waits for your Continue. With `hwee start`, so always on a Mac, they restart.
+- On Linux your open terminals go on. With `hwee start` they close, and Hwee asks you first.
 - Every version is signed. Hwee refuses a file without the right signature.
 - When the new version does not answer, the old one comes back, and the page says why.
 - **Tell me** is the normal setting. **Automatic** updates by itself when a version is 3 days old, no session works, and no open session has to restart.
@@ -270,6 +272,7 @@ Then open http://localhost:5198. The microphone works there too.
 - Hwee refuses to listen on every network.
 - After 5 wrong passwords in 15 minutes, that device waits. Your other devices can still log in. After 20 wrong ones from all devices together, everybody waits. At a public address the password never works.
 - A page of another site cannot reach Hwee through your browser: Hwee answers only under its own names, and a request with the origin of another site is refused.
+- A terminal opens only at home or through Tailscale, never at the public address. Hwee writes down nothing of what you type there, and Claude sees nothing of it until you send it.
 - Your password is saved only as a hash. Hwee never sees the password or the token of your Claude login.
 - Linear, Jira and Bitbucket: Hwee uses the connection of Claude and keeps no key. It changes a ticket only when you press a button, and it changes nothing in Bitbucket.
 - A device stays logged in for 90 days, or until you do not use it for 30 days.
@@ -314,6 +317,16 @@ Hwee uses the connections of Claude Code, and each profile has its own. **Settin
 - A connection that comes from a plugin of Claude Code does not count. Add it with the command.
 - Hwee knows a pull request of Bitbucket when Claude pushed its branch or made it in that session. One that Claude only read about does not show.
 - Only bitbucket.org works, not a Bitbucket server of your own (Data Center).
+</details>
+
+<details>
+<summary><b>Terminals: what goes on and what ends</b></summary>
+
+- 8 terminals can be open, in all sessions together. Each one has the memory limit of a session (**Settings, Sessions**), on Linux only.
+- Close the panel, the page or the browser: the terminal goes on, and you find the same screen again, also on another device.
+- The cross on its tab, or `exit`, ends it. On Linux all that it started ends too, also with `nohup`. With `hwee start`, a program with `nohup` goes on, as in every terminal.
+- On Linux, `systemctl --user restart hwee-terminals` ends all of them. With `hwee start`, Ctrl+C there ends them too.
+- Shift+Esc takes you from the terminal back to the page. Esc alone goes to the program in the terminal.
 </details>
 
 <details>

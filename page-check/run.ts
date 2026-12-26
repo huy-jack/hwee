@@ -42,8 +42,8 @@ function oldFiles(change = (_path: string, text: string) => text): Files {
   };
 }
 async function newFiles(): Promise<Files> {
-  const { readPage, sendFile } = await import("../src/static.ts"), page = readPage(ROOT);
-  return (path, req, res) => { res.setHeader("content-security-policy", CSP); return !path.startsWith("/api/") && (sendFile(page, req, res, path) || (res.writeHead(404).end(), true)); };
+  const { readPage, rulesOf, sendFile } = await import("../src/static.ts"), page = readPage(ROOT);
+  return (path, req, res) => { res.setHeader("content-security-policy", rulesOf(path)); return !path.startsWith("/api/") && (sendFile(page, req, res, path) || (res.writeHead(404).end(), true)); };
 }
 
 export type Size = { name: string; width: number; height: number; dark: boolean; phone: boolean };

@@ -4,7 +4,9 @@ import type { AddressInfo } from "node:net";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WebSocketServer, type WebSocket } from "ws";
 import { findMedia, sendMedia } from "../src/media.ts";
+import type { TerminalInfo, ToPage } from "../src/terminals.ts";
 import * as data from "./data.ts";
 
 import type { Link, TicketLook } from "../src/tickets.ts";
@@ -52,6 +54,9 @@ export class Fixture {
   tickets: Record<string, TicketLook> = {}; named = data.named; links: Record<string, Link[]> = {};
   /** Answers for one address, for example "POST /api/sessions". They win over the normal ones. */
   on = new Map<string, Answer>();
+  /** The open terminals, what each shows when a page comes, and what was typed or sent to it. */
+  terminals: TerminalInfo[] = []; screens: Record<string, string> = {}; typed: string[] = [];
+  #lines = new Map<string, Set<WebSocket>>();
   log: string[] = [];
   /** The key of each message, in the order they came. */
   keys: string[] = [];
@@ -68,12 +73,26 @@ export class Fixture {
   constructor(files: Files) {
     this.#files = files;
     this.#server = createServer((req, res) => void this.#answer(req, res));
+    const sockets = new WebSocketServer({ noServer: true });
+    this.#server.on("upgrade", (req, socket, head) => {
+      const [, id, query] = req.url!.match(/^\/api\/terminals\/([^/]+)\/ws(.*)$/)!;
+      if (this.locked || !this.terminals.some((t) => t.id === id)) return void socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
+      sockets.handleUpgrade(req, socket, head, (ws) => {
+        const all = this.#lines.get(id) ?? new Set(), size = new URLSearchParams(query); this.#lines.set(id, all.add(ws)); this.count++;
+        ws.on("close", () => all.delete(ws)).on("message", (m) => { this.count++; this.typed.push(String(m)); });
+        this.tell(id, { type: "screen", data: this.screens[id] ?? "~/dev/shop $ ", cols: Number(size.get("cols")) || 80, rows: Number(size.get("rows")) || 24, limitGb: 6 });
+      });
+    });
   }
   async start(port = 0) { await new Promise<void>((r) => this.#server.listen(port, "127.0.0.1", r)); return `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}`; }
-  stop() { this.drop(); this.#server.close(); this.#server.closeAllConnections(); }
+  stop() { this.drop(); this.cut(); this.#server.close(); this.#server.closeAllConnections(); }
   send(id: string, ...events: object[]) { for (const s of this.#streams.get(id) ?? []) for (const e of events) s.write(`data: ${JSON.stringify(e)}\n\n`); }
   /** The connection of each open session breaks. */
   drop() { for (const set of this.#streams.values()) for (const s of set) s.destroy(); this.#streams.clear(); }
+  /** To each page that shows this terminal. A text is output of the shell. */
+  tell(id: string, m: ToPage | string) { this.count++; for (const ws of this.#lines.get(id) ?? []) ws.send(typeof m === "string" ? `0${m}` : `1${JSON.stringify(m)}`); }
+  /** The lines to the terminals break. */
+  cut() { for (const all of this.#lines.values()) for (const ws of all) ws.terminate(); }
   release() { this.hold = null; for (const go of this.#held.splice(0)) go(); }
   /** An error answer for one address. */
   fail(what: string, error: string, status = 409) { this.on.set(what, () => { throw Object.assign(new Error(error), { status }); }); }
@@ -170,6 +189,9 @@ export class Fixture {
         this.settings = profile ? { ...s, start: { ...s.start, [profile]: { ...s.start[profile], [body.key]: body.value } } } : { ...s, [body.key]: body.value };
         return { settings: this.settings };
       }
+      case "GET /api/terminals": return { terminals: this.terminals };
+      case "POST /api/terminals/open": { const t: TerminalInfo = { id: `t${this.terminals.length + 1}`, session: body.session, profile: body.profile, cwd: body.cwd, name: "zsh", busy: false, made: data.NOW }; this.terminals = [...this.terminals, t]; if (body.text) this.screens[t.id] = `~/dev/shop $ ${body.text}`; return t; }
+      case "POST /api/terminals/close": this.terminals = this.terminals.filter((t) => t.id !== body.id); return {};
       case "GET /api/folder": return { git: q.get("cwd")!.includes("acme") };
       case "GET /api/folders": return data.look(profile, q.get("path")!);
       case "GET /api/tickets/links": return { links: this.links[profile] ?? (q.has("fresh") ? data.links : null) };

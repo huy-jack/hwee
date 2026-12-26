@@ -86,4 +86,7 @@ test("the systemd files keep strange characters", () => {
   assert.match(page, /^ExecStart="\/opt\/50%%\/node" "\/home\/a b\/hwee\/current\/app\/server\.js"$/m); assert.match(page, /^Environment="PATH=\/usr\/bin:\/opt\/50%%"$/m);
   assert.match(page, /^Environment="DASHBOARD_PORT=6000"$/m); assert.match(page, /^Environment="DASHBOARD_HOST=127\.0\.0\.1"$/m);
   assert.ok(!all["hwee-sessions.service"].includes("DASHBOARD_HOST"));
+  const shells = all["hwee-terminals.service"];
+  assert.match(page, /^Wants=hwee-sessions\.service hwee-terminals\.service$/m); assert.match(shells, /^ExecStart=.*\/current\/app\/terminals\.js"$/m); assert.ok(!/\[Install\]|DASHBOARD_HOST/.test(shells));
+  assert.match(shells, /^ExecCondition=test -e "\/home\/a b\/hwee\/current\/app\/terminals\.js"$/m, "an older version has no such file, and must not start it again and again");
 });

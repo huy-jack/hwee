@@ -39,3 +39,9 @@ export function sendFile(files: Files, req: IncomingMessage, res: ServerResponse
   res.writeHead(200, { "content-type": file.type, "content-length": body.length }).end(body);
   return true;
 }
+
+/* What a document of ours may load and do. */
+const RULES = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+/** The document with the terminal is inside the page. What draws the terminal makes its own styles, and no other part of Hwee may do that. */
+const TERMINAL_RULES = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+export const rulesOf = (path = ""): string => (path === "/terminal.html" ? TERMINAL_RULES : RULES);

@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, rmSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { connect } from "node:net";
 import { basename } from "node:path";
 import { endHolder } from "./src/holder.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
@@ -14,8 +13,8 @@ import { sessionPart } from "./src/part.ts";
 import { FILES_DIR, gitTop, type Profile, wrongFolder } from "./src/profile.ts";
 import { reopenAll, saveOpen, waits } from "./src/reopen.ts";
 import { claude, describe, listRunning, runningToSession, savedName, type Session } from "./src/sessions.ts";
-import { LINK, SOCKET } from "./src/socket.ts";
-import { DIR, readState } from "./src/state.ts";
+import { holdSocket, LINK, SOCKET } from "./src/socket.ts";
+import { readState } from "./src/state.ts";
 import { findTranscript, parseLines, readFrom, readTail, readTodos, toItems } from "./src/transcript.ts";
 
 /**
@@ -345,19 +344,7 @@ const server = createServer(async (req, res) => {
 });
 
 /** Refuses when another one runs: two of them would write to the same conversations. */
-export async function listen(): Promise<void> {
-  mkdirSync(DIR, { recursive: true, mode: 0o700 });
-  const answers = await new Promise<boolean>((done, fail) => {
-    const probe = connect(SOCKET, () => { probe.destroy(); done(true); });
-    probe.on("error", (e: NodeJS.ErrnoException) => (e.code === "ENOENT" || e.code === "ECONNREFUSED" ? done(false) : fail(e)));
-  });
-  if (answers) throw new Error(`Another session service already runs on ${SOCKET}.`);
-  rmSync(SOCKET, { force: true }); // left by one that crashed
-  await prepareGroups();
-  const mask = process.umask(0o177);
-  try { await new Promise<void>((done, fail) => server.once("error", fail).listen(SOCKET, done)); } finally { process.umask(mask); }
-  chmodSync(SOCKET, 0o600);
-}
+export const listen = (): Promise<void> => holdSocket(server, SOCKET, "session", prepareGroups);
 /** Opens the sessions of the last run again. */
 export function begin(): void {
   setInterval(() => { for (const s of live.values()) s.tellEnded(); }, 3_000);

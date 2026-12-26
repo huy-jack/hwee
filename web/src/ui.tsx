@@ -29,7 +29,7 @@ export function Dialog() {
 export function confirmDialog(title: string, text: string, action: string, fn: () => unknown) {
   openDialog(<><h3>{title}</h3><p>{text}</p><div className="actions"><button className="btn" onClick={closeDialog}>Cancel</button><button className="btn primary" onClick={() => { closeDialog(); fn(); }}>{action}</button></div></>);
 }
-type PanelOptions = { /** Set for what can open beside the conversation. "side" is the narrow right sidebar. */ kind?: "side" | "diff" | "pull" | "page" | "web" | "out" | "shots" | "links" | "ticket"; /** It opens by itself. */ auto?: boolean; /** With the lines of a file: wide, and its own head stays on top. */ doc?: boolean };
+type PanelOptions = { /** Set for what can open beside the conversation. "side" is the narrow right sidebar. */ kind?: "side" | "diff" | "pull" | "page" | "web" | "term" | "out" | "shots" | "links" | "ticket"; /** It opens by itself. */ auto?: boolean; /** With the lines of a file: wide, and its own head stays on top. */ doc?: boolean };
 /** On a wide screen, files and pull requests open beside the conversation, so the message box stays usable. Gives the element with the content. */
 export function panel(title: string, content: ReactNode, { kind, doc = false, auto }: PanelOptions = {}): HTMLElement {
   const body = <div className={doc ? "panel doc" : "panel"} tabIndex={-1}>{content}</div>;

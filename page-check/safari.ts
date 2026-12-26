@@ -1,18 +1,14 @@
 /** What only the engine of the iPhone can show: the place you read stays when earlier messages come in, and the comment bar stays at the bottom, and a diagram is drawn. Run in the Playwright container, as `motion.ts --webkit`. */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, webkit } from "playwright-core";
-import { readPage, sendFile } from "../src/static.ts";
+import { readPage, rulesOf, sendFile } from "../src/static.ts";
 import type { Item } from "../src/transcript.ts";
 import * as data from "./data.ts";
 import { Fixture } from "./fixture.ts";
 
-// The real rule of the server: the worker and the pictures of the diagrams have to work with it.
-const CSP = readFileSync(join(import.meta.dirname, "../server.ts"), "utf8").match(/"content-security-policy", "([^"]+)"/)![1];
-
 const files = readPage(join(import.meta.dirname, "..")), browser = await (process.argv.includes("--webkit") ? webkit : chromium).launch(), sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)), out = process.argv.find((a) => a.startsWith("--out="))?.slice(6);
-const fx = new Fixture((path, req, res) => { res.setHeader("content-security-policy", CSP); return !path.startsWith("/api/") && (sendFile(files, req, res, path) || (res.writeHead(404).end(), true)); }), url = await fx.start(), id = data.ID.idle;
+const fx = new Fixture((path, req, res) => { res.setHeader("content-security-policy", rulesOf(path)); /* the real rule of the server: the worker and the pictures of the diagrams have to work with it */ return !path.startsWith("/api/") && (sendFile(files, req, res, path) || (res.writeHead(404).end(), true)); }), url = await fx.start(), id = data.ID.idle;
 const text = (n: number): Item => ({ kind: "text", uuid: `x${n}`, text: `Answer ${n}. ${"One more line of text for this answer. ".repeat(6)}` }), page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage();
 page.setDefaultTimeout(4000);
 let part = 0;

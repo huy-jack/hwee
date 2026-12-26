@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { loads, type Build } from "../src/part.ts";
+import { loads, TERM_PACKAGES, type Build } from "../src/part.ts";
 import { unitPrint } from "../src/release.ts";
 import { privateWords } from "./private.ts";
 
@@ -15,12 +15,12 @@ const ROOT = join(import.meta.dirname, ".."), OUT = join(ROOT, "out"), STAGE = j
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")), lock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8")).packages;
 const tool = (name: string, ...args: string[]) => execFileSync(process.execPath, [join(ROOT, "node_modules", name), ...args], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
 /** The server and the command `hwee` need only these. The rest of `dependencies` is inside the built page, and `qr` is in both. */
-const SERVER = ["@anthropic-ai/claude-agent-sdk", "web-push", "sherpa-onnx-node", "@simplewebauthn/server", "qr"];
+const SERVER = ["@anthropic-ai/claude-agent-sdk", "web-push", "sherpa-onnx-node", "@simplewebauthn/server", "qr", ...TERM_PACKAGES];
 
 rmSync(OUT, { recursive: true, force: true }); mkdirSync(APP, { recursive: true });
 tool("vite/bin/vite.js", "build", "--logLevel", "error");
 const config = join(OUT, "tsconfig.json");
-writeFileSync(config, JSON.stringify({ extends: "../tsconfig.json", compilerOptions: { noEmit: false, rewriteRelativeImportExtensions: true, rootDir: "..", outDir: APP, typeRoots: ["../node_modules/@types"] }, include: [], files: ["server.ts", "host.ts", "cli.ts", "src/browser-view.ts", "src/voice-worker.ts", "src/speak-worker.ts"].map((f) => `../${f}`) }));
+writeFileSync(config, JSON.stringify({ extends: "../tsconfig.json", compilerOptions: { noEmit: false, rewriteRelativeImportExtensions: true, rootDir: "..", outDir: APP, typeRoots: ["../node_modules/@types"] }, include: [], files: ["server.ts", "host.ts", "terminals.ts", "cli.ts", "src/browser-view.ts", "src/voice-worker.ts", "src/speak-worker.ts"].map((f) => `../${f}`) }));
 tool("typescript/bin/tsc", "-p", config);
 // The first file has no imports, so an old Node still says what is wrong. npm only warns about that.
 const first = join(APP, "hwee.js");
@@ -33,10 +33,13 @@ if (parseInt(process.versions.node) < ${parseInt(pkg.engines.node.replace(/\D+/,
 for (const dir of ["public", "dist"]) cpSync(join(ROOT, dir), join(APP, dir), { recursive: true });
 mkdirSync(join(APP, "scripts")); cpSync(join(ROOT, "scripts/devmem"), join(APP, "scripts/devmem")); chmodSync(join(APP, "scripts/devmem"), 0o755);
 
-// The same as long as nothing that runs the sessions changed: then an update does not stop them.
-const hash = createHash("sha256").update(pkg.dependencies[SERVER[0]]);
-for (const [file, text] of [...loads(join(ROOT, "host.ts"))].sort(([a], [b]) => (a < b ? -1 : 1))) hash.update(`\0${file.slice(ROOT.length)}\0${text}`);
-const build: Build & { unit: string } = { version: pkg.version, date: new Date().toISOString().slice(0, 10), part: hash.digest("hex").slice(0, 12), unit: unitPrint() };
+/** The same as long as nothing changed that this service loads: then an update does not stop what it holds. */
+function part(entry: string, packages: string): string {
+  const hash = createHash("sha256").update(packages);
+  for (const [file, text] of [...loads(join(ROOT, entry))].sort(([a], [b]) => (a < b ? -1 : 1))) hash.update(`\0${file.slice(ROOT.length)}\0${text}`);
+  return hash.digest("hex").slice(0, 12);
+}
+const build: Build & { unit: string } = { version: pkg.version, date: new Date().toISOString().slice(0, 10), part: part("host.ts", pkg.dependencies[SERVER[0]]), terminals: part("terminals.ts", TERM_PACKAGES.map((d) => pkg.dependencies[d]).join(" ")), unit: unitPrint() };
 writeFileSync(join(APP, "build.json"), JSON.stringify(build));
 
 /** What is built into the page keeps its licence. A package without a licence file is named with its licence. */

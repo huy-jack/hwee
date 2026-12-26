@@ -15,6 +15,7 @@ import { toggleSide } from "./side.tsx";
 import { hushSpeech } from "./speak.tsx";
 import { canBeDone, get, isDone, set, toast } from "./state.ts";
 import { talkDown, talkUp } from "./talk.ts";
+import { toggleTerminal } from "./terminal.tsx";
 
 /* What counts for the whole page: keys, files you paste or drop, and coming back to the page. */
 
@@ -89,6 +90,8 @@ addEventListener("keydown", (e) => {
 addEventListener("keydown", (e) => {
   if (e.isComposing || isLogin() || inBrowser()) return;
   if (isFocusKey(e) && get().view && !dialog().open) { e.preventDefault(); if (!e.repeat) toggleFocus(); return; }
+  // The same key as in VS Code, on a Mac too. In the terminal itself its frame hears it.
+  if (e.code === "Backquote" && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && get().view?.session && !dialog().open) { e.preventDefault(); if (!e.repeat) toggleTerminal(); return; }
   if (!command(e)) return;
   const key = e.key.toLowerCase(), at = document.activeElement ?? document.body, { view, setPage, reply } = get();
   if (key === "k") { e.preventDefault(); togglePalette(); }

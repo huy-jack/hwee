@@ -9,7 +9,7 @@ export type Tool = { id: string; kind: StepKind; name: string; label: string; pa
 type Of<K extends string, T> = { key: number; kind: K } & T;
 export type UserBlock = Of<"user", { text: string; files: { name: string; path: string }[]; photos: string[]; uuid?: string; queued: boolean; /** Nothing can start right before it. */ mid?: boolean; at?: number }>;
 export type TextBlock = Of<"text", { page: Rendered; uuid?: string; at?: number }>;
-export type ShellBlock = Of<"shell", { id: string; command: string; /** Null: nothing to show yet. */ output: string | null; failed: boolean }>;
+export type ShellBlock = Of<"shell", { id: string; command: string; /** Null: nothing to show yet. */ output: string | null; failed: boolean; /** It runs, and `output` is what came until now. */ running?: boolean }>;
 export type StepsBlock = Of<"steps", { tools: Tool[]; /** Claude is still on the last step. */ live: boolean }>;
 export type Block = UserBlock | TextBlock | ShellBlock | StepsBlock | Of<"note", { text: string }>;
 /** A command that Claude gave you, with its Run button. `wait`: you pressed it and nothing came back yet. */
@@ -35,9 +35,13 @@ function commandsOf({ codes }: Rendered): Run[] {
     return [{ code, command, why: handOnly(command), wait: false, id: "", shell: 0, state: "" as const }];
   });
 }
+/** While a command runs, its block shows this much of the end. The whole output comes when it ends. */
+const LIVE = 20_000;
+/** `text` is new, and goes below what is there. `whole` is all of it, after a new connection. */
+export const shellSays = (log: Log, id: string, text: string, whole = false): Log => ({ ...log, blocks: changeBlock(log, "shell", (b) => b.id === id && Boolean(b.running), (b) => ({ ...b, output: ((whole ? "" : b.output ?? "") + text).slice(-LIVE) })) });
 /** The output of a "!" command is in. */
 function endShell(log: Log, key: number, output: string, failed: boolean): Log {
-  return { ...log, blocks: changeBlock(log, "shell", (b) => b.key === key, (b) => ({ ...b, output: output || "(no output)", failed })), runs: log.runs.map((r) => (key && r.shell === key ? { ...r, state: failed ? "failed" : "done" } : r)) };
+  return { ...log, blocks: changeBlock(log, "shell", (b) => b.key === key, (b) => ({ ...b, output: output || "(no output)", failed, running: false })), runs: log.runs.map((r) => (key && r.shell === key ? { ...r, state: failed ? "failed" : "done" } : r)) };
 }
 /** Puts an earlier part of the conversation before the one on the screen. */
 export function joinEarlier(older: Log, log: Log): Log {
@@ -81,7 +85,7 @@ export function addItem(log: Log, i: Item): Log {
     case "shell": {
       if (!i.command && log.lastShell) return { ...endShell(log, log.lastShell, i.output, false), lastShell: 0 };
       const isRun = (r: Run) => r.command === i.command, waits = (r: Run) => r.wait && isRun(r), done = Boolean(i.id || i.output);
-      const next = put(log, { key, kind: "shell", id: i.id, command: i.command, output: i.running ? "Running…" : done ? i.output || "(no output)" : null, failed: !i.running && Boolean(i.failed) });
+      const next = put(log, { key, kind: "shell", id: i.id, command: i.command, running: Boolean(i.running), output: i.running ? i.output.slice(-LIVE) : done ? i.output || "(no output)" : null, failed: !i.running && Boolean(i.failed) });
       return { ...next, runs: swap(log.runs, log.runs.some(waits) ? waits : isRun, (r) => ({ ...r, wait: false, id: i.id, shell: key, state: i.running ? "running" : i.failed ? "failed" : "done" })), lastShell: done ? 0 : key };
     }
     case "tool": {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { toItems } from "../src/transcript.ts";
-import { blankOf, firstNew, handOnly, isCommand, looksLikeFile, promptParts, quoted, risksOf, ticketText } from "../web/src/text.ts";
+import { blankOf, fenced, firstNew, handOnly, isCommand, looksLikeFile, promptParts, quoted, risksOf, ticketText } from "../web/src/text.ts";
 
 const named = (t: string, attached?: boolean) => promptParts(t, attached).filter(([, kind]) => kind).map(([text, kind, name]) => (kind === "cmd" ? `cmd ${text}` : `${kind} ${name}`));
 
@@ -45,6 +45,8 @@ test("a command from the history that failed is still failed", () => {
 });
 
 test("quote: it goes under your text, line by line, and a long one is cut", () => {
+  assert.equal(fenced("$ ls   \na.ts\n\n"), "```text\n$ ls\na.ts\n```"); assert.equal(fenced("a ```` b"), "`````text\na ```` b\n`````", "nothing in it can end the block");
+  const long = fenced(`first\n${"x\n".repeat(20_000)}last`); assert.ok(long.length < 17_000 && long.includes("first") && long.endsWith("last\n```"), "the start and the end stay");
   assert.equal(quoted("", " Use one table.\n\nThen a second. "), "> Use one table.\n>\n> Then a second.\n\n");
   assert.equal(quoted("> a\n\nYes.\n", "b"), "> a\n\nYes.\n\n> b\n\n");
   assert.ok(quoted("", "x".repeat(5000)).length < 1010);

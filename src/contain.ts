@@ -14,7 +14,9 @@ import { DIR, readState } from "./state.ts";
  */
 const run = promisify(execFile);
 // The port and the state folder are in the name: a second copy of this app must never end the sessions of the first one.
-const NAME = `dashboard-${process.env.DASHBOARD_PORT ?? 5197}-${createHash("sha256").update(DIR).digest("hex").slice(0, 6)}-session-`;
+const NAME = `dashboard-${process.env.DASHBOARD_PORT ?? 5197}-${createHash("sha256").update(DIR).digest("hex").slice(0, 6)}-`;
+/** What runs in the group. Each service ends only the groups of its own kind: a restart of the sessions leaves your terminals alone. */
+export type Kind = "session" | "terminal";
 /** All sessions together. Its limit is in units/dashboard.slice. */
 const SLICE = "dashboard.slice";
 /** In GB, for each session. 0 is no limit. */
@@ -29,26 +31,30 @@ const SWAP_MB = 1024;
 let ready = false;
 
 /** Ends what an earlier start left, so no two processes work on one conversation. Must finish before sessions open again. */
-export async function prepareGroups(): Promise<void> {
+export async function prepareGroups(kind: Kind = "session"): Promise<void> {
   if (process.env.DASHBOARD_NO_GROUPS || !LINUX) return;
   try {
-    await run("systemctl", ["--user", "stop", `${NAME}*.scope`], { timeout: 30_000 });
-    await run(...inGroup("true", [], 1), { timeout: 10_000 });
+    await run("systemctl", ["--user", "stop", `${NAME}${kind}-*.scope`], { timeout: 30_000 });
+    await run(...inGroup("true", [], 1, undefined, kind), { timeout: 10_000 });
     ready = true;
   } catch (e) { console.error(`Sessions run without a memory limit: ${(e as Error).message.split("\n")[0]}`); }
 }
 /** The command that starts a program inside its own group. systemd-run and choom replace themselves, so the process id, the pipes and signals stay those of the program. */
-export function inGroup(command: string, args: string[], limitGb: number, name = randomBytes(6).toString("hex")): [string, string[]] {
+export function inGroup(command: string, args: string[], limitGb: number, name = randomBytes(6).toString("hex"), kind: Kind = "session"): [string, string[]] {
   return ["systemd-run", [
-    "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--description=A dashboard session", `--slice=${SLICE}`, `--unit=${NAME}${name}`,
+    "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", `--description=${kind === "terminal" ? "A terminal of Hwee" : "A dashboard session"}`, `--slice=${SLICE}`, `--unit=${NAME}${kind}-${name}`,
     "-p", `MemoryMax=${limitGb}G`, "-p", `MemorySwapMax=${SWAP_MB}M`,
     "-p", "OOMPolicy=continue", "-p", "TimeoutStopSec=10", // one process ends, not the session
     // Stops with the service, but after it: it first saves which sessions were open and busy.
     ...(SERVICE ? ["-p", `PartOf=${SERVICE}`, "-p", `Before=${SERVICE}`] : []),
     "--", "choom", "-n", KILL_FIRST, "--", command, ...args]];
 }
+/** Ends all that still runs in a group, also what was started with nohup: nothing on the page shows it any more. */
+export const endGroup = (name: string, kind: Kind): void => void run("systemctl", ["--user", "stop", `${NAME}${kind}-${name}.scope`], { timeout: 30_000 }).catch(() => {}); // most often it is gone with its last program
+/** The limit for a program that starts now. 0: none. */
+export const groupLimit = (): number => (ready ? limitNow() : 0);
 export function start(command: string, args: string[], o: { cwd?: string; env: NodeJS.ProcessEnv; stdio: StdioOptions; signal?: AbortSignal; detached?: boolean }): { child: ChildProcess; /** 0 is no limit. */ limitGb: number } {
-  const limitGb = ready ? limitNow() : 0, [c, a] = limitGb ? inGroup(command, args, limitGb) : [command, args];
+  const limitGb = groupLimit(), [c, a] = limitGb ? inGroup(command, args, limitGb) : [command, args];
   return { child: spawn(c, a, o), limitGb };
 }
 

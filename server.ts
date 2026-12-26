@@ -14,7 +14,7 @@ import { isHttps, isPublic, sourceOf } from "./src/gate.ts";
 import { isKnown, ownNames, refusal } from "./src/hosts.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
-import { closeUnused, forward, openSessions, relay, wholeBody } from "./src/link.ts";
+import { closeTerminal, closeUnused, forward, joinTerminal, newTerminal, openSessions, openTerminals, refuseLine, relay, renewTerminals, wholeBody } from "./src/link.ts";
 import { askInvite, cancelInvite, newInvite, shownInvite, useInvite } from "./src/invites.ts";
 import { isKey, once } from "./src/once.ts";
 import { withAsking } from "./src/asking.ts";
@@ -32,10 +32,10 @@ import { readPullFiles, readPulls, withPulls } from "./src/pulls.ts";
 import { addDevice, deviceOf, ENDS_SOON, findDevice, hearing, keepDevicesOf, parseDevice, publicKey, removeDevice, removeDevicesOf, send, tellAdded, tellEnds, tellInvited, watch } from "./src/push.ts";
 import { describe } from "./src/sessions.ts";
 import { change, settings } from "./src/settings.ts";
-import { BUILD } from "./src/part.ts";
+import { BUILD, terminalPart } from "./src/part.ts";
 import { readOutput, readResults, readShot } from "./src/results.ts";
 import { DIR } from "./src/state.ts";
-import { readPage, sendFile } from "./src/static.ts";
+import { readPage, rulesOf, sendFile } from "./src/static.ts";
 import { addComment, chooseTicket, connectTickets, forgetTickets, linksOf, listTickets, lookAgain, lookTicket, setStatus } from "./src/tickets.ts";
 import { findTranscript } from "./src/transcript.ts";
 import { tokenUse } from "./src/tokens.ts";
@@ -69,10 +69,11 @@ let tries = new TryLimit(), triesFor = passwordTime();
 const canLogIn = (s: string) => (existsSync(PASSWORD_FILE) ? isPassword(s, readFileSync(PASSWORD_FILE, "utf8")) : isToken(s.trim()));
 
 /** Every request that is not answered yet, and its login: they end together. One that holds back its body would else still be done after you logged that device out. */
-const asked = new Map<ServerResponse, string>();
+type Line = { destroy(): unknown };
+const asked = new Map<Line, string>();
 const endAsked = (gone: string[]) => { for (const [res, id] of asked) if (gone.includes(id)) res.destroy(); };
 /** Those that stay open: a restart does not wait for them. */
-const pages = new Set<ServerResponse>();
+const pages = new Set<Line>();
 const keepPage = (res: ServerResponse) => { pages.add(res); res.on("close", () => pages.delete(res)); };
 /** You end these, so they also get no more notifications. After 90 days a login ends by itself, and then those go on: silence would look like "nothing needs you". */
 function logOut(which: (l: Login) => boolean): void {
@@ -183,6 +184,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     const { sessions, errors } = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem);
     return json(res, 200, { profile, profiles: shown(), sessions: await withPulls(await withAsking(await withBrowsers(sessions))), errors, pins: pins(profile), done: doneIn(sessions), cleared: clearedIn(sessions), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
   }
+  if (url.pathname.startsWith("/api/terminals")) await admitTerminal(req);
+  if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: (await openTerminals()).terminals });
   if (req.method === "GET" && url.pathname === "/api/folder") { const cwd = parseFolder(url.searchParams.get("cwd")); return json(res, 200, { git: gitTop(cwd) === cwd }); }
   if (req.method === "GET" && url.pathname === "/api/folders") return json(res, 200, await lookFolder(parseProfile(url.searchParams.get("profile")), (url.searchParams.get("path") ?? "").slice(0, 1_000)));
   if (req.method === "GET" && url.pathname === "/api/profiles") return json(res, 200, details());
@@ -366,6 +369,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       forgetTickets(body.id); // a new profile with this name must not get it
       return json(res, 200, { profiles: shown() });
     }
+    case "/api/terminals/open": return json(res, 200, await newTerminal({ session: body.session, profile: body.profile, cwd: body.cwd, text: body.text, cols: body.cols, rows: body.rows }));
+    case "/api/terminals/close": await closeTerminal(body.id); return json(res, 200, {});
     case "/api/tickets/connect": return json(res, 200, { links: await connectTickets(parseProfile(body.profile), body.service, body.on) });
     case "/api/server/end": {
       const pids: unknown[] = Array.isArray(body.pids) ? body.pids : [];
@@ -466,9 +471,14 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
   }
 }
 
+/** A terminal is only for you at home or through Tailscale, also to look at. */
+async function admitTerminal(req: IncomingMessage): Promise<void> {
+  if (isPublic(req.headers)) throw new HttpError(403, "This is the public address. Turn on Tailscale on this device to use a terminal.");
+  await refuseHidden("use a terminal");
+}
 const isOwn = (origin: string, host?: string) => URL.canParse(origin) && new URL(origin).host === host;
 const server = createServer({ connectionsCheckingInterval: 5_000 }, async (req, res) => {
-  res.setHeader("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+  res.setHeader("content-security-policy", rulesOf(req.url?.split("?")[0]));
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("referrer-policy", "no-referrer");
   // No strict-transport-security: a browser keeps it for the name on every port, and the same name has other programs on plain HTTP.
@@ -544,12 +554,30 @@ const server = createServer({ connectionsCheckingInterval: 5_000 }, async (req, 
 server.maxHeadersCount = 0;
 // The headers of a request are short, so they come at once. Node waits a minute for them, which is long for a line that a stranger holds.
 server.headersTimeout = SOON;
+/** A WebSocket: only a terminal has one. A browser lets every site open one to here and sends your login along, so its origin must be this page. */
+server.on("upgrade", (req, socket, head) => void (async () => {
+  socket.on("error", () => socket.destroy());
+  try {
+    const url = URL.canParse(req.url ?? "", "http://dashboard") ? new URL(req.url!, "http://dashboard") : null, id = url?.pathname.match(/^\/api\/terminals\/([0-9a-f-]{36})\/ws$/)?.[1];
+    if (!isKnown(req.headers.host) && !isKnown(req.headers.host, ownNames(HOST))) throw new HttpError(403, refusal(req.headers.host));
+    if (!url || !id || req.headers.upgrade?.toLowerCase() !== "websocket") throw new HttpError(404, "Not found.");
+    if (!req.headers.origin || !isOwn(req.headers.origin, req.headers.host)) throw new HttpError(403, "Wrong origin.");
+    const me = whoIs(req.headers);
+    if (!me) throw new HttpError(401, "Log in first.");
+    // It ends with its login, as every other request, and a restart of the page does not wait for it.
+    asked.set(socket, me.id); pages.add(socket); socket.on("close", () => { asked.delete(socket); pages.delete(socket); });
+    await admitTerminal(req);
+    if (!socket.destroyed) joinTerminal(req, socket, head, `/ws/${id}${url.search}`);
+  } catch (e) { refuseLine(socket, e instanceof HttpError ? e.status : 500, (e as Error).message); }
+})());
 /** With DASHBOARD_SPLIT=1 the sessions are in their own service (host.ts), and a restart here does not stop them. Without it, this one service runs both. */
-const host = process.env.DASHBOARD_SPLIT === "1" ? null : await import("./host.ts");
-await host?.listen();
+const host = process.env.DASHBOARD_SPLIT === "1" ? null : await import("./host.ts"), shells = process.env.DASHBOARD_SPLIT === "1" ? null : await import("./terminals.ts");
+await host?.listen(); await shells?.listen();
 await new Promise<void>((done) => server.listen(PORT, HOST, done));
 console.log(`Hwee on http://${HOST}:${PORT}, token in ${TOKEN_FILE}`);
 host?.begin();
+// After an update, or on the way back from one, the terminals still run the version from before. It ends when none is open, and systemd starts this one.
+if (!shells) void openTerminals().then((o) => (o.part === terminalPart() ? undefined : renewTerminals())).catch(() => {});
 void sweepFiles().catch(console.error);
 rmSync(join(DIR, "linear.json"), { force: true }); // the key of an older version: nothing needs it now
 // The session service may still start. Then the first look is in a day.
@@ -566,7 +594,7 @@ lookEnds(); setInterval(lookEnds, 3_600_000);
 setInterval(() => { if (settings().idleHours) closeUnused(settings().idleHours).catch((e: Error) => console.error(`Unused sessions: ${e.message}`)); }, Number(process.env.DASHBOARD_IDLE_POLL_MS ?? 60_000));
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
   endHelpers();
-  if (host) { host.stop(); process.exit(0); }
+  if (host) { host.stop(); shells?.stop(); process.exit(0); }
   // What was asked already still gets its answer. An open page connects again by itself.
   server.close(() => process.exit(0));
   for (const page of pages) page.destroy();

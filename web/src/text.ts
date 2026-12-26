@@ -1,4 +1,5 @@
 /* What a text means: the parts of a prompt, and what a shell command does. No page here, so the tests load this file too. */
+import { ends } from "../../src/output.ts";
 
 /** A file name that you can trust to be one: it has an ending, or it ends in "/". `@name` alone can be anything. */
 export const looksLikeFile = (name: string) => !name.includes("://") && /\/$|\.[A-Za-z]\w{0,9}$/.test(name);
@@ -71,6 +72,12 @@ export function handOnly(command: string): string {
 }
 /** Something is left when the comments are gone. */
 export const isCommand = (command: string) => command.split("\n").some((l) => l.trim() && !/^\s*#/.test(l));
+
+/** Text as a block of Markdown that nothing in it can end. The middle of a very long one is left out. */
+export function fenced(text: string): string {
+  const all = ends(text.replace(/[ \t]+$/gm, "").trim(), 4_000, 12_000), fence = "`".repeat(Math.max(3, ...[...all.matchAll(/`+/g)].map(([run]) => run.length + 1)));
+  return `${fence}text\n${all}\n${fence}`;
+}
 
 const MAX_QUOTE = 1_000;
 /** Your text with a part of an answer under it, as a Markdown quote. The cursor goes to the end, for your reply. */

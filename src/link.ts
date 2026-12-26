@@ -1,34 +1,36 @@
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
-import { pipeline } from "node:stream";
+import { pipeline, type Duplex } from "node:stream";
 import { HttpError } from "./http.ts";
 import type { Meter } from "./live.ts";
 import { moveMarks } from "./marks.ts";
 import type { Answer } from "./once.ts";
 import type { Profile } from "./profile.ts";
 import type { Session } from "./sessions.ts";
-import { LINK, SOCKET } from "./socket.ts";
+import { LINK, SOCKET, TERM_SOCKET } from "./socket.ts";
+import type { TerminalInfo } from "./terminals.ts";
 
 /** The sessions that are open in the dashboard, both profiles together. */
 export type Open = { sessions: Session[]; limits: { profile: Profile; fiveHour: Meter["fiveHour"] }[]; moves: { n: number; from: string; to: string }[]; part: string; started: number; /** Not open again yet, because almost no memory is free. */ waits: number };
 
-const down = () => new HttpError(503, "The service that runs your sessions is not running. It starts again by itself in a few seconds.");
+const RUNS = { [SOCKET]: "runs your sessions", [TERM_SOCKET]: "holds your terminals" };
+const down = (at = SOCKET) => new HttpError(503, `The service that ${RUNS[at]} is not running. It starts again by itself in a few seconds.`);
 /** Cut off after it had your message or your click: it can have done it already. */
 const cutOff = () => new HttpError(503, "The service that runs your sessions stopped before it answered. Look at the session before you send this again.");
 // Its own connection for each request: a kept one is dead after a restart of the session service.
-const to = (method: string, path: string, headers: Record<string, string> = {}) => request({ socketPath: SOCKET, agent: false, method, path, headers: { ...headers, "x-link": LINK } });
+const to = (method: string, path: string, headers: Record<string, string> = {}, at = SOCKET) => request({ socketPath: at, agent: false, method, path, headers: { ...headers, "x-link": LINK } });
 
-function ask(method: string, path: string, body?: object): Promise<any> {
+function ask(method: string, path: string, body?: object, at = SOCKET): Promise<any> {
   return new Promise((done, fail) => {
-    const up = to(method, path, body && { "content-type": "application/json" });
-    up.setTimeout(5_000, () => up.destroy(new HttpError(503, "The service that runs your sessions did not answer in 5 seconds.")));
-    up.on("error", (e) => fail(e instanceof HttpError ? e : down()));
+    const up = to(method, path, body && { "content-type": "application/json" }, at);
+    up.setTimeout(5_000, () => up.destroy(new HttpError(503, `The service that ${RUNS[at]} did not answer in 5 seconds.`)));
+    up.on("error", (e) => fail(e instanceof HttpError ? e : down(at)));
     up.on("response", async (answer) => {
       try {
         let text = "";
         for await (const chunk of answer.setEncoding("utf8")) text += chunk;
         const data = JSON.parse(text);
         if (answer.statusCode === 200) done(data); else fail(new HttpError(answer.statusCode!, data.error));
-      } catch { fail(down()); } // cut off in the middle
+      } catch { fail(down(at)); } // cut off in the middle
     });
     up.end(body && JSON.stringify(body));
   });
@@ -36,7 +38,7 @@ function ask(method: string, path: string, body?: object): Promise<any> {
 
 export async function openSessions(): Promise<Open> {
   const open: Open = await ask("GET", "/live");
-  for (const m of open.moves) moveMarks(m.from, m.to);
+  for (const m of open.moves) { moveMarks(m.from, m.to); await ask("POST", "/moved", { from: m.from, to: m.to }, TERM_SOCKET).catch(() => {}); } // without that service there is no terminal to move
   if (open.moves.length) await ask("POST", "/moved", { n: open.moves.at(-1)!.n });
   return open;
 }
@@ -87,4 +89,34 @@ export function relay(path: string, body: Buffer): Promise<Answer> {
     });
     up.end(body);
   });
+}
+
+/* ---------- your terminals, in a service of their own ---------- */
+export type OpenTerminals = { terminals: TerminalInfo[]; part: string; started: number };
+export const openTerminals = (): Promise<OpenTerminals> => ask("GET", "/list", undefined, TERM_SOCKET);
+export const newTerminal = (o: { session: unknown; profile: unknown; cwd: unknown; text: unknown; cols: unknown; rows: unknown }): Promise<TerminalInfo> => ask("POST", "/open", o, TERM_SOCKET);
+export const closeTerminal = (id: unknown): Promise<void> => ask("POST", "/close", { id }, TERM_SOCKET);
+/** After an update: the old version of that service ends as soon as no terminal is open in it. */
+export const renewTerminals = (): Promise<{ waits: number }> => ask("POST", "/renew", {}, TERM_SOCKET);
+
+/** Ends a line that wants a WebSocket, with the reason as a normal answer. */
+export function refuseLine(socket: Duplex, status: number, text: string): void {
+  if (!socket.writable) return void socket.destroy();
+  const body = JSON.stringify({ error: text });
+  socket.end(`HTTP/1.1 ${status} Refused\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+}
+/** Joins the line of your browser with the terminal. Who comes is checked before this. Your login does not go along. */
+export function joinTerminal(req: IncomingMessage, socket: Duplex, head: Buffer, path: string): void {
+  const up = to("GET", path, { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": String(req.headers["sec-websocket-version"]), "sec-websocket-key": String(req.headers["sec-websocket-key"]) }, TERM_SOCKET);
+  up.on("error", () => refuseLine(socket, 503, down(TERM_SOCKET).message));
+  up.on("response", (answer) => { answer.resume(); refuseLine(socket, answer.statusCode!, "This terminal is closed."); });
+  up.on("upgrade", (answer, inner, first) => {
+    if (socket.destroyed) return void inner.destroy();
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${answer.headers["sec-websocket-accept"]}\r\n\r\n`);
+    if (first.length) socket.write(first);
+    if (head.length) inner.write(head);
+    pipeline(socket, inner, () => {}); pipeline(inner, socket, () => {}); // cut off on one side: the other side ends too
+  });
+  socket.on("close", () => up.destroy());
+  up.end();
 }

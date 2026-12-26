@@ -14,7 +14,7 @@ import { STEP_ICON, stepsText, type Block, type ShellBlock, type StepsBlock, typ
 import { Markdown, Page, SHOWN } from "./markdown.tsx";
 import { sessionMenu, useWorkLine, ViewButtons } from "./panels.tsx";
 import { User } from "./prompt.tsx";
-import { RunButtons } from "./runs.tsx";
+import { isTooLong, RunButtons, ShellButtons } from "./runs.tsx";
 import { sidePanel } from "./side.tsx";
 import { hushSpeech, Speak } from "./speak.tsx";
 import { get, nextNeed, place, useApp, useView } from "./state.ts";
@@ -104,7 +104,15 @@ const One = memo(function One({ b }: { b: Block }) {
     case "note": return <p className="note">{b.text}</p>;
   }
 });
-const Shell = ({ b }: { b: ShellBlock }) => <div className={b.failed ? "shell failed" : "shell"}><b>{`! ${b.command}`}</b>{b.output !== null && <pre>{b.output}</pre>}</div>;
+function Shell({ b }: { b: ShellBlock }) {
+  const out = useRef<HTMLPreElement>(null), atEnd = useRef(true);
+  // New lines come in at the end. When you scroll up in them, they stay where you read.
+  useLayoutEffect(() => { if (b.running && atEnd.current) out.current?.scrollTo(0, out.current.scrollHeight); }, [b.output, b.running]);
+  return <div className={b.failed ? "shell failed" : "shell"}><b>{`! ${b.command}`}</b>
+    {b.output !== null && <pre ref={out} onScroll={(e) => { const p = e.currentTarget; atEnd.current = p.scrollHeight - p.scrollTop - p.clientHeight < 30; }}>{b.output || "Running…"}</pre>}
+    {(b.running || isTooLong(b)) && <ShellButtons b={b} />}
+  </div>;
+}
 /** Tool calls in a row become one line. While Claude works, the line also shows the step it is on. */
 function Steps({ b: { tools, live } }: { b: StepsBlock }) {
   const [first] = useState(() => get().settings.steps === "open"), bySetting = useRef(first), list = useRef<HTMLDivElement>(null), failed = tools.filter((t) => t.failed).length;

@@ -1,5 +1,6 @@
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { ends } from "./output.ts";
 import { dirOf, type Profile } from "./profile.ts";
 
 /** Claude Code writes this line itself when a turn ends without an answer. */
@@ -67,12 +68,14 @@ export type Picture = { type: string; data: string };
 /** One part of a message, when it is a picture. No SVG: it can hold a script. */
 export const pictureOf = (b: any): Picture[] => (b?.type === "image" && b.source?.type === "base64" && /^image\/(png|jpeg|gif|webp)$/.test(b.source.media_type) && typeof b.source.data === "string" ? [{ type: b.source.media_type, data: b.source.data }] : []);
 
+/** Claude got this with the first part of an output, because you wrote something while the command ran. The whole output is saved after it. */
+export const RUNS_ON = "It still runs. The whole output comes when it ends.";
 /** A command you ran with "!". The terminal saves the command and its output as two lines, this app as one. */
 function shellItem(text: string): Item | null {
   const part = (tag: string) => text.match(new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`))?.[1];
   const command = part("bash-input"), out = part("bash-stdout"), err = part("bash-stderr");
-  if (command === undefined && out === undefined && err === undefined) return null;
-  return { kind: "shell", id: "", command: (command ?? "").trim(), output: cut([out, err].filter(Boolean).join("\n").trim(), MAX_TOOL), ...(/(?:^|\n)(?:Exit code \d+|Stopped(?: after 2 minutes)?\.)$/.test(err?.trim() ?? "") ? { failed: true } : {}) };
+  if ((command === undefined && out === undefined && err === undefined) || err === RUNS_ON) return null;
+  return { kind: "shell", id: "", command: (command ?? "").trim(), output: ends([out, err].filter(Boolean).join("\n").trim(), 1_000, 3_000), ...(/(?:^|\n)(?:Exit code \d+|Stopped(?: after 2 minutes)?\.)$/.test(err?.trim() ?? "") ? { failed: true } : {}) };
 }
 
 /** What you wrote while Claude worked, and Claude read before its turn ended. It is saved as an attachment, as are notices and messages of other agents. */

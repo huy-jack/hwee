@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { HttpError } from "./http.ts";
 import { found, foundRelease, HOMEDIR, isRunning, lastJob, saveFound, saveJob, UPDATE_UNIT, wasBad, type Job } from "./job.ts";
-import { openSessions, type Open } from "./link.ts";
+import { openSessions, openTerminals, type Open } from "./link.ts";
 import { BUILD, withNode } from "./part.ts";
 import { DIR, HOME, LINUX, PORT } from "./paths.ts";
 import { isHigher, LATEST, openRelease, unitPrint, urlOf, type Release } from "./release.ts";
@@ -40,7 +40,7 @@ export async function look(): Promise<void> {
   } catch (e) { saveFound({ ...found(), checked, problem: (e as Error).message }); }
 }
 
-/** Would the update restart the open sessions? `open` is null when the session service does not answer. */
+/** Would the update restart the open sessions? `open` is null when the session service does not answer. Your terminals are not a part of it: their service goes on with its version until the last one is closed. */
 function restarts(r: Release, open: Open | null): boolean {
   if (way !== "service") return !open || open.sessions.length > 0; // one program runs all, so it closes with the page
   if (!open || withNode(r.part) !== open.part || r.unit !== unitPrint()) return true;
@@ -49,18 +49,20 @@ function restarts(r: Release, open: Open | null): boolean {
   return !existsSync(file) || readFileSync(file, "utf8") !== units({ app: join(HOMEDIR, "current/app"), node: process.execPath, path: process.env.PATH ?? "", dir: DIR, host: "", port: PORT })[SESSIONS];
 }
 
-/** Does an open session stop for it? With none open there is nothing to stop. */
-const stopsNow = (r: Release, open: Open | null) => restarts(r, open) && open?.sessions.length !== 0;
+/** How many of your terminals close for it. None when they have a service of their own. */
+const closing = async (): Promise<number> => (way === "service" ? 0 : openTerminals().then((o) => o.terminals.length, () => 0));
+/** Does an open session or a terminal stop for it? With none open there is nothing to stop. */
+const stopsNow = (r: Release, open: Open | null, terminals: number) => terminals > 0 || (restarts(r, open) && open?.sessions.length !== 0);
 
 export type Shown = {
   version: string; way: Way; checked: number; problem: string; skipped: boolean; job: Omit<Job, "pid"> | null;
-  next: { version: string; date: string; notes: string; /** The open sessions restart. */ stops: boolean; /** How many are open, and how many of them work now. Null: the session service does not answer. */ open: number | null; working: number; /** The Node.js that it needs, when this one is too old. */ node: number | null; /** For an update by hand. */ url: string } | null;
+  next: { version: string; date: string; notes: string; /** The open sessions restart, or terminals close. */ stops: boolean; /** How many terminals close. */ terminals: number; /** How many are open, and how many of them work now. Null: the session service does not answer. */ open: number | null; working: number; /** The Node.js that it needs, when this one is too old. */ node: number | null; /** For an update by hand. */ url: string } | null;
 };
 export async function shownUpdate(): Promise<Shown> {
-  const { checked, problem, skipped } = found(), r = newer(), job = lastJob(), open = r && (await openSessions().catch(() => null));
+  const { checked, problem, skipped } = found(), r = newer(), job = lastJob(), open = r && (await openSessions().catch(() => null)), terminals = r ? await closing() : 0;
   return {
     version: BUILD?.version ?? "", way, checked, problem, skipped: Boolean(r) && r!.version === skipped, job: job && { version: job.version, from: job.from, step: job.step, text: job.text, bad: job.bad, at: job.at },
-    next: r && { version: r.version, date: r.date, notes: r.notes, stops: stopsNow(r, open), open: open?.sessions.length ?? null, working: open?.sessions.filter((s) => s.status === "busy").length ?? 0, node: r.node > parseInt(process.versions.node) ? r.node : null, url: urlOf(r.version) },
+    next: r && { version: r.version, date: r.date, notes: r.notes, stops: stopsNow(r, open, terminals), terminals, open: open?.sessions.length ?? null, working: open?.sessions.filter((s) => s.status === "busy").length ?? 0, node: r.node > parseInt(process.versions.node) ? r.node : null, url: urlOf(r.version) },
   };
 }
 /** The little that every open page asks for all the time: the version that runs, the one that you can get, if an update runs, and if the last try for that version failed. */
@@ -77,7 +79,7 @@ export async function startUpdate(version: unknown, sessions: boolean): Promise<
   if (way === "source" || way === "hand") throw new HttpError(409, "This copy of Hwee cannot update itself.");
   if (!r || r.version !== version) throw new HttpError(409, "This version is not the newest one any more. Look again.");
   if (r.node > parseInt(process.versions.node)) throw new HttpError(409, `Hwee ${r.version} needs Node.js ${r.node}. This is ${process.version}.`);
-  if (!sessions && stopsNow(r, await openSessions().catch(() => null))) throw new HttpError(409, "This update restarts your open sessions. Look again, then choose.");
+  if (!sessions && stopsNow(r, await openSessions().catch(() => null), await closing())) throw new HttpError(409, "This update stops what is open. Look again, then choose.");
   if (isRunning(lastJob())) throw new HttpError(409, "An update runs already.");
   const before = lastJob(), job = saveJob({ version: r.version, from: BUILD!.version, step: "download", text: "", bad: wasBad(r.version), at: Date.now(), pid: way === "start" ? process.ppid : 0 });
   if (way === "start") { process.send!({ update: r.version, sessions }); return; }
@@ -107,13 +109,13 @@ async function tick(): Promise<void> {
   const r = newer();
   if (updates !== "auto" || !r || (way !== "service" && way !== "start")) return;
   const open = await openSessions().catch(() => null);
-  if (open && isTime(r, { now, skipped: found().skipped, job: lastJob(), stops: stopsNow(r, open), working: open.sessions.filter((s) => s.status === "busy").length })) await startUpdate(r.version, false);
+  if (open && isTime(r, { now, skipped: found().skipped, job: lastJob(), stops: stopsNow(r, open, await closing()), working: open.sessions.filter((s) => s.status === "busy").length })) await startUpdate(r.version, false);
 }
 /** Every 10 minutes it looks if it is time. GitHub is asked once a day. */
 export function watchUpdates(): void {
   if (way === "source") return;
   // The program of `hwee start` asks this right before it stops this one.
-  if (way === "start") process.on("message", (m: { free?: true }) => { if (m?.free) void openSessions().then((o) => o.sessions.length === 0, () => false).then((free) => process.send!({ free })); });
+  if (way === "start") process.on("message", (m: { free?: true }) => { if (m?.free) void Promise.all([openSessions(), closing()]).then(([o, terminals]) => o.sessions.length === 0 && !terminals, () => false).then((free) => process.send!({ free })); });
   const look = () => void tick().catch((e: Error) => console.error(`Update: ${e.message}`));
   setTimeout(look, 30_000).unref(); setInterval(look, 600_000).unref();
 }

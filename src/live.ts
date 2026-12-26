@@ -10,7 +10,8 @@ import { EFFORTS, type Mode } from "./modes.ts";
 import { claudeEnv, FILES_DIR, sessionEnv, type Profile } from "./profile.ts";
 import type { Open } from "./reopen.ts";
 import type { Ask, Option, Session } from "./sessions.ts";
-import { readTodos, statusLine, toItems, toolDiff, type Item, type Todo } from "./transcript.ts";
+import { killGroup, runShell, type Shell } from "./shell.ts";
+import { readTodos, RUNS_ON, statusLine, toItems, toolDiff, type Item, type Todo } from "./transcript.ts";
 
 export type Pending = {
   requestId: string; tool: string; input: Record<string, unknown>; reason?: string; diff?: string;
@@ -44,6 +45,7 @@ export type LiveEvent =
   | { type: "work"; work: Work[] }
   | { type: "todos"; todos: Todo[] }
   | { type: "meter"; meter: Meter }
+  | { type: "output"; id: string; /** What came since the last one. */ text: string }
   | { type: "shell"; id: string; output: string; failed: boolean }
   | { type: "suggestion"; text: string }
   | { type: "moved"; id: string }
@@ -51,8 +53,8 @@ export type LiveEvent =
 
 /** For 24 GB: 1 heavy session at 6 GB and 19 light ones at 0.3 GB (measured) need 12 of the 16 GB of units/dashboard.slice. With 2 heavy ones it is 17.4 GB, and part of it goes to swap. */
 const MAX_LIVE = 20;
-const SHELL_LIMIT_MS = 120_000;
-const SHELL_LIMIT_CHARS = 30_000;
+/** A message waits this long for a command that runs: most commands end by then, and Claude reads the output first. */
+const SHELL_WAIT_MS = 5_000;
 export const live = new Map<string, LiveSession>();
 
 /** Each /clear, until the page service has moved your marks to the new id. It alone writes them. */
@@ -150,13 +152,13 @@ export function workStep(work: Work[], m: any): Work[] {
     default: return work;
   }
 }
-function killGroup(child: ChildProcess): void {
-  try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { /* it ended by itself */ }
-}
 
 type Start = { profile: Profile; cwd: string; title: string; mode: Mode; model?: string; effort?: EffortLevel; resume?: string; history?: Item[]; answeredAt?: number; halted?: Halted;
   /** A new conversation that starts as a copy of another one, up to one answer. */ copy?: { of: string; upTo: string };
   /** Claude Code makes a worktree with this name and works in it. */ worktree?: string };
+
+/** As Claude Code itself saves a "!" command. */
+const shellText = (command: string, output: string, reason: string) => `<bash-input>${command}</bash-input>\n<bash-stdout>${output}</bash-stdout><bash-stderr>${reason}</bash-stderr>`;
 
 /**
  * One Claude Code process owned by this server. Browsers only watch it, so a phone that drops its
@@ -185,9 +187,10 @@ export class LiveSession {
   todos: Todo[] = [];
   /** What Claude Code thinks you write next. Empty when it has no idea, and as soon as something new starts. */
   suggestion = "";
-  #shells = new Map<string, ChildProcess>();
-  /** Written while a shell command runs: they wait, so Claude reads its output first. */
+  #shells = new Map<string, Shell & { command: string; /** The output that Claude has already. */ told: string | null }>();
+  /** Written while a shell command runs: they wait a moment, so Claude reads its output first. */
   #held: { uuid: string; go: () => void }[] = [];
+  #heldUntil: ReturnType<typeof setTimeout> | undefined;
   /** What Claude has not read yet, with its photos: you can take it back until then. */
   #queued = new Map<string, Photo[]>();
   /** This turn: the message of yours that started it, and if Claude has answered something. */
@@ -283,7 +286,7 @@ export class LiveSession {
   memory(): { id: string; pid: number; mb: number | null; limitGb: number } | null {
     const p = this.#process;
     if (!p?.child.pid) return null;
-    const own = groupState(p.child.pid), more = [...this.#shells.values()].reduce((n, c) => n + (groupState(c.pid)?.mb ?? 0), 0);
+    const own = groupState(p.child.pid), more = [...this.#shells.values()].reduce((n, { child }) => n + (groupState(child.pid)?.mb ?? 0), 0);
     return { id: this.id, pid: p.child.pid, mb: own && own.mb + more, limitGb: p.limitGb };
   }
   /** Says it in the conversation when Linux ended a command here, else a test would just stop without a reason. */
@@ -374,10 +377,27 @@ export class LiveSession {
     const uuid = randomUUID();
     if (this.halted) this.leaveIt();
     this.#queued.set(uuid, photos);
-    this.#push({ kind: "user", text, uuid, queued: this.busy || this.#shells.size > 0, ...(photos.length ? { photos: photos.map((p) => p.thumb) } : {}) });
+    const waits = this.#held.length > 0 || [...this.#shells.values()].some((s) => s.told === null); // Claude knows the others already
+    this.#push({ kind: "user", text, uuid, queued: this.busy || waits, ...(photos.length ? { photos: photos.map((p) => p.thumb) } : {}) });
     const images = photos.map((p) => ({ type: "image" as const, source: { type: "base64" as const, media_type: p.type, data: p.data } }));
     const go = () => this.#enqueue(images.length ? [...(text ? [{ type: "text" as const, text }] : []), ...images] : text, uuid);
-    if (this.#shells.size) this.#held.push({ uuid, go }); else go();
+    if (!waits) { this.#tellRunning(); return go(); }
+    this.#held.push({ uuid, go });
+    this.#heldUntil ??= setTimeout(() => { this.#tellRunning(); this.#sendHeld(); }, SHELL_WAIT_MS);
+  }
+  #sendHeld(): void {
+    clearTimeout(this.#heldUntil); this.#heldUntil = undefined;
+    for (const { go } of this.#held.splice(0)) go();
+  }
+  /** Before your message goes out: what each running command wrote until now, so you can ask about it. */
+  #tellRunning(): void {
+    if (this.#ended) return;
+    for (const s of this.#shells.values()) {
+      const output = s.output().trimEnd();
+      if (output === s.told) continue;
+      s.told = output;
+      this.#enqueue(shellText(s.command, output, RUNS_ON), randomUUID(), false);
+    }
   }
   /** Takes back a message that Claude has not read. Null: it is too late. Gives its photos, so you can send it again. */
   async takeBack(uuid: string): Promise<{ photos: Photo[] } | null> {
@@ -398,41 +418,30 @@ export class LiveSession {
 
   /** Runs in the session's folder. Claude sees the output with your next message. */
   #shell(command: string): string {
-    const id = randomUUID();
-    const item: Item = { kind: "shell", id, command, output: "", running: true };
+    const id = randomUUID(), item: Item = { kind: "shell", id, command, output: "", running: true };
     this.#push(item);
-    // Its own process group, so stopping it also stops what it started.
-    const { child, limitGb } = start("bash", ["-c", command], { cwd: this.cwd, env: claudeEnv(this.profile), detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    this.#shells.set(id, child);
+    const shell = runShell(command, { cwd: this.cwd, env: claudeEnv(this.profile) }, {
+      part: (text) => { item.output = shell.output(); this.#emit({ type: "output", id, text }); }, // who opens the page now gets the item, and the rest as it comes
+      end: (output, reason) => {
+        this.#shells.delete(id);
+        Object.assign(item, { running: false, failed: reason !== "", output: [output, reason].filter(Boolean).join("\n") });
+        this.#emit({ type: "shell", id, output: item.output, failed: reason !== "" });
+        if (!this.#ended) this.#enqueue(shellText(command, output, reason), randomUUID(), false);
+        if (!this.#shells.size) this.#sendHeld();
+        this.#emitStatus();
+      },
+    });
+    this.#shells.set(id, { ...shell, command, told: null });
     this.#suggest("");
     this.#emitStatus();
-    let out = "", err = "", reason = "";
-    child.stdout!.setEncoding("utf8").on("data", (d: string) => { if (out.length < SHELL_LIMIT_CHARS) out += d; });
-    child.stderr!.setEncoding("utf8").on("data", (d: string) => { if (err.length < SHELL_LIMIT_CHARS) err += d; });
-    const timer = setTimeout(() => { reason = "Stopped after 2 minutes."; killGroup(child); }, SHELL_LIMIT_MS);
-    child.on("error", (e) => { reason = e.message; });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      this.#shells.delete(id);
-      if (code === 137 && limitGb) reason ||= `Exit code 137: it was stopped by force. Most likely memory ran out: this command can use ${limitGb} GB, and all sessions together have a limit too.`;
-      else if (code) reason ||= `Exit code ${code}`;
-      else if (signal) reason ||= "Stopped.";
-      const short = (s: string) => (s.length >= SHELL_LIMIT_CHARS ? `${s.slice(0, SHELL_LIMIT_CHARS)}\n… (cut here)` : s).trimEnd();
-      const errors = [short(err), reason].filter(Boolean).join("\n");
-      Object.assign(item, { running: false, failed: reason !== "", output: [short(out), errors].filter(Boolean).join("\n") });
-      this.#emit({ type: "shell", id, output: item.output, failed: reason !== "" });
-      if (!this.#ended) this.#enqueue(`<bash-input>${command}</bash-input>\n<bash-stdout>${short(out)}</bash-stdout><bash-stderr>${errors}</bash-stderr>`, randomUUID(), false);
-      if (!this.#shells.size) for (const { go } of this.#held.splice(0)) go();
-      this.#emitStatus();
-    });
     return id;
   }
   /** From the Run button. The page follows the run by this id. */
   run(command: string): string { return this.#shell(command); }
   stopShell(id: string): boolean {
-    const child = this.#shells.get(id);
-    if (child) killGroup(child);
-    return child !== undefined;
+    const shell = this.#shells.get(id);
+    if (shell) killGroup(shell.child);
+    return shell !== undefined;
   }
 
   /** The CLI's own command, so the new name is saved in the right profile and shows in the terminal too. */
@@ -471,10 +480,10 @@ export class LiveSession {
     return true;
   }
 
+  /** Claude first. A command that you started goes on then, and has a Stop button of its own; without work of Claude, this stops it. */
   async interrupt(): Promise<void> {
-    const shells = [...this.#shells.values()];
-    for (const child of shells) killGroup(child);
-    if (this.busy || !shells.length) await this.#query.interrupt();
+    if (this.busy || !this.#shells.size) return void (await this.#query.interrupt());
+    for (const { child } of this.#shells.values()) killGroup(child);
   }
   isWaiting(uuid: string): boolean { return this.items.some((i) => i.kind === "user" && i.uuid === uuid && i.queued === true); }
   /**
@@ -608,7 +617,8 @@ export class LiveSession {
     } finally {
       this.#ended = true;
       this.#wake?.();
-      for (const child of this.#shells.values()) killGroup(child);
+      clearTimeout(this.#heldUntil);
+      for (const { child } of this.#shells.values()) killGroup(child);
       for (const w of [...this.#waiting.values()]) w.settle({ behavior: "deny", message: "The session was closed." });
       live.delete(this.id);
       this.#emit({ type: "closed" });

@@ -12,12 +12,13 @@ import { say } from "./live.ts";
 import { Markdown } from "./markdown.tsx";
 import { checksOf, Mark, prsPanel } from "./prs.tsx";
 import { sidePanel, toggleSide } from "./side.tsx";
+import { terminalPanel } from "./terminal.tsx";
 import { nameOf, get, isCurrent, listed, place, pullsOf, sawUntil, toast, useApp, useView } from "./state.ts";
 import type { Match, McpServer, Todo, Work } from "./types.ts";
 import { Choice, closeDialog, confirmDialog, ErrorLine, openDialog, panel, Soft } from "./ui.tsx";
 
 /* ---------- the views used most ---------- */
-type ViewButton = { kind: "side" | "diff" | "pull" | "page" | "web"; title: string; label: React.ReactNode; end?: React.ReactNode; fn: () => void; /** Of the browser: Claude waits for you there, a page is open, or none is. */ state?: "need" | "on" | "off" };
+type ViewButton = { kind: "side" | "diff" | "pull" | "page" | "web" | "term"; title: string; label: React.ReactNode; end?: React.ReactNode; fn: () => void; /** Of the browser: Claude waits for you there, a page is open, or none is. */ state?: "need" | "on" | "off" };
 /** Buttons in the header on a wide screen; on a phone, pills above the message box and tiles in the menu. */
 export function ViewButtons({ place }: { place: "top" | "strip" | "menu" }) {
   const v = useView((v) => v), known = useApp((s) => (s.view?.session ? listed(s.view) : null)), numbers = known ? pullsOf(v) : [], shown = useApp((s) => s.review?.kind), browsing = useApp((s) => s.sessions.find((x) => x.id === s.view?.id)?.browsing) === true, asks = useView((v) => v.pending.some((p) => p.tool === "AskUserQuestion")), { sum, prs } = v, line = useWorkLine();
@@ -27,16 +28,17 @@ export function ViewButtons({ place }: { place: "top" | "strip" | "menu" }) {
     numbers.length > 0 && { kind: "pull", title: [numbers.length === 1 ? "Pull request" : "Pull requests", state && { bad: "checks failing", wait: "checks running", good: "checks passed" }[state]].filter(Boolean).join(", "), label: numbers.length === 1 ? `PR #${numbers[0].number}` : `${numbers.length} PRs`, fn: prsPanel, end: state && <Mark kind={state} /> },
     // Always there: a button that comes and goes is one that you cannot find.
     { kind: "web", title: browsing ? (asks ? "Browser, Claude waits for you" : "Browser, a page is open") : "Browser, no page is open", label: "Browser", fn: browserPanel, state: browsing ? (asks ? "need" : "on") : "off" },
+    { kind: "term", title: "A shell in the folder of this session", label: "Terminal", fn: () => terminalPanel() },
     { kind: "page", title: "Find and read a Markdown file", label: "Markdown", fn: () => docsPanel() },
     place === "top" && { kind: "side", title: line, label: "Details", fn: toggleSide, end: v.work.length > 0 && <small>{v.work.length}</small> },
   ];
   const press = (b: ViewButton) => { if (place === "menu") closeDialog(); if (get().review?.kind === b.kind) leaveReview(); else b.fn(); };
-  const here = (b: ViewButton) => (place === "top" ? b.kind !== "page" /* it is in the menu */ : place === "menu" || (b.kind === "diff" ? sum : b.kind !== "page"));
+  const here = (b: ViewButton) => (place === "top" ? b.kind !== "page" /* it is in the menu */ : place === "menu" || (b.kind === "diff" ? sum : b.kind !== "page" && b.kind !== "term"));
   // On a phone this row is wider than the screen, so an open browser comes first.
   const first = (b: ViewButton) => (place === "strip" && b.state && b.state !== "off" ? 0 : 1);
   return all.filter((b) => b !== false).filter(here).sort((a, b) => first(a) - first(b)).map((b) => <button key={b.kind} type="button" className={place === "strip" ? "pill" : undefined} title={place === "top" ? undefined : b.title} data-kind={b.kind} data-state={b.state} aria-pressed={place === "top" ? shown === b.kind : undefined} onClick={() => press(b)}><Icon name={SIGN[b.kind]} />{place === "top" ? <Tip name={b.label} more={b.title.split(", ").slice(b.kind === "pull" || b.kind === "web" ? 1 : 0).join(", ")} /> : <span>{b.label}</span>}{b.end}</button>);
 }
-const SIGN: Record<ViewButton["kind"], string> = { side: "panel", diff: "diff", pull: "pull", page: "read", web: "web" };
+const SIGN: Record<ViewButton["kind"], string> = { side: "panel", diff: "diff", pull: "pull", page: "read", web: "web", term: "run" };
 /** The name of a button that shows only a sign: under the mouse and at the focus. A screen reader reads it as the name. */
 const Tip = ({ name, more }: { name: React.ReactNode; more?: string }) => <span className="tip">{name}{more && <small>{` ${more}`}</small>}</span>;
 /* ---------- the session's menu ---------- */

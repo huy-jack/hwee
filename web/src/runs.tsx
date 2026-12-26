@@ -5,9 +5,10 @@ import { Code } from "./colour.tsx";
 import { Icon } from "./icons.tsx";
 import { isNear, toBottom } from "./layout.tsx";
 import { shortPath, store } from "./lib.ts";
-import { changeRun, type Run } from "./log.ts";
+import { changeRun, type Run, type ShellBlock } from "./log.ts";
 import type { Code as Block } from "./markdown.tsx";
 import { get, isCurrent, setView, toast, useView } from "./state.ts";
+import { terminalPanel } from "./terminal.tsx";
 import { blankOf, risksOf } from "./text.ts";
 import { closeDialog, confirmDialog, openDialog, Small, Soft } from "./ui.tsx";
 
@@ -18,16 +19,25 @@ export function RunButtons({ code }: { code: Block }) {
 }
 function Parts({ r }: { r: Run }) {
   const first = useRef(r.state).current, fresh = r.state !== first ? " fresh" : ""; // a run that ended while you look comes in softly
-  if (r.why) return <small title="Hwee cannot run this one. Copy it.">{r.why}</small>;
+  if (r.why) return <><small title="The Run button cannot run this one.">{r.why}</small>{r.why !== "For your Mac" && <OpenInTerminal command={r.command} />}</>;
   if (r.wait) return <Small key="wait" className="copy wait" label="Starting…" disabled />;
   const edit = <Small label="Edit" sign="pencil" title="Put it in the message box" aria-label="Edit" onClick={() => editRun(r.command)} />; // on a phone only its icon has room after a run
-  if (r.state === "running") return <><small className="wait">Running</small><Small key="stop" label="Stop" sign="stop" onClick={(e) => attempt(e.currentTarget, () => call(`/api/sessions/${get().view!.id}/stopshell`, { id: r.id }))} /></>;
+  if (r.state === "running") return <><small className="wait">Running</small><ToTerminal id={r.id} command={r.command} /><StopShell key="stop" id={r.id} /></>;
   return <>
     {r.state && <button className={`copy ${r.state}${fresh}`} type="button" title="Show the output" onClick={() => document.querySelectorAll("#log > :not(.earlier)")[get().view!.log.blocks.findIndex((b) => b.key === r.shell)]?.scrollIntoView({ block: "center" })}><Icon name={r.state === "done" ? "check" : "no"} /><span>{r.state === "done" ? "Done" : "Failed"}</span></button>}
     {!blankOf(r.command) && <Small key={r.state ?? "run"} label={r.state ? "Run again" : "Run"} sign={r.state ? "reload" : "play"} onClick={() => askRun(r)} />}
     {edit}
   </>;
 }
+const StopShell = ({ id }: { id: string }) => <Small label="Stop" sign="stop" onClick={(e) => attempt(e.currentTarget, () => call(`/api/sessions/${get().view!.id}/stopshell`, { id }))} />;
+/** It is typed there, and you press Enter. */
+const OpenInTerminal = ({ command }: { command: string }) => <Small label="Open in terminal" sign="run" title="Types it in a terminal. You press Enter." onClick={() => terminalPanel(command)} />;
+/** For one that takes longer than a command may take here, or that asks you something. A running program cannot move, so it starts again. */
+const ToTerminal = ({ id, command }: { id: string; command: string }) => <Small label="Move to terminal" sign="run" onClick={() => confirmDialog("Move it to a terminal?", "The command stops here. A terminal opens with the command typed in, and it starts again from the beginning when you press Enter.", "Stop and move", () => attempt(null, async () => { await call(`/api/sessions/${get().view!.id}/stopshell`, { id }); terminalPanel(command); }))} />;
+/** Under the output of a command that runs, and of one that took too long. */
+export const ShellButtons = ({ b: { id, command, running } }: { b: ShellBlock }) => <div className="runs">{running ? <><small className="wait">Running</small><ToTerminal id={id} command={command} /><StopShell id={id} /></> : <OpenInTerminal command={command} />}</div>;
+/** What the server writes when a command took too long. */
+export const isTooLong = (b: ShellBlock) => !b.running && b.failed && /(?:^|\n)Stopped after 2 minutes\.$/.test(b.output ?? "");
 /** Asks first when the command can do harm, or when a small screen hides a part of it. */
 function askRun(r: Run) {
   const risks = risksOf(r.command), hidden = matchMedia("(max-width: 800px), (pointer: coarse)").matches && r.code.pre.scrollWidth > r.code.pre.clientWidth;

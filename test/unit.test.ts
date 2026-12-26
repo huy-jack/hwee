@@ -22,7 +22,7 @@ import { findImage, imagesBeside, searchAll } from "../src/extras.ts";
 import { foldersIn, parseChanges, readChanges, readDiff, readPrFile, toPr, toPrFile, trace, type FileDiff } from "../src/work.ts";
 import { prLink } from "../src/prlinks.ts";
 import { endsAsking, isAsking } from "../src/asking.ts";
-import { readFrom, readTail, statusLine, toItems, toolDiff } from "../src/transcript.ts";
+import { RUNS_ON, readFrom, readTail, statusLine, toItems, toolDiff } from "../src/transcript.ts";
 
 test("a folder rule sends a project to one profile", () => {
   assert.deepEqual([`${HOME}/dev/acme`, `${HOME}/dev/acme/shop`, `${HOME}/dev/acme-other`, HOME].map((f) => wrongFolder("private", f) !== ""), [true, true, false, false]);
@@ -163,6 +163,9 @@ test("a shell command shows the same from this app and from the terminal's two l
   assert.deepEqual(user("<bash-input>ls</bash-input>"), [{ kind: "shell", id: "", command: "ls", output: "" }]);
   assert.deepEqual(user("<bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>"), [{ kind: "shell", id: "", command: "", output: "a" }]);
   assert.equal(user("explain <bash-input>x</bash-input>")[0].kind, "user");
+  assert.deepEqual(user(`<bash-input>ls</bash-input>\n<bash-stdout>a</bash-stdout><bash-stderr>${RUNS_ON}</bash-stderr>`), [], "the first part, which Claude got while the command ran");
+  const long = user(`<bash-input>ls</bash-input>\n<bash-stdout>first${"x".repeat(20_000)}last</bash-stdout><bash-stderr>Exit code 2</bash-stderr>`)[0] as { output: string; failed?: boolean };
+  assert.match(long.output, /^firstx/); assert.match(long.output, /last\nExit code 2$/); assert.ok(long.output.length < 4_100); assert.equal(long.failed, true);
 });
 
 test("the list of running work follows real recorded events and ends empty", () => {

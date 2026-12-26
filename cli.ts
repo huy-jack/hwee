@@ -12,7 +12,7 @@ import { BUILD, withNode } from "./src/part.ts";
 import { funnelOf } from "./src/gate.ts";
 import { gb } from "./src/health.ts";
 import { measureMac } from "./src/mac.ts";
-import { DIR, HOME, LINUX, OS } from "./src/paths.ts";
+import { DIR, HOME, LINUX, OS, RUN } from "./src/paths.ts";
 import { clearWork, foundRelease, HOMEDIR, isAlive, lastJob, prepare, renewCommand, runNew, saveJob, STOPS_SESSIONS, UPDATE_UNIT, usedBy, wasBad, WENT_BACK, type Job, type Live } from "./src/job.ts";
 import { FILE, foundDirs, NORMAL_DIR, profileIds, profiles } from "./src/profile.ts";
 import { setUpPhone } from "./src/phone.ts";
@@ -22,7 +22,7 @@ import { claudeBin } from "./src/sessions.ts";
 import { settings } from "./src/settings.ts";
 import { LINK, socketAt } from "./src/socket.ts";
 import { readState, writeState } from "./src/state.ts";
-import { NAME, PAGE, RECORDER, SESSIONS, SLICE, units } from "./src/units.ts";
+import { NAME, PAGE, RECORDER, SESSIONS, SLICE, TERMINALS, units } from "./src/units.ts";
 import { speakerFiles } from "./src/speaker.ts";
 import { askTailscale } from "./src/tailscale.ts";
 import { askedVoices, getVoices, MODEL_KEYS } from "./src/voice-get.ts";
@@ -118,11 +118,13 @@ function needs(): void {
 }
 const isFree = (w: Where) => new Promise<boolean>((done) => { const s = createServer().once("error", () => done(false)).listen(w.port, w.host, () => s.close(() => done(true))); });
 const answers = (w: Where) => fetch(urlOf(w), { signal: AbortSignal.timeout(3_000) }).then((r) => r.status === 200, () => false);
-/** What the session service says about itself. Null: it does not answer. */
-const asksLive = (w: Where) => new Promise<{ part?: string; started?: number; sessions?: unknown[] } | null>((done) => {
-  const req = request({ socketPath: socketAt(DIR, w.port), path: "/live", headers: { "x-link": LINK }, timeout: 5_000 }, (res) => { let text = ""; res.setEncoding("utf8").on("data", (d) => { text += d; }).on("end", () => { try { done(JSON.parse(text)); } catch { done(null); } }); });
+type About = { part?: string; started?: number; sessions?: unknown[]; terminals?: unknown[] };
+/** What a service says about itself. Null: it does not answer. */
+const about = (socketPath: string, path: string) => new Promise<About | null>((done) => {
+  const req = request({ socketPath, path, headers: { "x-link": LINK }, timeout: 5_000 }, (res) => { let text = ""; res.setEncoding("utf8").on("data", (d) => { text += d; }).on("end", () => { try { done(JSON.parse(text)); } catch { done(null); } }); });
   req.on("error", () => done(null)).on("timeout", () => req.destroy()).end();
 });
+const asksLive = (w: Where) => about(socketAt(DIR, w.port), "/live"), asksTerminals = (w: Where) => about(socketAt(DIR, w.port, RUN, "term"), "/list");
 /** The name of the version of the session service that runs. */
 const livePart = async (w: Where): Promise<string> => (await asksLive(w))?.part ?? "";
 const openCount = async (w: Where): Promise<number> => (await asksLive(w))?.sessions?.length ?? -1;
@@ -154,7 +156,7 @@ async function doctor(): Promise<boolean> {
     check(await answers(w), `The page answers on ${urlOf(w)}`, `The page does not run now. Start it with: hwee start`, false);
   }
   if (systemd && existsSync(join(UNITS, PAGE))) {
-    for (const u of [PAGE, SESSIONS]) check(isActive(u), `${u} runs`, `${u} does not run. Look at: journalctl --user -u ${u} -n 50`);
+    for (const u of [PAGE, SESSIONS, TERMINALS]) check(isActive(u), `${u} runs`, `${u} does not run. Look at: journalctl --user -u ${u} -n 50`);
     check(await answers(w), `The page answers on ${urlOf(w)}`, `The page does not answer on ${urlOf(w)}`);
     if (works("python3", ["--version"])) check(isActive(RECORDER), "Memory and disk are measured", `Memory and disk are not measured. Run: systemctl --user enable --now ${RECORDER}`, false);
     check(existsSync(`/var/lib/systemd/linger/${userInfo().username}`), "It also runs while you are not logged in", "It stops when you log out of this computer. To change that: sudo loginctl enable-linger $USER", false);
@@ -164,6 +166,7 @@ async function doctor(): Promise<boolean> {
   if (LINUX) check(works("python3", ["--version"]), "python3 is there", "python3 is missing, so memory and disk do not show", false);
   // In a process of its own: a native library that does not fit can end the whole process.
   check(spawnSync(process.execPath, ["-e", 'require("sherpa-onnx-node")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "The speech library loads", "The speech library does not load on this computer, so the microphone button does not work", false);
+  check(spawnSync(process.execPath, ["-e", 'require("@lydell/node-pty")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "Terminals can open", "The library for terminals does not load on this computer, so the Terminal button does not work", false);
   const voices = VOICE_KEYS.filter(voiceFiles);
   check(voices.includes(settings().voice), `Speech models: ${voices.join(", ")}`, `The speech model "${settings().voice}" is not here. For the microphone button, run: hwee voice`, false);
   check(speakerFiles() !== null, "The voice for spoken summaries is here", "The voice for spoken summaries is not here. For the Speak button, run: hwee voice speak", false);
@@ -202,7 +205,7 @@ function point(to: string): void {
 }
 const lives = (): Live[] => { try { return JSON.parse(readFileSync(LIVES, "utf8")); } catch { return []; } };
 const unitFiles = (w: Where) => units({ app: join(CURRENT, "app"), node: process.execPath, path: process.env.PATH ?? "", dir: DIR, ...w });
-const readUnits = () => Object.fromEntries([PAGE, SESSIONS, RECORDER, SLICE].map((n) => [n, existsSync(join(UNITS, n)) ? readFileSync(join(UNITS, n), "utf8") : null]));
+const readUnits = () => Object.fromEntries([PAGE, SESSIONS, TERMINALS, RECORDER, SLICE].map((n) => [n, existsSync(join(UNITS, n)) ? readFileSync(join(UNITS, n), "utf8") : null]));
 function writeUnits(files: Record<string, string | null>): void {
   mkdirSync(UNITS, { recursive: true });
   for (const [name, text] of Object.entries(files)) if (text === null) rmSync(join(UNITS, name), { force: true }); else writeFileSync(join(UNITS, name), text);
@@ -289,11 +292,15 @@ async function update(): Promise<void> {
   try { await restart(); good = await isLive(w, part); } catch (e) { bad((e as Error).message.split("\n")[0]); }
   if (!good) {
     say("The new version does not answer. Going back.");
-    tries(() => point(was)); tries(() => writeUnits(old)); await restart().catch((e: Error) => bad(e.message.split("\n")[0]));
+    tries(() => point(was)); tries(() => writeUnits(old));
+    if (!old[TERMINALS]) await ctl("stop", TERMINALS).catch(() => {}); // the version from before has none
+    await restart().catch((e: Error) => bad(e.message.split("\n")[0]));
     throw new Stop(await isLive(w, partOf(was)) ? `Went back to ${basename(was)}. It answers.` : `Went back to ${basename(was)}, but it does not answer. Look at: journalctl --user -u ${PAGE} -n 50`, WENT_BACK);
   }
   // This one and the one before stay, and the one that the session service still runs from: it needs its files for each new session.
-  const host = await asksLive(w), all = readdirSync(VERSIONS), keep = [basename(to), basename(was), ...usedBy(host?.started ?? 0, lives(), all.filter((v) => { try { return partOf(join(VERSIONS, v)) === part; } catch { return false; } }))];
+  const host = await asksLive(w), shells = await asksTerminals(w), all = readdirSync(VERSIONS), keep = [basename(to), basename(was), ...usedBy(host?.started ?? 0, lives(), all.filter((v) => { try { return partOf(join(VERSIONS, v)) === part; } catch { return false; } }))];
+  // The same for the terminals, which can be older than both. No answer: they do not run, or are so old that they do not understand this one. Then nothing goes away.
+  if (shells) keep.push(...usedBy(shells.started ?? 0, lives(), all)); else if (isActive(TERMINALS)) keep.push(...all);
   for (const v of all) if (!keep.includes(v)) tries(() => rmSync(join(VERSIONS, v), { recursive: true, force: true }));
   say(`${basename(to)} is live.${stops ? "" : " Your sessions went on."}`);
 }
@@ -301,10 +308,10 @@ async function update(): Promise<void> {
 async function uninstall(): Promise<void> {
   if (!LINUX) throw new Stop(`${ON_LINUX} To remove the command: npm uninstall -g ${NAME}. Your settings are in ${DIR.replace(HOME, "~")}.`);
   if (!existsSync(join(UNITS, PAGE))) throw new Stop("There are no services of Hwee.");
-  if (!(await askYes("This stops every session that is open in Hwee. Go on?", Boolean(flags.yes)))) throw new Stop("Nothing changed.");
-  await ctl("disable", "--now", PAGE).catch(() => {}); await ctl("stop", SESSIONS).catch(() => {}); await ctl("disable", "--now", RECORDER).catch(() => {});
+  if (!(await askYes("This stops every session and every terminal that is open in Hwee. Go on?", Boolean(flags.yes)))) throw new Stop("Nothing changed.");
+  await ctl("disable", "--now", PAGE).catch(() => {}); await ctl("stop", SESSIONS, TERMINALS).catch(() => {}); await ctl("disable", "--now", RECORDER).catch(() => {});
   // The slice stays: the app under its old name uses the same one.
-  writeUnits({ [PAGE]: null, [SESSIONS]: null, [RECORDER]: null }); await ctl("daemon-reload");
+  writeUnits({ [PAGE]: null, [SESSIONS]: null, [TERMINALS]: null, [RECORDER]: null }); await ctl("daemon-reload");
   if (existsSync(CURRENT) && lstatSync(CURRENT).isSymbolicLink()) rmSync(CURRENT);
   rmSync(VERSIONS, { recursive: true, force: true }); rmSync(LIVES, { force: true });
   say(`The services and the program files are gone. Your settings are still in ${DIR.replace(HOME, "~")}, and your Claude folders were not touched.\nThe command itself: npm uninstall -g ${NAME}`);
@@ -328,7 +335,7 @@ async function start(): Promise<void> {
   // Another `hwee start` that did the update can still run, and uses them.
   if (alone && !isAlive(last?.pid ?? 0)) { for (const v of existsSync(VERSIONS) ? readdirSync(VERSIONS) : []) if (v !== newer) rmSync(join(VERSIONS, v), { recursive: true, force: true }); clearWork(); }
   if (newer) say(`Hwee ${newer} starts, from your last update. This command is still ${BUILD!.version}. To renew it: npm install -g ${releaseUrl(newer)}\nTo start ${BUILD!.version}: hwee start --older`);
-  say(`Open ${urlOf(w)}. Ctrl+C stops it, and with it every session that is open in Hwee.`);
+  say(`Open ${urlOf(w)}. Ctrl+C stops it, and with it every session and terminal that is open in Hwee.`);
   let now = serve(newer ? join(VERSIONS, newer, "app") : ROOT, w), stopped = false, swap: Promise<void> | null = null, quit = () => {};
   const asked = new Promise<void>((done) => { quit = done; });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stopped = true; now.child.kill(signal); quit(); }); // SIGHUP: the window of the terminal was closed
@@ -365,7 +372,7 @@ async function start(): Promise<void> {
   for (;;) { const of = now, code = await of.end; if (swap) await Promise.race([swap, asked]); if (stopped) await now.end; if (stopped || of === now) process.exit(code); }
 }
 
-const OPENED = "This update restarts open sessions, and one was opened in between. Nothing changed. Look again.";
+const OPENED = "This update stops what is open, and something was opened in between. Nothing changed. Look again.";
 /** Writes for the page how far an update is. */
 function begin(version: string, from: string) {
   let j: Job = saveJob({ version, from, step: "download", text: "", bad: wasBad(version), at: Date.now(), pid: process.pid });
@@ -389,7 +396,7 @@ async function job(): Promise<void> {
 
 async function status(): Promise<void> {
   const w = saved(), v = currentVersion();
-  say(existsSync(join(UNITS, PAGE)) ? `Version ${v ? basename(v) : "unknown"}. The page ${isActive(PAGE) ? "runs" : "does not run"}, the sessions ${isActive(SESSIONS) ? "run" : "do not run"}.` : LINUX ? "Hwee has no services on this computer. Run hwee init, or hwee start." : `Version ${BUILD?.version ?? "(from the project folder)"}. On a Mac it runs while hwee start runs.`);
+  say(existsSync(join(UNITS, PAGE)) ? `Version ${v ? basename(v) : "unknown"}. The page ${isActive(PAGE) ? "runs" : "does not run"}, the sessions ${isActive(SESSIONS) ? "run" : "do not run"}, the terminals ${isActive(TERMINALS) ? "run" : "do not run"}.` : LINUX ? "Hwee has no services on this computer. Run hwee init, or hwee start." : `Version ${BUILD?.version ?? "(from the project folder)"}. On a Mac it runs while hwee start runs.`);
   say(`${urlOf(w)} ${await answers(w) ? "answers" : "does not answer"}.`);
   say(`Profiles: ${profileIds().map((id) => profiles().find((p) => p.id === id)!.name).join(", ")}`);
 }

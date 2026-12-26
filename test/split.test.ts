@@ -7,20 +7,21 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { forward, openSessions } from "../src/link.ts";
 import { pins, setPin } from "../src/marks.ts";
-import { loads, sessionPart } from "../src/part.ts";
+import { loads, sessionPart, terminalPart } from "../src/part.ts";
 import { LINK, SOCKET } from "../src/socket.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const names = (entry: string) => [...loads(join(ROOT, entry)).keys()].map((f) => f.slice(ROOT.length + 1));
 
 test("the page service never loads the sessions, and the session service never loads your marks or settings", () => {
-  assert.ok(!names("server.ts").some((f) => f === "src/live.ts" || f === "host.ts" || f === "src/reopen.ts"));
-  assert.ok(!names("host.ts").some((f) => /marks|settings|push|prompts|login|link/.test(f)));
+  assert.ok(!names("server.ts").some((f) => f === "src/live.ts" || f === "host.ts" || f === "src/reopen.ts" || f === "terminals.ts" || f === "src/terminals.ts"));
+  assert.ok(!names("host.ts").some((f) => /marks|settings|push|prompts|login|link|terminals/.test(f)));
+  assert.ok(!names("terminals.ts").some((f) => /marks|settings|push|prompts|login|link|host|live|server/.test(f)));
 });
 
 test("the name of the session part changes only with a file it loads", () => {
   const copy = mkdtempSync(join(tmpdir(), "dashboard-part-"));
-  for (const f of ["host.ts", "server.ts", "src", "units", "package-lock.json"]) if (existsSync(join(ROOT, f))) cpSync(join(ROOT, f), join(copy, f), { recursive: true });
+  for (const f of ["host.ts", "server.ts", "terminals.ts", "src", "units", "package-lock.json"]) if (existsSync(join(ROOT, f))) cpSync(join(ROOT, f), join(copy, f), { recursive: true });
   const now = sessionPart(copy);
   assert.equal(now, sessionPart(ROOT));
   mkdirSync(join(copy, "units"), { recursive: true }); // the public source has none
@@ -28,6 +29,10 @@ test("the name of the session part changes only with a file it loads", () => {
   assert.equal(sessionPart(copy), now);
   for (const f of ["src/transcript.ts", "units/claude-dashboard-sessions.service"]) { const before = sessionPart(copy); appendFileSync(join(copy, f), "\n"); assert.notEqual(sessionPart(copy), before, f); }
   assert.notEqual(sessionPart(copy, "v0"), sessionPart(copy));
+  const sessions = sessionPart(copy), shells = terminalPart(copy); assert.notEqual(shells, sessions);
+  appendFileSync(join(copy, "host.ts"), "\n"); assert.equal(terminalPart(copy), shells, "the terminals go on when only the sessions change");
+  const after = sessionPart(copy); for (const f of ["terminals.ts", "src/terminals.ts"]) { const before = terminalPart(copy); appendFileSync(join(copy, f), "\n"); assert.notEqual(terminalPart(copy), before, f); }
+  assert.equal(sessionPart(copy), after, "and the sessions when only the terminals change"); assert.notEqual(terminalPart(copy, "v0"), terminalPart(copy));
   rmSync(copy, { recursive: true });
 });
 
