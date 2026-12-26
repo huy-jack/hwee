@@ -15,7 +15,7 @@ import { toMcpServer } from "../src/live.ts";
 import { hashPassword, isPassword, TryLimit } from "../src/login.ts";
 import { sessionRules, whatStops, workStep, type Work, listAsk } from "../src/live.ts";
 import { nearLimit, news, parseDevice, wants, type Known } from "../src/push.ts";
-import { chosenFor, rememberChosen, typedEffort } from "../src/chosen.ts";
+import { chosenAfter, chosenFor, rememberChosen, renewChosen, typedEffort } from "../src/chosen.ts";
 import { isLoop } from "../src/reopen.ts";
 import { DIR } from "../src/state.ts";
 import type { Session } from "../src/sessions.ts";
@@ -603,4 +603,18 @@ test("a session keeps the model and effort that you chose after it closes", () =
   assert.deepEqual(["/effort high", "/effort auto ", "/effort huge", "/effort", "say /effort high"].map(typedEffort), ["high", "", null, null, null]);
   const file = readdirSync(DIR).find((f) => /^chosen-\d+\.json$/.test(f))!;
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(DIR, file), "utf8")).of).sort(), ["m1", "m2"]);
+});
+
+test("an answer from another program counts more than an older choice from here", () => {
+  const now = Date.now(), line = (at: number, more: object = {}) => ({ type: "assistant", timestamp: new Date(at).toISOString(), effort: "high", message: { model: "claude-haiku-5-5" }, ...more });
+  const choose = (id: string) => rememberChosen(id, { model: "sonnet", effort: "low" }, now - 60_000), mine = { model: "sonnet", effort: "low" };
+  choose("n1"); assert.deepEqual(chosenAfter("n1", [line(now - 90_000)]), mine, "the choice is newer");
+  assert.deepEqual(chosenAfter("n1", [line(now - 30_000), { type: "user" }]), { effort: "high" }, "Claude Code goes back to the model by itself");
+  renewChosen("n1"); assert.deepEqual(chosenAfter("n1", [line(now - 30_000)]), { effort: "high" }, "the old model does not come back later");
+  for (const [i, more] of [{ timestamp: undefined }, { effort: undefined }, { effort: 5 }, { isSidechain: true }, { message: { model: "<synthetic>" } }, { message: undefined }].entries()) {
+    choose(`n2${i}`); assert.deepEqual(chosenAfter(`n2${i}`, [line(now - 30_000, more)]), mine, JSON.stringify(more));
+  }
+  choose("n3"); assert.deepEqual(chosenAfter("n3", []), mine);
+  choose("n4"); renewChosen("n4"); assert.deepEqual(chosenAfter("n4", [line(now - 30_000)]), mine, "answers here renew the choice");
+  renewChosen("n5"); assert.deepEqual(chosenAfter("n5", [line(now)]), {}, "without a choice nothing is set");
 });

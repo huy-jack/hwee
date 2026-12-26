@@ -21,6 +21,17 @@ export function chosenFor(id: string): { model?: string; effort?: EffortLevel } 
   const c = Object.hasOwn(all(), id) ? all()[id] : undefined, effort = EFFORTS.find((e) => e === c?.effort);
   return { ...(typeof c?.model === "string" && c.model !== "default" ? { model: c.model } : {}), ...(effort ? { effort } : {}) };
 }
+/** An answer here used the choice, so it is as new as that answer. Without a choice there is nothing to keep. */
+export function renewChosen(id: string): void { if (Object.hasOwn(all(), id)) rememberChosen(id, { effort: all()[id].effort ?? "" }); }
+/**
+ * For a session that opens again, with the last lines of its conversation. An answer that is newer than the choice came from another
+ * program, for example a terminal: then that one counts. Claude Code goes back to its model by itself, so only the effort is taken.
+ */
+export function chosenAfter(id: string, lines: any[]): ReturnType<typeof chosenFor> {
+  const last = lines.findLast((l) => l?.type === "assistant" && !l.isSidechain && /^claude-/.test(l.message?.model ?? "")), effort = EFFORTS.find((e) => e === last?.effort);
+  if (Object.hasOwn(all(), id) && effort && Date.parse(last.timestamp) > all()[id].at) rememberChosen(id, { model: "default", effort });
+  return chosenFor(id);
+}
 /** Adds to what is known, so a new effort keeps the model. */
 export function rememberChosen(id: string, { model, effort }: Chosen, now = Date.now()): void {
   if (!model && effort === undefined) return;

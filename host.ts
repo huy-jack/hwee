@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename } from "node:path";
-import { chosenFor } from "./src/chosen.ts";
+import { chosenAfter } from "./src/chosen.ts";
 import { endHolder } from "./src/holder.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { catalog, dropMoves, isUnused, live, LiveSession, moves, whatStops, type LiveEvent, type Photo } from "./src/live.ts";
@@ -78,7 +78,7 @@ async function locate(profile: Profile, id: string, maxAge = 0): Promise<{ sessi
 
 const resuming = new Set<string>();
 type Again = Pick<ConstructorParameters<typeof LiveSession>[0], "model" | "effort" | "halted">;
-async function resumeHere(profile: Profile, id: string, mode: Mode, again: Again = {}): Promise<LiveSession> {
+async function resumeHere(profile: Profile, id: string, mode: Mode, again?: Again): Promise<LiveSession> {
   if (resuming.has(id)) throw new HttpError(409, "This session is already opening.");
   resuming.add(id);
   try {
@@ -86,8 +86,8 @@ async function resumeHere(profile: Profile, id: string, mode: Mode, again: Again
     const owned = live.get(id);
     if (owned) return owned;
     if (session.control !== "resume" || !path) throw new HttpError(409, "This session is open in another program. Take it over, or close it there.");
-    const { items } = await readTail(path);
-    return new LiveSession({ profile, cwd: folderOf(session.cwd), title: session.title, mode, resume: id, history: items, answeredAt: session.answeredAt, ...again });
+    const { items, lines } = await readTail(path);
+    return new LiveSession({ profile, cwd: folderOf(session.cwd), title: session.title, mode, resume: id, history: items, answeredAt: session.answeredAt, ...(again ?? chosenAfter(id, lines)) });
   } finally {
     resuming.delete(id);
   }
@@ -263,7 +263,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
   switch (action) {
     case "message": {
       const { text, photos } = parseMessage(body);
-      const session = owned ?? (await resumeHere(parseProfile(body.profile), id, parseMode(body.mode), chosenFor(id)));
+      const session = owned ?? (await resumeHere(parseProfile(body.profile), id, parseMode(body.mode)));
       session.say(text, photos);
       return json(res, 200, session.summary());
     }
@@ -274,7 +274,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     }
     case "run": {
       const command = parseText(body.command);
-      const session = owned ?? (await resumeHere(parseProfile(body.profile), id, parseMode(body.mode), chosenFor(id)));
+      const session = owned ?? (await resumeHere(parseProfile(body.profile), id, parseMode(body.mode)));
       return json(res, 200, { id: session.run(command) });
     }
     case "stopshell": {

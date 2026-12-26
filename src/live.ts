@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerStatus, type ModelInfo, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import { BROWSER_TOOL, Hold } from "./hold.ts";
-import { chosenFor, rememberChosen, typedEffort } from "./chosen.ts";
+import { chosenFor, rememberChosen, renewChosen, typedEffort } from "./chosen.ts";
 import { freshName, knownBrowser, ownServers, PROFILES, rememberBrowser, STARTED } from "./own.ts";
 import { endedText, groupState, start } from "./contain.ts";
 import { EFFORTS, type Mode } from "./modes.ts";
@@ -625,6 +625,7 @@ export class LiveSession {
           else if (m.is_error) this.#push({ kind: "note", text: m.result });
           this.#setWork(this.work.filter((w) => w.background));
           this.#over = true;
+          renewChosen(this.id);
           this.#turn = { uuid: "", said: false };
           this.#setBusy(this.#queued.size > 0);
           void this.#readMeter();
