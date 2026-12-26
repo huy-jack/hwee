@@ -13,16 +13,14 @@ type Marks = {
   warned: Partial<Record<Profile, number>>;
   /** The ticket that you chose for a session. An empty id: you said that it has none. */
   tickets: Record<string, TicketChoice>;
-  /** Sessions that you are done with, and when you said it. */
-  done: Record<string, number>;
   /** The session from before a /clear: where its work goes on, and since when. */
   cleared: Record<string, Cleared>;
 };
 export type Cleared = { to: string; at: number };
 /** `space` is the workspace in the address of the ticket. Empty: not known. */
 export type TicketChoice = { id: string; space: string };
-const FILE = "marks.json", MAX = 200, MAX_DONE = 1_000, MAX_VIEWED = 2_000;
-let marks = readState<Marks>(FILE, { pins: {}, tell: [], viewed: {}, warned: {}, tickets: {}, done: {}, cleared: {} });
+const FILE = "marks.json", MAX = 200, MAX_CLEARED = 1_000, MAX_VIEWED = 2_000;
+let marks = readState<Marks>(FILE, { pins: {}, tell: [], viewed: {}, warned: {}, tickets: {}, cleared: {} });
 const save = (part: Partial<Marks>) => { marks = { ...marks, ...part }; writeState(FILE, marks); };
 const put = (list: string[], id: string, on: boolean) => [...list.filter((x) => x !== id), ...(on ? [id] : [])].slice(-MAX);
 
@@ -31,16 +29,7 @@ export const setPin = (profile: Profile, id: string, on: boolean) => save({ pins
 export const tells = (): string[] => marks.tell;
 export const setTell = (id: string, on: boolean) => save({ tell: put(marks.tell, id, on) });
 /** Without the older entry of the same name, so the latest is always the last. */
-const last = <T>(all: Record<string, T>, id: string, value: T | null, max: number): Record<string, T> => Object.fromEntries([...Object.entries(all).filter(([x]) => x !== id), ...(value === null ? [] : [[id, value] as const])].slice(-max));
-export const setDone = (id: string, on: boolean, at = Date.now()) => save({ done: last(marks.done, id, on ? at : null, MAX_DONE) });
-/** The live time and the saved time of one answer can differ a little. */
-const SLACK = 5_000;
-/** The ones of this list that you are done with. One that works again, asks you something or has a new answer is not done any more, so it comes back by itself. */
-export function doneIn(sessions: { id: string; status: string; answeredAt: number }[]): string[] {
-  const all = sessions.filter((s) => Object.hasOwn(marks.done, s.id)), done = all.filter((s) => (s.status === "idle" || s.status === "stopped") && s.answeredAt <= marks.done[s.id] + SLACK).map((s) => s.id);
-  if (done.length < all.length) save({ done: Object.fromEntries(Object.entries(marks.done).filter(([id]) => done.includes(id) || !all.some((s) => s.id === id))) });
-  return done;
-}
+const last = <T>(all: Record<string, T>, id: string, value: T, max: number): Record<string, T> => Object.fromEntries([...Object.entries(all).filter(([x]) => x !== id), [id, value] as const].slice(-max));
 /** What the list needs to know about each /clear. */
 export function clearedIn(sessions: { id: string }[]): Record<string, Cleared> {
   const here = new Set(sessions.map((s) => s.id));
@@ -48,7 +37,7 @@ export function clearedIn(sessions: { id: string }[]): Record<string, Cleared> {
 }
 /** After /clear the same work goes on under a new id. */
 export function moveMarks(from: string, to: string): void {
-  save({ cleared: last(marks.cleared, from, { to, at: Date.now() }, MAX_DONE), done: last(marks.done, from, null, MAX_DONE) });
+  save({ cleared: last(marks.cleared, from, { to, at: Date.now() }, MAX_CLEARED) });
   const swap = (list: string[]) => [...new Set(list.map((x) => (x === from ? to : x)))];
   if ([...Object.values(marks.pins).flat(), ...marks.tell].includes(from)) save({ pins: Object.fromEntries(Object.entries(marks.pins).map(([p, list]) => [p, swap(list)])), tell: swap(marks.tell) });
   if (Object.hasOwn(marks.tickets, from)) save({ tickets: { ...marks.tickets, [to]: marks.tickets[from] } });

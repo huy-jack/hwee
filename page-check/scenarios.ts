@@ -14,6 +14,8 @@ const box = "#foot textarea[name=text]", home = "#compose textarea";
 const METER = "#server, #meter";
 /** A notice can lie over the buttons at the top, for 5 seconds. */
 const quiet = async (t: Test) => { if (await t.page.locator("#toast").isVisible()) await t.settle(5100); };
+/** Earlier is folded at first. */
+const unfold = async (t: Test) => { await t.click('#list h2 button[aria-expanded=false]:has-text("Earlier")'); await t.settle(); };
 /** Opens the menu of a session, and one line of it. */
 async function menu(t: Test, line?: string) { await quiet(t); await t.click("#topaction button"); if (line) await t.click(`.choices button:has(b:text-is("${line}"))`); }
 /** Closes the window, or what is open beside the conversation: a window can lie over the right sidebar. */
@@ -336,7 +338,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await panel(ID.idle); await t.click('.choices button[role=switch]'); await t.snap("tell-on");
     await t.key("Escape"); await t.snap("tell-closed");
     await panel(ID.seen); await t.snap("row-panel-terminal"); await t.key("Escape");
-    await panel(ID.stopped); await t.snap("row-panel-stopped");
+    await unfold(t); await panel(ID.stopped); await t.snap("row-panel-stopped");
     await t.click('.choices button:has(b:text-is("Open"))'); await t.snap("opened");
   },
   async reply(t) {
@@ -356,7 +358,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await start(ID.background); await t.snap("background");
     await t.page.keyboard.type("Stop that"); await t.click(".reply .send"); await t.snap("background-ask");
     await t.click('#dialog button:text-is("Stop and reply")'); await t.snap("background-sent");
-    await start(ID.stopped); await t.page.keyboard.type("A draft"); await t.click(".reply .mini:text-is('Cancel')"); await t.snap("cancelled");
+    await quiet(t); await unfold(t); await start(ID.stopped); await t.page.keyboard.type("A draft"); await t.click(".reply .mini:text-is('Cancel')"); await t.snap("cancelled");
     await start(ID.stopped); await t.snap("draft-kept"); await t.key("Escape"); await t.snap("escape");
     await start(ID.waits); await t.page.locator(".reply .saved button").first().click(); await t.snap("saved-prompt");
   },
@@ -642,7 +644,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await menu(t, "Copy conversation"); await t.snap("copy"); await t.click("#dialog .choices button >> nth=1"); await t.snap("copied"); await t.go(session(ID.prs));
     await menu(t, "Rename"); await t.snap("rename"); await t.page.locator("#dialog input").fill("New name"); await t.click('#dialog button:text-is("Save name")'); await t.snap("renamed"); t.check(t.fx.log.some((l) => l.includes('/rename {"title":"New name"}')), "the name is sent");
     await menu(t, "Pin to the top"); await t.snap("pinned"); await menu(t); await t.click(".choices [role=switch]"); await t.snap("tell"); await shut(t);
-    await menu(t, "Close session"); await t.click('#dialog button:text-is("Close session")'); await t.snap("closed");
+    await menu(t, "Close session"); await t.settle(300); t.check(t.fx.log.some((l) => l.includes("/closeidle")) && await t.page.locator("#dialog[open]").count() === 0, "nothing runs any more, so it closes without a question"); await t.snap("closed");
   },
   async changes(t) {
     t.fx.hold = /changes/; await t.go(session(ID.idle)); await open(t, "diff"); await t.snap("loading"); t.fx.release(); await t.snap("files");
@@ -1165,7 +1167,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
   /** A phone shows only the name of a session, and a dot when its last answer ends with a question. The server is a sign in the header until something is wrong. */
   async short(t) {
     const visible = (at: string) => t.page.locator(at).isVisible(), dot = (id: string) => t.page.locator(`${row(id)} .dot`).getAttribute("class");
-    t.fx.health = data.health(); Object.assign(t.fx.get(ID.prs), { asks: true, line: "Shall I merge both?" }); Object.assign(t.fx.get(ID.stopped), { asks: true }); await t.go(); await t.snap("list");
+    t.fx.health = data.health(); Object.assign(t.fx.get(ID.prs), { asks: true, line: "Shall I merge both?" }); Object.assign(t.fx.get(ID.stopped), { asks: true }); await t.go(); await unfold(t); await t.snap("list");
     t.check(await visible(`${row(ID.prs)} .l`) === !t.phone, "the status line is not on a phone"); t.check(await dot(ID.prs) === (t.phone ? "dot asks" : "dot"), `only a phone needs the dot: ${await dot(ID.prs)}`); t.check(await dot(ID.stopped) === "dot", "an old question has no dot");
     t.check(await visible("#meter") === t.phone && await visible("#server") === !t.phone, "all is fine: a sign on a phone, else the line");
     if (t.phone) {
@@ -1179,7 +1181,8 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
   /** The groups of the list fold, and stay so. */
   async folds(t) {
     const head = (name: string) => t.page.locator(`#list h2 button:has-text("${name}")`), rows = () => t.page.locator("#list [data-id]").count(), shows = (id: string) => t.page.locator(row(id)).count();
-    await t.go(); const all = await rows(); await head("Earlier").click(); await t.settle(); await t.snap("earlier"); t.check(await shows(ID.stopped) === 0 && await rows() < all, "the rows of a folded group are gone");
+    await t.go(); const few = await rows(); t.check(await shows(ID.stopped) === 0, "Earlier is folded at first"); await head("Earlier").click(); await t.settle(); await t.snap("earlier"); t.check(await shows(ID.stopped) === 1 && await rows() > few, "a press opens it"); await t.page.reload(); await t.page.waitForSelector("#list h2"); await t.settle(); t.check(await shows(ID.stopped) === 1, "it stays open after a reload"); await head("Earlier").click(); await t.settle(); t.check(await shows(ID.stopped) === 0 && await rows() === few, "the rows of a folded group are gone");
+    await t.page.evaluate(() => localStorage.setItem("folded", JSON.stringify(["Earlier"]))); await t.page.reload(); await t.page.waitForSelector("#list h2"); await t.settle(); t.check(await shows(ID.stopped) === 0, "who folded it before 1.27 still has it folded");
     t.check((await head("Needs you").textContent()) === "Needs you6" && (await head("Ready").textContent()) === "Ready", "only the group that waits for you says how many it has while it is open");
     await head("Ready").click(); await head("Needs you").click(); await t.settle(); await t.snap("three"); t.check(/^Needs you6/.test((await head("Needs you").textContent())!), "a folded group says how many it has");
     await t.page.reload(); await t.page.waitForSelector("#list h2"); await t.settle(); t.check(await shows(ID.idle) === 0 && await shows(ID.busy) === 1, "it stays folded after a reload");
@@ -1743,31 +1746,38 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.settle(36_000); t.check(await count() === was + 1, `the tab says ${await count()}, and it was ${was}`); await t.settle(60_000); t.check(looks() - n <= 4, `not more than one question in 30 seconds: ${looks() - n} in 96`);
     await hide(false); await t.settle(300); await t.snap("back");
   },
-  /** Done: out of the way, nothing is closed, and it comes back by itself. */
-  async done(t) {
-    const rows = () => t.page.locator("#list .row").evaluateAll((all) => all.map((r) => (r as HTMLElement).dataset.id)), shows = async (id: string) => (await rows()).includes(id), posts = () => t.fx.log.filter((l) => /^POST .*\/done/.test(l)), group = '#list h2 button:has-text("Done")';
-    await t.go("#/");
+  /** Close: one step when nothing runs, a question when something would stop. A closed one is under Earlier, and a message opens it again. */
+  async closing(t) {
+    const shows = async (id: string) => (await t.page.locator(row(id)).count()) === 1, posts = () => t.fx.log.filter((l) => /^POST .*\/close(idle)?\b/.test(l)).map((l) => l.split("/")[4].split(" ")[0]), group = '#list h2 button:has-text("Earlier")', asks = () => t.page.locator("#dialog[open]").count();
+    const back = async () => { const s = t.fx.get(ID.idle); s.control = "full"; s.status = "idle"; await t.settle(5100); };
+    await t.go("#/"); t.check(!(await shows(ID.stopped)) && /^Earlier\d+$/.test((await t.page.locator(group).textContent())!), "Earlier is folded at first, and says how many it has");
     /** A finger on a row. */
-    const push = async (id: string, by: number, down = 0) => {
-      await t.page.locator(row(id)).scrollIntoViewIfNeeded(); await quiet(t); const at = (await t.page.locator(row(id)).boundingBox())!, x = at.x + at.width * 0.8, y = at.y + at.height / 2, cdp = await t.page.context().newCDPSession(t.page), send = (type: string, n: number) => cdp.send("Input.dispatchTouchEvent", { type: type as "touchMove", touchPoints: type === "touchEnd" ? [] : [{ x: x - by * n, y: y + down * n }] });
+    const push = async (id: string, by: number) => {
+      await t.page.locator(row(id)).scrollIntoViewIfNeeded(); await quiet(t); const at = (await t.page.locator(row(id)).boundingBox())!, x = at.x + at.width * 0.8, y = at.y + at.height / 2, cdp = await t.page.context().newCDPSession(t.page), send = (type: string, n: number) => cdp.send("Input.dispatchTouchEvent", { type: type as "touchMove", touchPoints: type === "touchEnd" ? [] : [{ x: x - by * n, y }] });
       await send("touchStart", 0); for (let i = 1; i <= 6; i++) await send("touchMove", i / 6); return async () => { await send("touchEnd", 1); await new Promise((r) => setTimeout(r, 500)); }; // real time: a tap a few milliseconds after a push gets no click from Chrome, and no person is that fast
     };
+    const press = async (id: string) => { if (t.phone) { await (await push(id, 150))(); await t.settle(400); } else { await t.page.locator(row(id)).hover(); await t.click(`${row(id)} button[title="Close"]`); await t.settle(300); } };
     if (t.phone) {
-      let end = await push(ID.idle, 50); await t.snap("pushed-a-little"); await end(); await t.settle(400); t.check(posts().length === 0 && await shows(ID.idle) && !(await t.page.url()).includes(ID.idle), "a short push does nothing");
+      let end = await push(ID.idle, 50); await t.snap("pushed-a-little"); await end(); await t.settle(400); t.check(posts().length === 0 && await shows(ID.idle) && !t.page.url().includes(ID.idle), "a short push does nothing");
       end = await push(ID.idle, 150); await t.snap("pushed-far"); await end(); await t.settle(400);
-    } else { await t.page.locator(row(ID.idle)).hover(); await t.snap("buttons"); await t.click(`${row(ID.idle)} button[title="Done"]`); await t.settle(300); }
-    t.check(posts().length === 1 && posts()[0].includes('"on":true') && !(await shows(ID.idle)), `it leaves the list: ${posts()}`); await t.snap("done"); await quiet(t);
-    await t.click(group); t.check(await shows(ID.idle), "the group shows it"); await t.page.locator(row(ID.idle)).scrollIntoViewIfNeeded(); await t.snap("group");
-    if (t.phone) { const end = await push(ID.idle, 150); await end(); await t.settle(400); } else { await t.page.locator(row(ID.idle)).hover(); await t.snap("back-button"); await t.click(`${row(ID.idle)} button[title="Back to the list"]`); await t.settle(300); }
-    t.check(posts().length === 2 && posts()[1].includes('"on":false') && await t.page.locator(group).count() === 0 && await shows(ID.idle), "and it is back"); await quiet(t);
-    // In the menu of the session: you go to the list. Work brings it back.
-    await t.go(session(ID.idle)); await menu(t); await t.snap("menu"); await t.click('.choices button:has(b:text-is("Done"))'); await t.settle(300); t.check(new URL(t.page.url()).hash === "#/", "you are at the list"); await quiet(t);
-    const s = t.fx.get(ID.idle); s.status = "busy"; await t.settle(5100); t.check(await t.page.locator(group).count() === 0 && await shows(ID.idle), "Claude works in it: back in the list"); s.status = "idle";
-    t.fx.done = []; await t.settle(5100); t.fx.fail(`POST /api/sessions/${ID.idle}/done`, "The disk is full."); await t.click(`${row(ID.idle)} .more`); await t.click('.choices button:has(b:text-is("Done"))'); await t.settle(300); t.check(await shows(ID.idle), "not saved: it stays"); await t.snap("not-saved"); await quiet(t);
+    } else { await t.page.locator(row(ID.idle)).hover(); await t.snap("buttons"); await press(ID.idle); }
+    t.check(posts().join() === "closeidle" && await asks() === 0 && !(await shows(ID.idle)), `it closes without a question: ${posts()}`); await t.snap("closed"); await quiet(t);
+    await t.click(group); t.check(await shows(ID.idle) && await t.page.locator(`${row(ID.idle)} button[title="Close"]`).count() === 0, "Earlier shows it, and it has nothing to close"); await t.page.locator(row(ID.idle)).scrollIntoViewIfNeeded(); await t.snap("earlier"); await t.click(group);
+    // A command in the background: only the session service knows, so it says no and the page asks.
+    await back(); t.fx.stops[ID.idle] = { status: "idle", work: ["npm run dev"] }; await press(ID.idle);
+    t.check(await asks() === 1 && (await t.page.locator("#dialog").innerText()).includes('"npm run dev" still runs') && await shows(ID.idle), "it asks when something still runs"); await t.snap("asks");
+    await t.click('#dialog button:text-is("Cancel")'); t.check(posts().at(-1) === "closeidle" && await shows(ID.idle), "Cancel leaves it open");
+    await press(ID.idle); await t.click('#dialog button:text-is("Close session")'); await t.settle(300); t.check(posts().at(-1) === "close" && !(await shows(ID.idle)), "your yes closes it"); await quiet(t);
+    // An older session service goes on through an update, and does not know the new request.
+    await back(); t.fx.stops = {}; t.fx.fail(`POST /api/sessions/${ID.idle}/closeidle`, "Not found.", 404); await press(ID.idle); t.check(await asks() === 1, "an older session service: it asks, as before"); await t.click('#dialog button:text-is("Cancel")');
+    t.fx.fail(`POST /api/sessions/${ID.idle}/closeidle`, "The session service is not running.", 503); await press(ID.idle); t.check(await asks() === 0 && await shows(ID.idle), "not closed: it stays"); await t.snap("not-closed"); await quiet(t); t.fx.on.clear();
+    await press(ID.pinned); t.check(await shows(ID.pinned) && (await t.page.locator("#toast").innerText()).includes("still pinned at the top"), "a pinned one stays at the top"); await quiet(t);
+    const n = posts().length; await press(ID.busy); t.check(await asks() === 1 && posts().length === n, "one that works asks first"); await t.click('#dialog button:text-is("Cancel")');
+    await t.go(session(ID.idle)); await menu(t, "Close session"); await t.settle(300); t.check(posts().at(-1) === "closeidle" && await asks() === 0, "the same in the menu of the session"); await t.snap("in-the-session");
     if (t.phone) return;
-    t.fx.on.delete(`POST /api/sessions/${ID.idle}/done`); await t.page.locator("body").click({ position: { x: 5, y: 5 } }); await t.page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+    await back(); await t.go("#/"); await t.page.locator("body").click({ position: { x: 5, y: 5 } }); await t.page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
     for (let i = 0; i < 25 && !(await t.page.locator(`${row(ID.idle)}.picked`).count()); i++) await t.key("ArrowDown");
-    await t.key("Control+d"); await t.settle(300); t.check(posts().at(-1)!.includes('"on":true') && t.fx.done.includes(ID.idle), "Ctrl D does the same");
+    const was = posts().length; await t.key("Control+x"); await t.settle(300); t.check(posts().length === was + 1 && !(await shows(ID.idle)), "Ctrl X does the same");
   },
   /** /clear starts a new conversation. The part from before it is out of the way, and one press away from the new one. */
   async cleared(t) {
@@ -1775,7 +1785,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.cleared = { [ID.old]: { to: ID.stopped, at }, [ID.stopped]: { to: ID.idle, at } };
     await t.go("#/"); t.check(await t.page.locator(row(ID.old)).count() === 0 && await t.page.locator(row(ID.stopped)).count() === 0, "both old parts are folded"); await t.click(group); t.check(await t.page.locator(row(ID.old)).count() === 1 && await t.page.locator(row(ID.stopped)).count() === 1, "and there when you open the group"); await t.page.locator(row(ID.old)).scrollIntoViewIfNeeded(); await t.snap("group");
     await t.go(session(ID.idle)); const link = t.page.locator(".earlier a"); t.check(await link.count() === 1, "the new part has a link to it"); await link.scrollIntoViewIfNeeded(); await t.snap("link"); await link.click(); await t.settle(300); t.check(t.page.url().includes(ID.stopped), "it opens the part before");
-    t.fx.sessions = t.fx.sessions.filter((x) => x.id !== ID.idle); await t.go("#/"); await t.settle(5100); t.check(await t.page.locator(row(ID.stopped)).count() === 1, "without the new part, the last one is a normal row");
+    t.fx.sessions = t.fx.sessions.filter((x) => x.id !== ID.idle); await t.go("#/"); await t.settle(5100); await unfold(t); t.check(await t.page.locator(row(ID.stopped)).count() === 1, "without the new part, the last one is a normal row");
   },
   /** After your answer: one button to the next session that needs you. */
   async next(t) {

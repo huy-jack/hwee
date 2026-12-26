@@ -21,7 +21,7 @@ import { withAsking } from "./src/asking.ts";
 import { listAll, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
 import { cookieOf, deviceName, endLogins, isApp, logins, noCookie, startLogin, whoIs, type Login } from "./src/logins.ts";
-import { clearedIn, doneIn, pins, setDone, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
+import { clearedIn, pins, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
 import { askLink, closeLink, endLink, lastCame, newLink, shownLink, useLink } from "./src/phone-link.ts";
 import { addPasskey, askLogin, askNew, hasPasskey, passkeys, removePasskey, siteOf, usePasskey } from "./src/passkeys.ts";
 import { findProfile, gitTop, HOME, profileIds, profiles, wrongFolder } from "./src/profile.ts";
@@ -141,7 +141,7 @@ const openFolder = (id: string) => openSessions().then((open) => open.sessions.f
 const browserOf = async (id: string) => (await openSessions()).sessions.find((s) => s.id === id)?.browser;
 
 /** What the session service answers. The rest is answered here, so it also works while that service restarts. */
-const THERE = new Set("stream pending context mcp message takeback run stopshell stopwork takeover stop end continue leave copy edit interrupt close mode model effort rename answer".split(" "));
+const THERE = new Set("stream pending context mcp message takeback run stopshell stopwork takeover stop end continue leave copy edit interrupt close closeidle mode model effort rename answer".split(" "));
 
 /** These can start a new Claude Code process. */
 const STARTS = new Set(["message", "run", "copy", "edit"]);
@@ -182,7 +182,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     const profile = (findProfile(url.searchParams.get("profile")) ?? profiles()[0]).id;
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, problem: e.message }));
     const { sessions, errors } = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem);
-    return json(res, 200, { profile, profiles: shown(), sessions: await withPulls(await withAsking(await withBrowsers(sessions))), errors, pins: pins(profile), done: doneIn(sessions), cleared: clearedIn(sessions), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
+    return json(res, 200, { profile, profiles: shown(), sessions: await withPulls(await withAsking(await withBrowsers(sessions))), errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
   }
   if (url.pathname.startsWith("/api/terminals")) await admitTerminal(req);
   if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: (await openTerminals()).terminals });
@@ -450,7 +450,6 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
   const [, id, action] = match;
   switch (action) {
     case "pin": setPin(parseProfile(body.profile), id, body.on === true); return json(res, 200, {});
-    case "done": setDone(id, body.on === true); return json(res, 200, {});
     case "browser": {
       const name = await browserOf(id);
       if (!name) throw new HttpError(409, "This session is not open in Hwee.");

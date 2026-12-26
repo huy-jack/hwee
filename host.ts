@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { basename } from "node:path";
 import { endHolder } from "./src/holder.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
-import { catalog, dropMoves, isUnused, live, LiveSession, moves, type LiveEvent, type Photo } from "./src/live.ts";
+import { catalog, dropMoves, isUnused, live, LiveSession, moves, whatStops, type LiveEvent, type Photo } from "./src/live.ts";
 import { prepareGroups } from "./src/contain.ts";
 import { promptAt } from "./src/earlier.ts";
 import type { Open } from "./src/link.ts";
@@ -306,6 +306,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
       return json(res, 200, {});
     }
     case "close": needOwned().close(); return json(res, 200, {});
+    // Looks and closes in one step, so none is closed that just got a message from another device. When something would stop, it stays open and the page asks you.
+    case "closeidle": {
+      const session = needOwned(), stops = whatStops(session);
+      if (!stops) session.close();
+      return json(res, 200, { closed: !stops, stops });
+    }
     case "mode": await needOwned().setMode(parseMode(body.mode)); return json(res, 200, {});
     case "model": await needOwned().setModel(parseModel(body.model)); return json(res, 200, {});
     case "effort": await needOwned().setEffort(parseEffort(body.effort)); return json(res, 200, {});

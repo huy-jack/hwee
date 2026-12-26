@@ -13,7 +13,7 @@ import { tokenUse } from "../src/tokens.ts";
 import { readDoc } from "../src/extras.ts";
 import { toMcpServer } from "../src/live.ts";
 import { hashPassword, isPassword, TryLimit } from "../src/login.ts";
-import { sessionRules, workStep, type Work, listAsk } from "../src/live.ts";
+import { sessionRules, whatStops, workStep, type Work, listAsk } from "../src/live.ts";
 import { nearLimit, news, parseDevice, wants, type Known } from "../src/push.ts";
 import { isLoop } from "../src/reopen.ts";
 import type { Session } from "../src/sessions.ts";
@@ -491,17 +491,19 @@ test("marks: a pin follows the session after /clear, and a changed file loses it
   assert.deepEqual([[...viewedIn(dir)], [...viewedIn("/not/there")]], [[["y.ts", "2"]], []]);
 });
 
-test("marks: a session that is done comes back when something new happens in it", async () => {
+test("marks: after /clear the list knows where the work goes on", async () => {
   process.env.DASHBOARD_STATE_DIR = mkdtempSync(join(tmpdir(), "marks-"));
-  const { clearedIn, doneIn, moveMarks, setDone } = await import(`../src/marks.ts?${Math.random()}`), at = 1_000_000;
-  const s = (id: string, status = "idle", answeredAt = 0) => ({ id, status, answeredAt });
-  for (const id of ["a", "b", "c", "d", "e"]) setDone(id, true, at);
-  assert.deepEqual(doneIn([s("a"), s("b", "stopped"), s("c", "busy"), s("d", "needs-you"), s("e", "idle", at + 60_000), s("x")]), ["a", "b"]);
-  assert.deepEqual(doneIn([s("a", "idle", at + 1_000), s("c"), s("d"), s("e")]), ["a"], "the ones that came back stay in the list");
-  assert.deepEqual(doneIn([s("b")]), ["b"], "one that is not in this list keeps its mark");
-  setDone("b", false); assert.deepEqual(doneIn([s("b")]), []);
+  const { clearedIn, moveMarks } = await import(`../src/marks.ts?${Math.random()}`), s = (id: string) => ({ id });
   moveMarks("a", "a2");
-  assert.deepEqual([doneIn([s("a"), s("a2")]), clearedIn([s("a2")]).a.to, clearedIn([s("x")])], [[], "a2", {}], "after /clear the work goes on, so it is not done");
+  assert.deepEqual([clearedIn([s("a")]).a.to, clearedIn([s("a2")]).a.to, clearedIn([s("x")])], ["a2", "a2", {}]);
+});
+
+test("a session closes without a question only when nothing stops with it", () => {
+  const dev: Work = { id: "1", kind: "Command", title: "npm run dev", detail: "", background: true };
+  assert.equal(whatStops({ status: "idle", workNow: [] }), null);
+  assert.deepEqual(whatStops({ status: "idle", workNow: [dev] }), { status: "idle", work: ["npm run dev"] });
+  assert.deepEqual(whatStops({ status: "busy", workNow: [] }), { status: "busy", work: [] });
+  assert.deepEqual(whatStops({ status: "needs-you", workNow: [] }), { status: "needs-you", work: [] });
 });
 
 test("the usage warning comes once for each 5-hour window", () => {

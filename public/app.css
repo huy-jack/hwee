@@ -97,9 +97,9 @@ body:not(.detail) { grid-template-columns: minmax(0, 1fr); } body:not(.detail) :
 body:not(.detail) #side { background: var(--panel); } body:not(.detail) :is(.bar, #search, #list, #compose) { width: 100%; max-width: 1200px; margin-inline: auto; padding-inline: 16px; } body:not(.detail) #search { max-width: 1168px; }
 #compose { padding-block: 8px calc(10px + env(safe-area-inset-bottom)); }
 @media (min-width: 801px) {
-  body:not(.detail) .row > a { display: grid; grid-template-columns: 10px 250px minmax(0, 1fr) auto auto calc(52px * var(--fs)) 88px; min-height: calc(38px * var(--sp)); } body:not(.detail) .row > a > * { grid-row: 1; }
+  body:not(.detail) .row > a { display: grid; grid-template-columns: 10px 250px minmax(0, 1fr) auto auto calc(52px * var(--fs)) 60px; min-height: calc(38px * var(--sp)); } body:not(.detail) .row > a > * { grid-row: 1; }
   /* Reply and Close take the place of the time, only for the row under the mouse, the chosen one, or the one with the focus. A finger has no such row, so there they always show. */
-  @media (pointer: fine) { .do .mini { opacity: 0; } .do .more + .mini:nth-last-child(1) { margin-left: -30px; } .do .more + .mini:nth-last-child(2) { margin-left: -60px; } .do .more + .mini:nth-last-child(3) { margin-left: -90px; } .row:is(:hover, .picked, :focus-within) .mini { opacity: 1; } .row:is(:hover, .picked, :focus-within):has(.mini) time { opacity: 0; } }
+  @media (pointer: fine) { .do .mini { opacity: 0; } .do .more + .mini:nth-last-child(1) { margin-left: -30px; } .do .more + .mini:nth-last-child(2) { margin-left: -60px; } .row:is(:hover, .picked, :focus-within) .mini { opacity: 1; } .row:is(:hover, .picked, :focus-within):has(.mini) time { opacity: 0; } }
   .dot { grid-column: 1; } .t { grid-column: 2; } .l { grid-column: 3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .held { grid-column: 4; } .p { grid-column: 5; } .pr { grid-column: 6; text-align: right; } time { grid-column: 7; text-align: right; } body:not(.detail) .row .p { max-width: 150px; }
   body:not(.detail) .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; } body:not(.detail) .card { margin: 0; }
 }
@@ -403,7 +403,7 @@ form.set > label { display: block; max-width: 420px; margin-bottom: 14px; font-w
 }
 @media (pointer: coarse) { .chips label { min-height: 44px; } }
 /* A tablet: the columns of the list stay in line whatever buttons a row has, and all signs of the narrow header fit. */
-@media (pointer: coarse) and (min-width: 801px) { body:not(.detail) .row > a { min-height: max(48px, calc(48px * var(--sp))); } body:not(.detail) .do { width: 144px; } .mini.swiped { display: none; } .detail .bar { gap: 0; padding-right: 0; } #views button { min-width: 44px; height: 44px; } }
+@media (pointer: coarse) and (min-width: 801px) { body:not(.detail) .row > a { min-height: max(48px, calc(48px * var(--sp))); } body:not(.detail) .do { width: 144px; } .detail .bar { gap: 0; padding-right: 0; } #views button { min-width: 44px; height: 44px; } }
 
 /* ---------- the server: the line under the header, and its panel ---------- */
 #server { display: flex; flex: none; align-items: center; gap: 4px 14px; width: calc(100% - 16px); min-height: 28px; margin: 0 8px 4px; padding: 2px 8px; border: 0; border-radius: 8px; background: none; color: var(--soft); font-size: var(--f12); text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; overflow: hidden; }

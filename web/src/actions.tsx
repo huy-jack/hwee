@@ -1,7 +1,7 @@
-import { attempt, call, refreshList, setDone, setPin } from "./api.ts";
+import { attempt, call, refreshList, setPin } from "./api.ts";
 import { store } from "./lib.ts";
-import { canBeDone, get, isDone, isPinned, set, toast, useApp } from "./state.ts";
-import type { Control, Holder, Session } from "./types.ts";
+import { get, isPinned, sawUntil, set, toast, useApp } from "./state.ts";
+import type { Control, Holder, Session, Stops } from "./types.ts";
 import { Choice, confirmDialog } from "./ui.tsx";
 import { hears, notifiesHere, pushPanel } from "./push.tsx";
 
@@ -16,11 +16,6 @@ export const holderSign = (h?: Holder) => (h?.terminal ? "In a terminal" : `In $
 export function PinChoice({ s }: { s: Session }) {
   const on = useApp(() => isPinned(s.id));
   return <Choice sign="pin" label={on ? "Unpin" : "Pin to the top"} fn={() => void setPin(s, !on)} />;
-}
-/** `then` runs when you marked it. */
-export function DoneChoice({ s, then }: { s: Session; then?: () => void }) {
-  const on = useApp(() => isDone(s));
-  return canBeDone(s) && <Choice sign={on ? "inbox" : "check"} label={on ? "Back to the list" : "Done"} note={on ? undefined : "Goes to the end of the list. It comes back when something new happens"} fn={() => { void setDone(s, !on); if (!on) then?.(); }} />;
 }
 /** A terminal session has no such notice: only its terminal knows when Claude finishes. */
 export function TellChoice({ s }: { s: Session }) {
@@ -48,16 +43,35 @@ export function takeOver(s: Session, button: HTMLButtonElement | null = null) {
   if (h) confirmDialog(`Take over from ${appOf(h)}?`, `It closes there, and the same conversation opens here. ${losses(s, h)}`, "Take over", go);
   else confirmDialog("Take over this session?", s.status === "busy" ? "Claude is working now. Taking over stops that work, then opens the conversation here." : "It stops in the background and opens here with the same conversation.", "Take over", go);
 }
+const ended = (text: string, id: string) => toast(`${text} It is ${isPinned(id) ? "still pinned at the top" : "under Earlier"}.`);
 /** Closes it in the other program only. When it is open here too, it stays open here. */
 export function endThere(s: There, h: Holder) {
   confirmDialog(`Close it in ${appOf(h)}?`, s.also ? `The conversation stays open here. Text that you typed there and did not send is lost.` : `"${s.title}" closes there. The conversation is saved, and you can continue it from Earlier. ${losses(s, h)}`, "Close it there",
-    () => attempt(null, async () => { try { await call(`/api/sessions/${s.id}/end`, { profile: s.profile, pid: h.pid }); toast(s.also ? `Closed in ${appOf(h)}.` : "Closed. It is under Earlier."); } finally { await refreshList(); } }));
+    () => attempt(null, async () => { try { await call(`/api/sessions/${s.id}/end`, { profile: s.profile, pid: h.pid }); if (s.also) toast(`Closed in ${appOf(h)}.`); else ended("Closed.", s.id); } finally { await refreshList(); } }));
 }
 /** Open in a program that this page can close. */
 export const canEnd = (s: Session) => s.control === "full" || s.control === "background" || Boolean(s.held);
+
+/** What you lose, for the question before it closes. */
+function lost({ status, work }: Stops): string {
+  const runs = work.length === 1 ? `"${work[0]}" still runs, and it stops.` : work.length ? `${work.length} tasks still run in the background, and they stop.` : "";
+  return [status === "busy" ? "Claude is working now, and that work stops." : status === "needs-you" ? "Claude waits for your answer." : "", runs].filter(Boolean).join(" ") || "Claude stops.";
+}
+/** One where nothing runs closes at once: your next message opens it again. Else it asks first. */
+export async function closeSession(s: Pick<Session, "id" | "title" | "status" | "answeredAt">) {
+  const close = async (path: string) => { const r = await call<{ closed?: boolean; stops?: Stops }>(`/api/sessions/${s.id}/${path}`, {}); if (r.closed !== false) { sawUntil(s.id, s.answeredAt); ended("Closed.", s.id); } return r; };
+  const ask = (stops: Stops) => confirmDialog(`Close "${s.title}"?`, `${lost(stops)} The conversation is saved. Your next message opens it again.`, "Close session", () => attempt(null, async () => { try { await close("close"); } finally { await refreshList(); } }));
+  if (s.status !== "idle") return ask({ status: s.status, work: [] });
+  await attempt(null, async () => {
+    try { const { stops } = await close("closeidle"); if (stops) ask(stops); } catch (e) {
+      if ((e as { status?: number }).status !== 404) throw e;
+      ask({ status: s.status, work: [] }); // the session service is from before 1.27, and goes on through an update: it cannot look first
+    } finally { await refreshList(); }
+  });
+}
 export function endSession(s: Session) {
   if (s.control === "view") { if (s.held) endThere(s, s.held); return; }
-  const background = s.control === "background";
-  confirmDialog(`${background ? "Stop" : "Close"} "${s.title}"?`, `${s.status === "busy" ? "Claude is working now, and that work stops." : "Claude stops."} The conversation is saved. You can continue it from Earlier.`, background ? "Stop session" : "Close session",
-    () => attempt(null, async () => { try { await call(`/api/sessions/${s.id}/${background ? "stop" : "close"}`, { profile: s.profile }); toast(background ? "Stopped. It is under Earlier." : "Closed. It is under Earlier."); } finally { await refreshList(); } }));
+  if (s.control !== "background") return void closeSession(s);
+  confirmDialog(`Stop "${s.title}"?`, `${s.status === "busy" ? "Claude is working now, and that work stops." : "Claude stops."} The conversation is saved. You can continue it from Earlier.`, "Stop session",
+    () => attempt(null, async () => { try { await call(`/api/sessions/${s.id}/stop`, { profile: s.profile }); ended("Stopped.", s.id); } finally { await refreshList(); } }));
 }

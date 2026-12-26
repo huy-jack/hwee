@@ -33,7 +33,7 @@ export type View = {
 export type Past = { before: string; head: Item[] };
 type Shown = { key: number; body: ReactNode };
 export type State = {
-  /** "" until the first answer of the server. */ profile: Profile; profiles: ShownProfile[]; sessions: Session[]; pins: string[]; /** You are done with these. */ done: string[]; /** By the id from before a /clear. */ cleared: Record<string, Cleared>; tells: string[]; listErrors: string[]; listLoaded: boolean; settings: Settings;
+  /** "" until the first answer of the server. */ profile: Profile; profiles: ShownProfile[]; sessions: Session[]; pins: string[]; /** By the id from before a /clear. */ cleared: Record<string, Cleared>; tells: string[]; listErrors: string[]; listLoaded: boolean; settings: Settings;
   /** When this device last read each session. */ seen: Record<string, number>;
   /** The row chosen with the arrow keys. */ picked: string;
   search: string; searchOpen: boolean;
@@ -53,7 +53,7 @@ const NO_START: StartWith = { folder: "", model: "", effort: "", mode: "", workt
 let seen = {};
 try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
-  profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], done: [], cleared: {}, tells: [], listErrors: [], listLoaded: false,
+  profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], cleared: {}, tells: [], listErrors: [], listLoaded: false,
   settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", updates: "tell" },
   seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, toast: { text: "", shown: false }, speaking: null, saved: {}, installed: true, health: null, update: null, measures: true, limits: true,
 };
@@ -101,10 +101,6 @@ export function sawUntil(id: string, at: number) {
   store.set("seen", JSON.stringify(seen)); set({ seen });
 }
 export const isPinned = (id: string) => state.pins.includes(id);
-const rests = (s: Session) => s.status === "idle" || s.status === "stopped";
-/** One that Claude works in, or that waits for you, is never done. */
-export const isDone = (s: Session) => rests(s) && state.done.includes(s.id);
-export const canBeDone = rests;
 /** The part of a conversation from before a /clear, as long as the part after it is in the list too and you did not go on in the old one. */
 export function isOldPart(s: Session): boolean {
   const cut = state.cleared[s.id], been = new Set([s.id]);

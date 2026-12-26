@@ -65,6 +65,10 @@ export function dropMoves(upTo: number): void { moves = moves.filter((m) => m.n 
 /** Nothing runs or waits, and nothing happened for so long. */
 export const isUnused = (s: { status: string; work: unknown[]; updatedAt: number }, hours: number, at = Date.now()) => hours > 0 && s.status === "idle" && !s.work.length && at - s.updatedAt >= hours * 3_600_000;
 
+export type Stops = { status: Session["status"]; /** What runs in the background, by name. */ work: string[] };
+/** What ends when this session closes. Null: nothing, so it can close without a question. */
+export const whatStops = (s: { status: Session["status"]; workNow: Work[] }): Stops | null => (s.status === "idle" && !s.workNow.length ? null : { status: s.status, work: s.workNow.map((w) => w.title) });
+
 /** The suggested rules, limited to this session. Settings files are never changed from the dashboard. */
 export function sessionRules(suggestions: PermissionUpdate[] = []): { updates: PermissionUpdate[]; labels: string[] } {
   const updates: PermissionUpdate[] = [];

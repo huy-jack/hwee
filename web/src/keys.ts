@@ -1,5 +1,5 @@
 import { connect } from "./live.ts";
-import { refreshList, setDone } from "./api.ts";
+import { refreshList } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { canEnd, endSession } from "./actions.tsx";
 import { cancelEdit } from "./edit.tsx";
@@ -13,7 +13,7 @@ import { keepCursor } from "./runs.tsx";
 import { answerByKey, canShowKeys, keysPanel } from "./shortcuts.tsx";
 import { toggleSide } from "./side.tsx";
 import { hushSpeech } from "./speak.tsx";
-import { canBeDone, get, isDone, set, toast } from "./state.ts";
+import { get, set, toast } from "./state.ts";
 import { talkDown, talkUp } from "./talk.ts";
 import { toggleTerminal } from "./terminal.tsx";
 
@@ -77,12 +77,8 @@ addEventListener("keydown", (e) => {
   else if (e.key === "x" && e.ctrlKey && !search) {
     done();
     const s = sessions.find((x) => x.id === picked);
+    if (e.repeat) return; // the next row is the chosen one then
     if (s && canEnd(s)) endSession(s); else toast(s?.control === "view" ? "Close this one in its own program." : "This session is already stopped.");
-  } else if (e.key === "d" && e.ctrlKey && !search) {
-    done();
-    const s = sessions.find((x) => x.id === picked);
-    if (!s || e.repeat) return;
-    if (canBeDone(s)) void setDone(s, !isDone(s)); else toast(s.status === "busy" ? "Claude still works in this one." : "This one waits for you.");
   } else if (e.ctrlKey || at.closest("#list button")) return; // a button does its own work
   else if (e.key === "Enter" || (e.key === "ArrowRight" && !search)) { done(); $("a", nodes[now])!.click(); }
   else if (e.key === " " && !search) { done(); answerOrReply(picked); }
