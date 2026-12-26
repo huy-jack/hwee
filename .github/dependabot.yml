@@ -1,0 +1,9 @@
+# GitHub tells the owner when a package that Hwee ships with has a known hole, and proposes the update.
+# The limit of 0 turns off the other kind of proposal, for every new version: the versions here are fixed on purpose.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: daily
+    open-pull-requests-limit: 0

@@ -108,6 +108,8 @@ async function main(): Promise<void> {
       at("config", "hwee.privatewords", setting("hwee.privatewords"));
       if (at("rev-parse", "HEAD") !== commit) throw new Stop("The clone has another commit.");
       await step("packages", clone, "npm", "ci");
+      // Only what a user gets. A known serious hole in one of those stops the release: an update of that package comes first.
+      await step("known holes", clone, "npm", "audit", "--omit=dev", "--audit-level=high");
       await together(step("types", clone, "npm", "run", "check"), step("tests", clone, "npm", "test"));
       const page = (size: string) => step(`page, ${size}`, clone, process.execPath, "page-check/run.ts", "--new", `--size=${size}`, `--out=${join(temp, size)}`);
       await together(page("desktop"), page("phone"));
