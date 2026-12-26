@@ -22,6 +22,9 @@ const way: Way = !BUILD ? "source" : LINUX && process.env.DASHBOARD_SPLIT === "1
 /** Newer than this one. */
 function newer(): Release | null { const r = way === "source" ? null : foundRelease(); return r && isHigher(r.version, BUILD!.version) ? r : null; }
 
+/** The version that is newer than this one, or "". A skipped one counts, and so does one from before the looking was turned off: a page on the internet must know. */
+export const newerVersion = (): string => newer()?.version ?? "";
+
 /** Looks at GitHub. Nothing about you goes with it. */
 export async function look(): Promise<void> {
   if (way === "source") return;

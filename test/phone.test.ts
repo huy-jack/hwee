@@ -86,7 +86,7 @@ test("hwee phone from nothing: it logs in, asks for the name, and makes the priv
 
 test("hwee phone changes nothing after a no", async () => {
   fake.put(status()); let r = await phone({ answers: [[/name fine/, "no"]] }); assert.deepEqual(r.ran, []); assert.match(r.error, /Nothing was changed\. Choose another name/);
-  r = await phone({ want: "public" }); assert.deepEqual(r.ran, [], "for the internet, Enter is a no"); assert.match(r.error, /Nothing was changed/);
+  r = await phone({ want: "public" }); assert.deepEqual(r.ran, [], "for the internet, Enter is a no"); assert.match(r.error, /Nothing was changed/); assert.match(r.text, /more risk: a mistake in Hwee is then open to everybody\. Keep Hwee up to date\.\n {2}The private address is the one we recommend\.$/, "the risk is the last thing before the question");
   fake.put(status(), serving(5197, true)); r = await phone({ want: "private", answers: [[/private/, "no"]] }); assert.deepEqual(r.ran, []); assert.match(r.error, /Nothing was changed/);
   fake.put(status(), { TCP: { 443: { TCPForward: "127.0.0.1:5197" } }, AllowFunnel: { [`${NAME}:443`]: true } }); r = await phone({}); assert.deepEqual(r.ran, []); assert.match(r.error, /it takes no password/);
 });

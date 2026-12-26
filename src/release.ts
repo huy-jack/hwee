@@ -44,3 +44,12 @@ export function openRelease(text: string, keys: readonly string[] = KEYS): Relea
   if (!fits(r.version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/) || !fits(r.sha256, /^[0-9a-f]{64}$/) || !fits(r.part, /^[0-9a-f]{12}$/) || !fits(r.unit, /^[0-9a-f]{12}$/) || !Number.isInteger(r.size) || r.size < 1 || !Number.isInteger(r.node) || !fits(r.date, /^\d{4}-\d\d-\d\dT/) || Number.isNaN(Date.parse(r.date)) || typeof r.notes !== "string") throw new Error("The information about the new version is not complete.");
   return { version: r.version, date: r.date, size: r.size, sha256: r.sha256, node: r.node, notes: r.notes, part: r.part, unit: r.unit };
 }
+
+/** What `hwee doctor` says about new versions while the page is on the internet. `runs` is the version that is live, `newest` the newest one that Hwee knows, or "". */
+export function publicUpdates(runs: string, newest: string, mode: "off" | "tell" | "auto"): { good: string; warn: string[] } {
+  const warn: string[] = [];
+  if (runs && newest && isHigher(newest, runs)) warn.push(`Hwee ${newest} is out, and this page is on the internet. A mistake that the new version fixes is open to everybody. Update in Settings, Updates`);
+  if (mode === "off") warn.push("Hwee does not look for new versions, and this page is on the internet. In Settings, Updates, choose Tell me or Automatic");
+  if (mode === "tell") warn.push("New versions wait for you, and this page is on the internet. With Automatic in Settings, Updates, Hwee updates by itself when the version is 3 days old, no session works, and no open session has to restart");
+  return { good: mode === "auto" ? "Hwee updates by itself when the version is 3 days old, no session works, and no open session has to restart. Else it tells you" : "", warn };
+}

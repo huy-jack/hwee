@@ -17,7 +17,7 @@ import { clearWork, foundRelease, HOMEDIR, isAlive, lastJob, prepare, renewComma
 import { FILE, foundDirs, NORMAL_DIR, profileIds, profiles } from "./src/profile.ts";
 import { setUpPhone } from "./src/phone.ts";
 import { checkProfile, loginCommand, saveProfile } from "./src/profiles.ts";
-import { isHigher, urlOf as releaseUrl } from "./src/release.ts";
+import { isHigher, publicUpdates, urlOf as releaseUrl } from "./src/release.ts";
 import { claudeBin } from "./src/sessions.ts";
 import { settings } from "./src/settings.ts";
 import { LINK, socketAt } from "./src/socket.ts";
@@ -137,6 +137,8 @@ async function doctor(): Promise<boolean> {
   const systemd = hasSystemd(), w = saved(), tail = await askTailscale(w.port, { fresh: true, wait: 20_000 }), funnel = funnelOf(tail.config, w.port), keys = readState<{ keys: unknown[] }>("passkeys.json", { keys: [] }).keys.length;
   check(funnel !== "raw", funnel === "web" ? `Tailscale Funnel puts the page on the internet. Only a passkey logs in there: you have ${keys}` : "The page is not on the internet through Tailscale Funnel", `Tailscale Funnel sends the port ${w.port} on as plain TCP. Hwee cannot see then that somebody comes from the internet, so it takes no password. Stop it: tailscale funnel reset. Then: tailscale funnel --bg ${urlOf(w)}`);
   if (funnel === "web" && !keys) bad("No passkey yet, so nobody can log in on the public address. Add one in Settings, Security, with Tailscale on");
+  // Warnings only: the doctor still says that all works.
+  if (funnel === "web") { const live = currentVersion(), say = publicUpdates(live ? basename(live) : BUILD?.version ?? "", foundRelease()?.version ?? "", settings().updates); if (say.good) ok(say.good); for (const line of say.warn) bad(line); }
   if (tail.address) {
     ok(`Your other devices open ${tail.address}`);
     const days = tail.ends === null ? Infinity : Math.ceil((tail.ends - Date.now()) / 86_400_000);

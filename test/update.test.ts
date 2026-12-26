@@ -16,11 +16,20 @@ let answer: { status: number; body: Buffer; /** Says more bytes than it sends. *
 const server = createServer((_req, res) => { res.writeHead(answer.status, answer.cut ? { "content-length": answer.body.length + 10 } : {}); res.write(answer.body); if (answer.cut) setTimeout(() => res.destroy(), 20); else res.end(); });
 await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 process.env.HOME = home; process.env.DASHBOARD_RELEASES = `http://127.0.0.1:${(server.address() as { port: number }).port}`; process.env.DASHBOARD_RELEASE_KEY = ours.open;
-const { isHigher, openRelease, unitPrint, urlOf } = await import("../src/release.ts"), { found, foundRelease, isRunning, lastJob, prepare, runNew, saveFound, saveJob, usedBy, wasBad, WORK } = await import("../src/job.ts"), { isTime, startUpdate, updateNow } = await import("../src/update.ts"), { change, settings } = await import("../src/settings.ts");
+const { isHigher, openRelease, publicUpdates, unitPrint, urlOf } = await import("../src/release.ts"), { found, foundRelease, isRunning, lastJob, prepare, runNew, saveFound, saveJob, usedBy, wasBad, WORK } = await import("../src/job.ts"), { isTime, startUpdate, updateNow } = await import("../src/update.ts"), { change, settings } = await import("../src/settings.ts");
 after(() => { server.close(); server.closeAllConnections(); rmSync(home, { recursive: true, force: true }); });
 
 const good = { version: "1.3.0", date: "2026-12-20T09:00:00Z", size: FILE.length, sha256: sha(FILE), node: 24, notes: "- New", part: "0123456789ab", unit: "ba9876543210" };
 const signed = (r: object, secret: KeyObject = ours.secret) => { const text = JSON.stringify(r); return JSON.stringify({ signed: text, signature: sign(null, Buffer.from(text), secret).toString("base64") }); };
+
+test("the doctor of a page on the internet: an old version and updates that wait are warnings", () => {
+  assert.deepEqual(publicUpdates("1.3.0", "1.3.0", "auto"), { good: "Hwee updates by itself when the version is 3 days old, no session works, and no open session has to restart. Else it tells you", warn: [] });
+  assert.deepEqual(publicUpdates("1.3.0", "", "auto").warn, [], "nothing known is no warning");
+  const old = publicUpdates("1.2.9", "1.3.0", "auto"); assert.equal(old.warn.length, 1); assert.match(old.warn[0], /^Hwee 1\.3\.0 is out, and this page is on the internet/);
+  assert.deepEqual(publicUpdates("1.3.0", "1.2.9", "auto").warn, [], "an older answer is not news");
+  const tell = publicUpdates("1.3.0", "1.3.0", "tell"); assert.equal(tell.good, ""); assert.match(tell.warn[0], /^New versions wait for you/);
+  const off = publicUpdates("1.2.9", "1.3.0", "off"); assert.equal(off.warn.length, 2); assert.match(off.warn[1], /^Hwee does not look for new versions/);
+});
 
 test("versions are in the order of semver, also the ones before a release", () => {
   const order = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.2.9", "1.2.10", "1.3.0-local.1", "1.3.0", "2.0.0"];

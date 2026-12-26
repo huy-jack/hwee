@@ -91,7 +91,7 @@ export async function setUpPhone(port: number, target: string, want: Want, io: I
     const to: Want = want || (t.way === "off" ? "private" : t.way);
     if (to === t.way) { ok(to === "public" ? "The public address is on. To make it private: hwee phone --private" : "The private address is on. Only your own devices can open it"); return works(t); }
     if (to === "public") {
-      say("\n  With a public address your phone needs no app. Everybody on the internet can open the login page.\n  The password does not work there. Only a passkey does: your face, your finger or the PIN of your device.");
+      say("\n  With a public address your phone needs no app. Everybody on the internet can open the login page.\n  The password does not work there. Only a passkey does: your face, your finger or the PIN of your device.\n  It is the way with more risk: a mistake in Hwee is then open to everybody. Keep Hwee up to date.\n  The private address is the one we recommend.");
       if (!(await yes("  Turn the public address on?", false))) throw stop("Nothing was changed. For an address that only your own devices can open, run: hwee phone");
     } else if (t.way === "public") {
       say("\n  Then only devices with Tailscale can open Hwee. A phone without the Tailscale app cannot.");

@@ -14,7 +14,7 @@ import { Command, CopyButton, ErrorLine, Soft, useMedia } from "./ui.tsx";
 type Tailscale = { app: "linux" | "windows" | "mac"; state: "none" | "silent" | "login" | "approve" | "stopped" | "on"; account: string; network: string; name: string; way: "off" | "private" | "public" | "raw"; address: string; ends: number | null; soon: boolean; peers: { id: string; name: string; os: string }[] };
 type Device = { id: string; name: string; here: boolean; passkey: boolean; hears: boolean; seen: number };
 type Phone = {
-  tailscale: Tailscale; /** If the computer itself can open the address. Null: not looked yet. */ tried: { ok: boolean | null; at: number }; /** This page came over the open internet. */ open: boolean; /** The clock of the server. */ now: number; /** How many passkeys there are. */ keys: number;
+  tailscale: Tailscale; /** If the computer itself can open the address. Null: not looked yet. */ tried: { ok: boolean | null; at: number }; /** This page came over the open internet. */ open: boolean; /** The clock of the server. */ now: number; /** How many passkeys there are. */ keys: number; /** A version of Hwee that is newer than this one, or "". One that you skipped counts too. */ newer: string;
   link: { made: number; left: number } | null; /** The last device that used a code. */ came: { name: string; at: number; /** Opened from the Home Screen. */ app: boolean; /** The login that gets notifications, or "". */ hears: string } | null;
   devices: Device[];
 };
@@ -54,10 +54,10 @@ function Guide({ now, load, close }: { now: Phone; load: () => Promise<void>; /*
 }
 const Head = ({ title, children }: { title: string; children: ReactNode }) => <><h3 className="headline">{title}</h3><Soft>{children}</Soft></>;
 function Choose({ pick, back }: { pick: (open: boolean) => void; back?: () => void }) {
-  return <><Head title="Who can open the login page?">You can change this later. In both ways, nobody gets in without your password or a passkey.</Head>
+  return <><Head title="Who can open the login page?">You can change this later. Are you not sure? Take the first one.</Head>
     <div className="ways">
-      <button type="button" onClick={() => pick(false)}><b><Icon name="lock" />Only my devices</b><em>Safest</em><span>You install the Tailscale app on your phone. It is free for personal use. Nobody else can open the login page.</span><small>Two scans. The app must be on when you use Hwee.</small></button>
-      <button type="button" onClick={() => pick(true)}><b><Icon name="web" />Any browser, no app</b><em className="easy">Easiest on the phone</em><span>You install nothing on your phone. You log in with your face, your finger or your PIN.</span><small>One scan. Everybody on the internet can open the login page. The password does not work there.</small></button>
+      <button type="button" onClick={() => pick(false)}><b><Icon name="lock" />Only my devices</b><em>Recommended</em><span>You install the Tailscale app on your phone. It is free for personal use. Nobody else can open the login page.</span><small>Two scans. The app must be on when you use Hwee.</small></button>
+      <button type="button" onClick={() => pick(true)}><b><Icon name="web" />Any browser, no app</b><em className="risk">More risk</em><span>You install nothing on your phone. You log in with your face, your finger or your PIN.</span><small>One scan. Everybody on the internet can open the login page, so a mistake in Hwee is open to everybody. Keep Hwee up to date. The password does not work there.</small></button>
     </div>
     {back && <div className="actions"><button className="btn" type="button" onClick={back}>Back</button></div>}</>;
 }
@@ -112,17 +112,20 @@ function Done({ came, close, again }: { came: NonNullable<Phone["came"]>; close:
 /* ---------- Settings, Phone and devices ---------- */
 /** One thing at a time, the worst first, each with what to do. */
 function Trouble({ now }: { now: Phone }) {
-  const { app, state, way, soon, ends, address } = now.tailscale;
+  const { app, state, way, soon, ends, address } = now.tailscale, mode = useApp((s) => s.settings.updates);
+  const updates = <div className="actions"><a className="btn" href="#/settings/updates">Open Updates</a></div>;
   const show = (bad: boolean, title: string, text: ReactNode, what: ReactNode) => <section className={bad ? "newer trouble critical" : "newer trouble"}><h4><Icon name="alert" />{title}</h4><p>{text}</p>{what}</section>;
   if (way === "raw") return show(true, "The password is off", "Tailscale Funnel sends the port of Hwee on as plain TCP, so Hwee cannot see who comes from the internet. Until that Funnel is off, nobody can log in with the password. Stop it with this command on the computer. Then run hwee phone.", <Command text={`${app === "linux" ? "sudo " : ""}tailscale funnel reset`} />);
   if (address && state !== "on") return show(true, "Your devices cannot open Hwee now", state === "login" ? "The Tailscale login of the computer ended. Run this command there:" : "Tailscale is off on the computer. Run this command there:", <Command text="hwee phone" />);
+  if (way === "public" && now.newer) return show(true, `Hwee ${now.newer} is out, and this one is on the internet`, "Everybody on the internet can open the login page. A mistake that the new version fixes is open to all of them. Update now, or make the address private until you do.", updates);
   if (soon && ends) return show(false, `In ${days(ends - now.now)} your devices stop opening Hwee`, <>The Tailscale login of the computer ends then. To keep it, open your <a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noreferrer">Tailscale machines</a>, press the three dots beside <b>{now.tailscale.name.split(".")[0]}</b>, and choose <b>Disable key expiry</b>.</>, null);
   if (way === "public" && !now.keys) return show(false, "Nobody can log in at the public address", "Only a passkey works there, and you have none. Add a device to make one.", null);
+  if (way === "public" && mode === "off") return show(false, "Nobody tells you about a new version", "Hwee does not look for new versions, and everybody on the internet can open the login page. In Updates, choose Tell me or Automatic.", updates);
   if (address && now.tried.ok === false) return show(false, "The address does not answer", "The computer cannot open its own address. A new address can need some minutes. Does it stay like this? Then run this command:", <Command text="hwee doctor" />);
   return null;
 }
 export function PhoneSettings() {
-  const [adds, setAdds] = useState(false), [quick, setQuick] = useState(true), [now, error, load] = usePhone(quick ? 2_500 : 20_000);
+  const [adds, setAdds] = useState(false), [quick, setQuick] = useState(true), [now, error, load] = usePhone(quick ? 2_500 : 20_000), mode = useApp((s) => s.settings.updates);
   // Nothing is set up: the steps begin by themselves, and then stay until the end.
   const bare = now !== null && !now.open && now.tailscale.way === "off" && now.devices.length < 2, guided = adds || bare;
   useEffect(() => { if (bare) setAdds(true); }, [bare]);
@@ -138,7 +141,8 @@ export function PhoneSettings() {
       {way === "raw" ? <Row good={false} name="Tailscale Funnel, as plain TCP" note="Everybody on the internet can reach Hwee, so the password is off" /> : address ? <Row good={now.tailscale.state === "on"} name={address.replace("https://", "")} note={way === "public" ? "Everybody on the internet can open the login page. Only a passkey logs in there" : "Only your own devices with Tailscale can open it"} /> : <Row good={null} name="No address yet" note="Only this computer, or a device with SSH, can open Hwee" />}
       {address && now.tried.ok !== null && <Row good={now.tried.ok} name={now.tried.ok ? "The address answers" : "The address does not answer"} note={`The computer looked ${ago(now.tried.at) === "now" ? "just now" : `${ago(now.tried.at)} ago`}`} />}
     </ul>
-    {address && !now.open && <details className="set"><summary>{way === "public" ? "Make it private" : "Open it without an app on the phone"}</summary><small>{way === "public" ? "Then only devices with the Tailscale app can open Hwee. Run this in a terminal on the computer. It asks first." : "Then everybody on the internet can open the login page, and only a passkey logs in there. Run this in a terminal on the computer. It asks first."}</small><Command text={way === "public" ? "hwee phone --private" : "hwee phone --public"} /></details>}
+    {way === "public" && mode === "tell" && !now.newer && <div className="set"><small>With a public address, a new version should not wait for you. In <a href="#/settings/updates">Updates</a>, with Automatic Hwee updates by itself when the version is 3 days old, no session works, and no open session has to restart. Else it tells you here.</small></div>}
+    {address && !now.open && <details className="set"><summary>{way === "public" ? "Make it private" : "Open it without an app on the phone"}</summary><small>{way === "public" ? "Then only devices with the Tailscale app can open Hwee. Run this in a terminal on the computer. It asks first." : "Then everybody on the internet can open the login page, and only a passkey logs in there. A mistake in Hwee is then open to everybody, so keep Hwee up to date. Run this in a terminal on the computer. It asks first."}</small><Command text={way === "public" ? "hwee phone --private" : "hwee phone --public"} /></details>}
     <h3>Your devices</h3>
     <ul className="health">{now.devices.map((d) => <Row key={d.id} good={d.hears || null} name={kindOf(d.name)} note={[d.here && "This device", d.name.split(", ")[1], d.passkey ? "logged in with a passkey" : "logged in with the password", d.hears ? "notifications are on" : isApple(d.name) && !d.name.endsWith(", app") ? "notifications work only in the Home Screen app" : "notifications are off", !d.here && (ago(d.seen) === "now" ? "used now" : `used ${ago(d.seen)} ago`)].filter(Boolean).join(", ")}>
       {d.hears ? <button className="btn" type="button" aria-label={`Send a test to ${d.name}`} onClick={(e) => void sendTest(e.currentTarget, d.id)}>Send a test</button> : d.here && <a className="btn" href="#/settings/notifications">Turn on notifications</a>}</Row>)}</ul>

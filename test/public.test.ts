@@ -304,6 +304,7 @@ test("an invite that is used rings every device, also one with every choice off,
 
 test("a device of your own comes in with one scan, and the page that waits sees it", async () => {
   const home = await login("home"), make = () => send("home", "POST", "/api/phone/new", { body: {}, cookie: home }), look = async () => (await send("home", "GET", "/api/phone", { cookie: home })).data, tokenOf = (r: { data: any }) => r.data.link.split("/#/phone/")[1];
+  assert.equal((await look()).newer, "", "no newer version is known, and the page is told so");
   tailscale.put(null); assert.equal((await make()).status, 409, "no address yet"); tailscale.put(tailscaleSays(), serving(3000)); assert.equal((await make()).status, 409, "the address shows another program");
   // You press the button at http://127.0.0.1, and the link is for the https address.
   tailscale.put(tailscaleSays(), serving(port, true)); const made = await make(); assert.equal(made.status, 200); assert.match(made.data.link, /^https:\/\/box\.example\.ts\.net\/#\/phone\/[0-9a-f]{64}$/);

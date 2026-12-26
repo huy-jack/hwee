@@ -159,8 +159,8 @@ Do you like a page more than a terminal? **Settings, Phone and devices** shows t
 
 | | On the phone | Who can open the login page |
 |---|---|---|
-| **`hwee phone`** | The Tailscale app, turned on | Only your own devices. This is the safest |
-| **`hwee phone --public`** | Nothing to install | Everybody on the internet, but only a passkey logs in |
+| **`hwee phone`** | The Tailscale app, turned on | Only your own devices. **Recommended**: this is the safest |
+| **`hwee phone --public`** | Nothing to install | Everybody on the internet, but only a passkey logs in. More risk |
 | **With SSH** | For a laptop only | Only who can log in with `ssh` |
 
 You can change it at any time: `hwee phone --public` and `hwee phone --private`.
@@ -170,7 +170,11 @@ You can change it at any time: `hwee phone --public` and `hwee phone --private`.
 
 `hwee phone --public` uses [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel). It puts the page on the open internet, at the same `https://` address. The password does not work there. Only a **passkey** does: your face, your finger or the PIN of your device.
 
+> [!WARNING]
+> This is the way with more risk. Everybody on the internet can send a request to Hwee, so a mistake in Hwee, or in a package that it uses, is open to all of them before any login. With the private address, only your own devices can send one. Use the public address only when you need it, and keep Hwee up to date.
+
 - Everybody with a passkey has full access, also a person you invited.
+- Turn on automatic updates: **Settings, Updates**, **Automatic**. Hwee then updates by itself when the version is 3 days old, no session works, and no open session has to restart. Else it only tells you, so this does not replace you: for a version that fixes a hole, update on that page at once. **Settings, Phone and devices** and `hwee doctor` warn you while a newer version is out.
 - On a new device, scan a new code from your computer. Or turn Tailscale on there once and log in with the password.
 - A passkey belongs to one address. After you rename the computer in Tailscale, add your devices again.
 - Before you go back to a version of Hwee older than 1.19.0, make the page private. Those versions take the password from everybody.
@@ -192,7 +196,7 @@ They need no Tailscale and not your password.
 > [!WARNING]
 > Who you invite can run commands on this computer as you. They see all your sessions, use your Claude logins, and can log out your devices and remove your passkeys. Hwee has no accounts, roles or users with fewer rights.
 
-1. Turn the public address on with `hwee phone --public`. Then open the `https://` address with Tailscale on.
+1. Turn the public address on with `hwee phone --public`. Then open the `https://` address with Tailscale on. The address must stay public for as long as that person uses Hwee, with the risk that the part above says.
 2. In **Settings, Security**, press **Invite a person** and type a name.
 3. Let them scan the QR code with the camera of their phone, or send them the link. You see it only once.
 4. They press **Add a passkey**, and then log in with it. Devices with notifications on get one, and the passkey is in your list with the name you typed.

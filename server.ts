@@ -39,7 +39,7 @@ import { readPage, sendFile } from "./src/static.ts";
 import { addComment, chooseTicket, connectTickets, forgetTickets, linksOf, listTickets, lookAgain, lookTicket, setStatus } from "./src/tickets.ts";
 import { findTranscript } from "./src/transcript.ts";
 import { tokenUse } from "./src/tokens.ts";
-import { look, shownUpdate, skip, startUpdate, updateNow, watchUpdates } from "./src/update.ts";
+import { look, newerVersion, shownUpdate, skip, startUpdate, updateNow, watchUpdates } from "./src/update.ts";
 import { whoUses } from "./src/usage.ts";
 import { isSpeakerAwake, speak, wakeSpeaker } from "./src/speak.ts";
 import { LANGS, MAX_SENTENCE, type Lang } from "./src/speaker.ts";
@@ -105,7 +105,7 @@ async function phoneState(me: Login, open: boolean) {
   const now = await askTailscale(PORT), { command: _, config: __, ...tailscale } = now, hears = hearing(), all = logins(), keys = passkeys(), link = shownLink("page"), came = lastCame(), its = came ? all.filter((l) => l.key === came.key) : [];
   return {
     // The app of Windows has names that a Linux in WSL does not know, so a try from here says nothing.
-    tailscale: { ...tailscale, soon: now.ends !== null && now.ends - Date.now() < ENDS_SOON }, tried: now.app === "windows" || now.state !== "on" ? { ok: null, at: 0 } : tryAddress(now.address), open, now: Date.now(), keys: keys.length,
+    tailscale: { ...tailscale, soon: now.ends !== null && now.ends - Date.now() < ENDS_SOON }, tried: now.app === "windows" || now.state !== "on" ? { ok: null, at: 0 } : tryAddress(now.address), open, now: Date.now(), keys: keys.length, newer: newerVersion(),
     link: link && { made: link.made, left: link.left },
     came: came && { name: came.name, at: came.at, app: its.some((l) => isApp(l.name)), hears: its.find((l) => hears.has(l.id))?.id ?? "" },
     devices: all.map((l) => ({ id: l.id, name: l.name, here: l.id === me.id, passkey: keys.some((k) => k.id === l.key), hears: hears.has(l.id), seen: l.seen })),
