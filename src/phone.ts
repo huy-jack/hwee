@@ -86,7 +86,7 @@ export async function setUpPhone(port: number, target: string, want: Want, io: I
   }
 
   async function address(t: Found): Promise<Found> {
-    if (t.way === "raw") throw stop(`Tailscale Funnel sends the port ${port} on as plain TCP. Hwee cannot see then that somebody comes from the internet, so they can try your password. Stop it with "${t.app === "linux" ? "sudo " : ""}tailscale funnel reset", then run hwee phone again.`);
+    if (t.way === "raw") throw stop(`Tailscale Funnel sends the port ${port} on as plain TCP. Hwee cannot see then that somebody comes from the internet, so it takes no password. Stop it with "${t.app === "linux" ? "sudo " : ""}tailscale funnel reset", then run hwee phone again.`);
     // Without a wish, what is there stays. Going private closes the door for a phone that has only a passkey.
     const to: Want = want || (t.way === "off" ? "private" : t.way);
     if (to === t.way) { ok(to === "public" ? "The public address is on. To make it private: hwee phone --private" : "The private address is on. Only your own devices can open it"); return works(t); }

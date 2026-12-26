@@ -232,7 +232,7 @@ They need no Tailscale and not your password.
 <details>
 <summary><b>With a proxy and a name of your own</b></summary>
 
-Hwee answers only under names that a page of another site cannot take: an address of numbers, `localhost`, a name without a dot, and names that end in `.ts.net`, `.local`, `.lan`, `.internal` or `.home.arpa`. Under every other name it says that it does not know the address. Is the name yours? Write it as one line in the file `~/.config/hwee/hosts`. An older setup has `~/.config/claude-dashboard/hosts`: the page that refuses shows the right path. It works at once, without a restart.
+Hwee answers only under names that a page of another site cannot take: an address of numbers, `localhost`, a name without a dot, and names that end in `.ts.net`, `.local`, `.lan`, `.home`, `.corp`, `.internal` or `.home.arpa`. Under every other name it says that it does not know the address. Is the name yours? Write it as one line in the file `~/.config/hwee/hosts`. An older setup has `~/.config/claude-dashboard/hosts`: the page that refuses shows the right path. It works at once, without a restart.
 </details>
 
 <details>

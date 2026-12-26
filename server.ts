@@ -325,6 +325,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
   }
   if (!req.headers["content-type"]?.startsWith("application/json")) throw new HttpError(415, "Send JSON.");
   const body = await readBody(req);
+  if (Object.hasOwn(NOT_PUBLIC, url.pathname)) await refuseHidden(NOT_PUBLIC[url.pathname]);
 
   switch (url.pathname) {
     case "/api/settings": {
@@ -491,13 +492,11 @@ const server = createServer({ connectionsCheckingInterval: 5_000 }, async (req, 
     if (req.method === "POST" && req.headers.origin && !isOwn(req.headers.origin, req.headers.host)) throw new HttpError(403, "Wrong origin.");
     const open = isPublic(req.headers), at = `${req.method} ${url.pathname}`;
     // Before the password is read and before a wrong try counts: a stranger must not be able to stop your own login.
-    if (req.method === "POST" && Object.hasOwn(NOT_PUBLIC, url.pathname)) {
-      if (open) throw new HttpError(403, `This is the public address. Turn on Tailscale on this device to ${NOT_PUBLIC[url.pathname]}.`);
-      await refuseHidden(NOT_PUBLIC[url.pathname]);
-    }
+    if (open && req.method === "POST" && Object.hasOwn(NOT_PUBLIC, url.pathname)) throw new HttpError(403, `This is the public address. Turn on Tailscale on this device to ${NOT_PUBLIC[url.pathname]}.`);
     if (at === "GET /api/login") return json(res, 200, { password: !open, passkey: hasPasskey(siteOf(req.headers)) });
     if (at === "POST /api/login") {
-      const body = await readBody(req);
+      const body = await readBody(req); // first, so the time limit above sees a whole request while Tailscale is asked
+      await refuseHidden(NOT_PUBLIC[url.pathname]);
       checkPassword(req, body?.password);
       logIn(req, res);
       return json(res, 200, {});

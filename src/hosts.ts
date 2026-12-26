@@ -11,7 +11,7 @@ import { DIR } from "./paths.ts";
  */
 
 /** Names that nobody outside can get: they are not in the public DNS, or only Tailscale gives them out. */
-const ENDINGS = ["localhost", "local", "lan", "internal", "home.arpa", "ts.net", "beta.tailscale.net"];
+const ENDINGS = ["localhost", "local", "lan", "home", "corp", "internal", "home.arpa", "ts.net", "beta.tailscale.net"];
 /** Your own names go here, one in each line: the address of a proxy of your own, for example. */
 export const FILE = "hosts";
 

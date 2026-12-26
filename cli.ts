@@ -135,7 +135,7 @@ async function doctor(): Promise<boolean> {
   if (bin) for (const p of profiles()) { const r = await checkProfile(p.id); check(r.ok, `Profile ${p.name}: ${r.text}`, `Profile ${p.name}: ${r.text}${p.keys ? "" : ` Run this in a terminal: ${loginCommand(p)}`}`); }
   check(existsSync(PASSWORD), "A password is set", "No password yet: run hwee password");
   const systemd = hasSystemd(), w = saved(), tail = await askTailscale(w.port, { fresh: true, wait: 20_000 }), funnel = funnelOf(tail.config, w.port), keys = readState<{ keys: unknown[] }>("passkeys.json", { keys: [] }).keys.length;
-  check(funnel !== "raw", funnel === "web" ? `Tailscale Funnel puts the page on the internet. Only a passkey logs in there: you have ${keys}` : "The page is not on the internet through Tailscale Funnel", `Tailscale Funnel sends the port ${w.port} on as plain TCP. Hwee cannot see then that somebody comes from the internet, so they can try your password. Stop it: tailscale funnel reset. Then: tailscale funnel --bg ${urlOf(w)}`);
+  check(funnel !== "raw", funnel === "web" ? `Tailscale Funnel puts the page on the internet. Only a passkey logs in there: you have ${keys}` : "The page is not on the internet through Tailscale Funnel", `Tailscale Funnel sends the port ${w.port} on as plain TCP. Hwee cannot see then that somebody comes from the internet, so it takes no password. Stop it: tailscale funnel reset. Then: tailscale funnel --bg ${urlOf(w)}`);
   if (funnel === "web" && !keys) bad("No passkey yet, so nobody can log in on the public address. Add one in Settings, Security, with Tailscale on");
   if (tail.address) {
     ok(`Your other devices open ${tail.address}`);

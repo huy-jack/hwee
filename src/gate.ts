@@ -39,7 +39,7 @@ export const isHttps = (headers: IncomingHttpHeaders): boolean => headers["x-for
 export type Serve = { TCP?: Record<string, { HTTPS?: boolean; TCPForward?: string }>; Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }>; AllowFunnel?: Record<string, boolean>; Foreground?: Record<string, Serve> };
 /**
  * If the open internet can come to this port. "raw": Funnel sends the bytes on without a look at them, so a
- * request has no mark and the password would work from the internet.
+ * request has no mark and a stranger looks like you at home. The server takes no password while it sees one.
  */
 export function funnelOf(config: Serve, port: number): "off" | "web" | "raw" {
   const here = (to = "") => new RegExp(`(^|:)${port}(/|$)`).test(to);
