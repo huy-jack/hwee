@@ -1,7 +1,7 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -15,7 +15,9 @@ import { toMcpServer } from "../src/live.ts";
 import { hashPassword, isPassword, TryLimit } from "../src/login.ts";
 import { sessionRules, whatStops, workStep, type Work, listAsk } from "../src/live.ts";
 import { nearLimit, news, parseDevice, wants, type Known } from "../src/push.ts";
+import { chosenFor, rememberChosen, typedEffort } from "../src/chosen.ts";
 import { isLoop } from "../src/reopen.ts";
+import { DIR } from "../src/state.ts";
 import type { Session } from "../src/sessions.ts";
 import { earlierPrompts, fileName, pasted, rankFiles, searchConversation } from "../src/extras.ts";
 import { findImage, imagesBeside, searchAll } from "../src/extras.ts";
@@ -587,4 +589,18 @@ test("a program is closed only when it is still the one that has the session ope
     assert.equal(await isOver(child.pid!), false, "a process that Claude Code did not write down goes on");
     assert.equal(await isOver(child.pid!, "1"), true, "the same number with another start is another process");
   } finally { child.kill(); }
+});
+
+test("a session keeps the model and effort that you chose after it closes", () => {
+  const DAY = 86_400_000;
+  assert.deepEqual([chosenFor("m1"), chosenFor("constructor")], [{}, {}]);
+  rememberChosen("m0", { model: "opus" }, Date.now() - 61 * DAY); rememberChosen("m1", { model: "sonnet", effort: "low" });
+  assert.deepEqual([chosenFor("m0"), chosenFor("m1")], [{}, { model: "sonnet", effort: "low" }]);
+  rememberChosen("m1", { effort: "high" }); rememberChosen("m1", {}); rememberChosen("m2", chosenFor("m1"));
+  assert.deepEqual([chosenFor("m1"), chosenFor("m2")], [{ model: "sonnet", effort: "high" }, { model: "sonnet", effort: "high" }]);
+  rememberChosen("m1", { model: "default" }); assert.deepEqual(chosenFor("m1"), { effort: "high" }, "the default is no model to start with");
+  rememberChosen("m2", { effort: "" }); assert.deepEqual(chosenFor("m2"), { model: "sonnet" });
+  assert.deepEqual(["/effort high", "/effort auto ", "/effort huge", "/effort", "say /effort high"].map(typedEffort), ["high", "", null, null, null]);
+  const file = readdirSync(DIR).find((f) => /^chosen-\d+\.json$/.test(f))!;
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(DIR, file), "utf8")).of).sort(), ["m1", "m2"]);
 });

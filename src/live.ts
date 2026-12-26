@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerStatus, type ModelInfo, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import { BROWSER_TOOL, Hold } from "./hold.ts";
+import { chosenFor, rememberChosen, typedEffort } from "./chosen.ts";
 import { freshName, knownBrowser, ownServers, PROFILES, rememberBrowser, STARTED } from "./own.ts";
 import { endedText, groupState, start } from "./contain.ts";
 import { EFFORTS, type Mode } from "./modes.ts";
@@ -270,6 +271,7 @@ export class LiveSession {
       },
     });
     live.set(this.id, this);
+    rememberChosen(this.id, o);
     this.#own = this.#ownProfile();
     void this.#read();
     void this.#readTodos();
@@ -526,12 +528,25 @@ export class LiveSession {
   async setModel(model: string): Promise<void> {
     await this.#query.setModel(model);
     this.model = model;
+    rememberChosen(this.id, { model });
     this.#emitStatus();
     void this.#readMeter();
   }
   async setEffort(effort: EffortLevel): Promise<void> {
     await this.#query.applyFlagSettings({ effortLevel: effort });
     this.effort = effort;
+    rememberChosen(this.id, { effort });
+    this.#emitStatus();
+  }
+  /** You can also type "/model" or "/effort", as in the terminal. Claude Code then says what it uses now. The SDK has this call, but not in its types. */
+  async #readTyped(uuid: string): Promise<void> {
+    const said = this.items.findLast((i) => i.kind === "user" && i.uuid === uuid), text = said?.kind === "user" ? said.text : "", effort = typedEffort(text);
+    if (effort === null && !/^\/model\s+\S/.test(text)) return;
+    const before = this.init?.model, { applied } = await inTime((this.#query as Query & { getSettings(): Promise<{ applied: { model: string; effort: string | null } }> }).getSettings());
+    if (effort !== null) this.effort = effort && (EFFORTS.find((e) => e === applied.effort) ?? effort);
+    else if (applied.model === before) return; // no such model, or the same one
+    else this.model = (await this.#query.supportedModels()).find((m) => m.resolvedModel === applied.model && m.value !== "default")?.value ?? applied.model;
+    rememberChosen(this.id, effort === null ? { model: this.model } : { effort: EFFORTS.find((e) => e === this.effort) ?? "" });
     this.#emitStatus();
   }
   /** `restart`: the dashboard stops, and opens this session again. */
@@ -595,6 +610,7 @@ export class LiveSession {
           if ("isReplay" in m) this.#over = false;
           if ("isReplay" in m && m.uuid && this.#queued.delete(m.uuid)) {
             this.#delivered(m.uuid);
+            void this.#readTyped(m.uuid).catch((e) => console.error(`The model of a session was not read: ${(e as Error).message}`));
           }
           const results = toItems(m).filter((i) => i.kind === "result");
           results.forEach((i) => this.#push(i));
@@ -645,8 +661,9 @@ export class LiveSession {
   #move(id: string): void {
     live.delete(this.id);
     moves.push({ n: ++moved, from: this.id, to: id });
-    const browser = knownBrowser(this.id);
+    const browser = knownBrowser(this.id), chosen = chosenFor(this.id);
     this.id = id;
+    rememberChosen(id, chosen);
     if (browser?.name === this.browser) rememberBrowser(id, this.browser, browser.open);
     live.set(id, this);
     this.items = [{ kind: "note", text: "New conversation. The earlier one is saved in the list." }];
