@@ -364,6 +364,8 @@ test("over HTTPS the browser is told to stay there, and over plain HTTP it is no
 
 test("a sender without a login who holds the line open is cut after 10 seconds", { timeout: 40_000 }, async () => {
   const start = Date.now(), took = (answer: Promise<string>) => answer.then((text) => ({ text, after: Date.now() - start }));
+  // Senders who go away early, or send far too much: the server must still be there when their time is over.
+  for (const gone of [`{"token":"${"a".repeat(700_000)}"}`, "{"]) { const s = connect(port, "127.0.0.1", () => { s.write(`POST /api/phone/ask HTTP/1.1\r\n${lines("funnel").join("\r\n")}\r\ncontent-type: application/json\r\ncontent-length: 800000\r\n\r\n${gone}`); if (gone === "{") s.destroy(); }); s.on("error", () => {}).resume(); }
   const [body, head, mine] = await Promise.all([
     took(raw(["POST /api/phone/ask HTTP/1.1", ...lines("funnel"), "content-type: application/json", "content-length: 100"], "{")),
     took(raw(["GET /api/login HTTP/1.1", ...lines("funnel"), "connection: close"])),
@@ -372,6 +374,7 @@ test("a sender without a login who holds the line open is cut after 10 seconds",
   assert.ok(body.after > 9_000 && body.after < 14_000, `a body that never ends: cut after ${body.after} ms`); assert.doesNotMatch(body.text, /set-cookie/i);
   assert.match(head.text, /^HTTP\/1.1 200 /, "a whole request is answered as always");
   assert.equal(mine, "still open", "a device that is logged in can send as slowly as its network is");
+  assert.equal((await send("funnel", "GET", "/api/login")).status, 200, "and the server lives");
 });
 
 test("headers that never end are cut too", { timeout: 40_000 }, async () => {

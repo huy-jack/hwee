@@ -474,8 +474,9 @@ const server = createServer({ connectionsCheckingInterval: 5_000 }, async (req, 
   res.setHeader("referrer-policy", "no-referrer");
   if (isHttps(req.headers)) res.setHeader("strict-transport-security", `max-age=${HTTPS_ONLY}`);
   if (!whoIs(req.headers)) {
-    const late = setTimeout(() => { if (!req.complete) req.socket.destroy(); }, SOON);
-    res.on("close", () => { if (req.complete) clearTimeout(late); });
+    // The line itself is kept here: a request that ended early has none any more.
+    const line = req.socket, late = setTimeout(() => { if (!req.complete && !line.destroyed) line.destroy(); }, SOON);
+    res.on("close", () => { if (req.complete || line.destroyed) clearTimeout(late); });
   }
   try {
     if (!URL.canParse(req.url ?? "/", "http://dashboard")) throw new HttpError(400, "Bad address.");
