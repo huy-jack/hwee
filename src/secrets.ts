@@ -24,9 +24,12 @@ const FETCHED = "([^/]+/)+tool-results/.*\\.(png|jpe?g|gif|webp|mp4|m4v|mov|webm
  */
 const CLAUDE_KEEPS = `(settings(\\.local)?\\.json$|history\\.jsonl$|(file-history|shell-snapshots|session-env|paste-cache|ide|debug)/|projects/(?![^/]+/memory/|${FETCHED}))`;
 const IN_CLAUDE = new RegExp(`^${CLAUDE_KEEPS}`, "i");
+/** The same in a folder of Codex: its settings with their copies, what you typed, its databases, and the saved conversations. Pictures that it made stay open. */
+const CODEX_KEEPS = "((config\\.toml|hooks\\.json)[^/]*$|(history|session_index)\\.jsonl$|([^/]+/)*[^/]*\\.sqlite[^/]*$|(sessions|archived_sessions|shell_snapshots|browser-profiles|backups|debug|log)/)";
+const IN_CODEX = new RegExp(`^${CODEX_KEEPS}`, "i");
 const FOLDERS = [
   /^\/(proc|sys)\//, /(^|\/)\.ssh\/(?!.*\.pub$)/, /(^|\/)(\.gnupg|\.aws|\.kube|\.docker|\.config\/(gcloud|gh|hwee|claude-dashboard))\//,
-  new RegExp(`(^|/)\\.claude(-[\\w-]+)?/${CLAUDE_KEEPS}`),
+  new RegExp(`(^|/)\\.claude(-[\\w-]+)?/${CLAUDE_KEEPS}`), new RegExp(`(^|/)\\.codex(-[\\w-]+)?/${CODEX_KEEPS}`),
   // The profiles of browsers hold the logins: on Linux, also from Snap and Flatpak, then on a Mac, then on Windows, which WSL can read.
   /(^|\/)(\.mozilla|\.librewolf|\.waterfox|\.zen|ms-playwright-mcp|ms-playwright\/mcp-[^/]*|\.config\/(mozilla|google-chrome|chromium|bravesoftware|microsoft-edge|vivaldi|opera)[^/]*|snap\/(chromium|brave)|\.var\/app\/(org\.mozilla\.firefox|org\.chromium\.chromium|com\.google\.chrome|com\.brave\.browser|com\.microsoft\.edge|com\.google\.chromedev|com\.vivaldi\.vivaldi|com\.opera\.opera))\//,
   /(^|\/)library\/(application support\/(google\/chrome|chromium|bravesoftware|microsoft edge|vivaldi|com\.operasoftware\.opera|firefox|librewolf|zen|arc)[^/]*|safari|cookies|containers\/com\.apple\.safari)\//,
@@ -45,8 +48,9 @@ function fitsIn(path: string, folder: string, what: RegExp): boolean {
   const talk = inside(path, join(folder, "projects"));
   return what.test(inside(path, folder) ?? "") || (talk !== null && what.test(`projects/${talk}`));
 }
-/** A profile can have any folder for Claude Code. */
-const claudeFolders = () => [NORMAL_DIR, ...profiles().map((p) => p.dir ?? NORMAL_DIR)];
+/** A profile can have any folder for Claude Code or Codex. */
+const claudeFolders = () => [NORMAL_DIR, ...profiles().filter((p) => !p.agent).map((p) => p.dir ?? NORMAL_DIR)];
+const codexFolders = () => profiles().flatMap((p) => (p.agent === "codex" && p.dir ? [p.dir] : []));
 const NOTES = "projects/[^/]+/memory/", IN_NOTES = new RegExp(`^${NOTES}`, "i"), SOME_NOTES = new RegExp(`(^|/)\\.claude(-[\\w-]+)?/${NOTES}`, "i");
 /** The notes that Claude keeps for itself. A project can have a folder "projects/app/memory" too, and that one is yours. */
 export const isNote = (full: string): boolean => SOME_NOTES.test(full) || claudeFolders().some((f) => fitsIn(full, f, IN_NOTES));
@@ -57,7 +61,7 @@ export function canHoldKeys(path: string): boolean {
   if (SAMPLE.test(full)) return false;
   if (isSecret(full) || NAMES.test(full.slice(full.lastIndexOf("/") + 1)) || FOLDERS.some((r) => r.test(full))) return true;
   // Hwee's own folders hold its password, the login keys and the browsers for Claude.
-  return [DIR, PROFILES].some((f) => inside(full, f) !== null) || claudeFolders().some((f) => fitsIn(full, f, IN_CLAUDE));
+  return [DIR, PROFILES].some((f) => inside(full, f) !== null) || claudeFolders().some((f) => fitsIn(full, f, IN_CLAUDE)) || codexFolders().some((f) => IN_CODEX.test(inside(full, f) ?? ""));
 }
 /** What a file route asks: the path as it was named, and the real path behind its links, or null when there is no file. */
 export const closed = (full: string, real: string | null): boolean => canHoldKeys(full) || (real !== null && canHoldKeys(real));

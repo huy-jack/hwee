@@ -1,7 +1,8 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "./path.ts";
+import { codexTranscripts } from "./codex-files.ts";
 import { isOver, OTHER } from "./holder.ts";
-import { dirOf, type Profile } from "./profile.ts";
+import { dirOf, isCodex, type Profile } from "./profile.ts";
 import { prLink, unique, type PrLink } from "./prlinks.ts";
 import { runningToSession, saved, savedOf, type Session } from "./sessions.ts";
 import { statusLine } from "./transcript.ts";
@@ -47,6 +48,7 @@ export async function prLinks(profile: Profile, id: string, path: string | null)
 
 /** Saved conversations that changed after `since`. */
 export async function transcripts(profile: Profile, since = 0): Promise<{ id: string; path: string; mtime: number; size: number }[]> {
+  if (isCodex(profile)) return codexTranscripts(dirOf(profile), since);
   const root = join(dirOf(profile), "projects");
   const files: { id: string; path: string; mtime: number; size: number }[] = [];
   // A linked project folder belongs to another profile, so only real folders count.

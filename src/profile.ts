@@ -5,7 +5,7 @@ import { DIR, full, HOME } from "./paths.ts";
 export { FILES_DIR, HOME } from "./paths.ts";
 
 /*
- * A profile is one Claude Code login with its own folder. They are in profiles.json. The page service writes that file
+ * A profile is one login of Claude Code or Codex with its own folder. They are in profiles.json. The page service writes that file
  * (src/profiles.ts), and both services read it again when it changed, so a new profile needs no restart.
  */
 
@@ -15,7 +15,8 @@ export const COLOURS = ["pink", "teal", "blue", "orange", "purple", "green"] as 
 export type Colour = (typeof COLOURS)[number];
 export type ProfileInfo = {
   id: Profile; name: string;
-  /** The folder of Claude Code (CLAUDE_CONFIG_DIR). Null: the normal one, ~/.claude. */ dir: string | null;
+  /** Not there: Claude Code. */ agent?: "codex";
+  /** The folder of Claude Code (CLAUDE_CONFIG_DIR). Null: the normal one, ~/.claude. A profile of Codex always names its folder (CODEX_HOME). */ dir: string | null;
   /** Projects in these folders start in this profile only. */ folders: string[];
   colour: Colour;
   /** Uses an API key or a cloud provider from the environment of the service, not the login. */ keys: boolean;
@@ -28,9 +29,10 @@ const FIRST: ProfileInfo[] = [{ id: "main", name: "Claude", dir: null, folders: 
 
 /** Null for one that cannot be used. A bad one must not stop the others. */
 function clean(p: any, at: number): ProfileInfo | null {
-  if (!isId(p?.id) || (p.dir !== null && typeof p.dir !== "string") || (p.dir !== null && !isAbsolute(full(p.dir)))) return null;
+  const codex = p?.agent === "codex";
+  if (!isId(p?.id) || (codex && p.dir === null) || (p.dir !== null && typeof p.dir !== "string") || (p.dir !== null && !isAbsolute(full(p.dir)))) return null;
   return {
-    id: p.id, name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : p.id, dir: p.dir === null ? null : full(p.dir),
+    id: p.id, name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : p.id, ...(codex ? { agent: "codex" } : {}), dir: p.dir === null ? null : full(p.dir),
     folders: Array.isArray(p.folders) ? p.folders.filter((f: unknown): f is string => typeof f === "string" && isAbsolute(full(f))).map(full) : [],
     colour: COLOURS.includes(p.colour) ? p.colour : COLOURS[at % COLOURS.length], keys: p.keys === true,
     sendsTo: Array.isArray(p.sendsTo) ? [...new Set<Profile>(p.sendsTo.filter(isId))] : [],
@@ -40,7 +42,9 @@ export function parseProfiles(text: string): ProfileInfo[] {
   const list: unknown = JSON.parse(text).profiles, out: ProfileInfo[] = [];
   for (const p of Array.isArray(list) ? list : []) { const one = clean(p, out.length); if (one && !out.some((o) => o.id === one.id)) out.push(one); }
   if (!out.length) throw new Error("it has no profile that can be used");
-  return out;
+  // A conversation goes on only between profiles of Claude Code: Codex saves it in another form.
+  const codex = new Set(out.filter((p) => p.agent).map((p) => p.id));
+  return out.map((p) => ({ ...p, sendsTo: p.agent ? [] : p.sendsTo.filter((id) => !codex.has(id)) }));
 }
 
 let read: { at: string | null; list: ProfileInfo[] } = { at: null, list: FIRST };
@@ -54,6 +58,7 @@ export function profiles(): ProfileInfo[] {
 export const profileIds = (): Profile[] => profiles().map((p) => p.id);
 export const findProfile = (id: unknown): ProfileInfo | undefined => profiles().find((p) => p.id === id);
 export const nameOf = (id: Profile): string => findProfile(id)?.name ?? id;
+export const isCodex = (id: Profile): boolean => findProfile(id)?.agent === "codex";
 export const maySend = (from: Profile, to: Profile): boolean => from !== to && findProfile(to) !== undefined && findProfile(from)?.sendsTo.includes(to) === true;
 export const NORMAL_DIR = `${HOME}/.claude`;
 export function dirOf(id: Profile): string {
@@ -80,11 +85,12 @@ export function firstFolder(p: ProfileInfo): string {
 
 /** The same folder under two names is one folder. */
 export const real = (path: string): string => { try { return realpathSync(path); } catch { return resolve(path); } };
-/** Folders beside ~/.claude that Claude Code uses too. A copy or the folder of a plugin has none of these files, or a dot before the rest of its name. */
+/** Folders beside ~/.claude that Claude Code uses too, and the one of Codex. A copy or the folder of a plugin has none of these files, or a dot before the rest of its name. */
 export function foundDirs(home = HOME, used = profiles().map((p) => p.dir ?? NORMAL_DIR)): string[] {
   const taken = new Set(used.map(real));
   return readdirSync(home, { withFileTypes: true }).filter((e) => /^\.claude(-[\w-]+)?$/.test(e.name) && !e.isFile()).map((e) => join(home, e.name))
-    .filter((d) => !taken.has(real(d)) && (existsSync(join(d, ".credentials.json")) || (existsSync(join(d, "projects")) && (d === join(home, ".claude") || existsSync(join(d, ".claude.json")))))).sort();
+    .filter((d) => !taken.has(real(d)) && (existsSync(join(d, ".credentials.json")) || (existsSync(join(d, "projects")) && (d === join(home, ".claude") || existsSync(join(d, ".claude.json"))))))
+    .concat([join(home, ".codex")].filter((d) => !taken.has(real(d)) && existsSync(join(d, "sessions")))).sort();
 }
 
 /** An API key or a cloud provider. Not a login token: this mode is there to work without a login. */
@@ -94,22 +100,27 @@ const KEYS = /^(ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_SKIP_\w+_AUTH$)/;
  * dropped: an API key would silently outrank the subscription, and an inherited config dir would
  * pick the wrong profile. A profile with `keys` gets the ones for a key or a provider back. The normal
  * folder must leave CLAUDE_CONFIG_DIR unset, because its main config file is ~/.claude.json, outside ~/.claude.
+ * A profile of Codex gets the same care with the names of Codex, and nothing of Claude.
  */
 export function claudeEnv(id: Profile, base: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const env: Record<string, string> = {}, p = findProfile(id);
+  const env: Record<string, string> = {}, p = findProfile(id), codex = isCodex(id), others = codex ? /^(CLAUDE|ANTHROPIC|CODEX|OPENAI)/ : /^(CLAUDE|ANTHROPIC)/, keys = codex ? /^OPENAI_/ : KEYS;
   dirOf(id); // refuses a profile that is gone: without its folder, the normal login would be used
   for (const [key, value] of Object.entries(base)) {
-    if (value !== undefined && (!/^(CLAUDE|ANTHROPIC)/.test(key) || key === "CLAUDE_CODE_GIT_BASH_PATH" || (p!.keys && KEYS.test(key)))) env[key] = value;
+    if (value !== undefined && (!others.test(key) || (!codex && key === "CLAUDE_CODE_GIT_BASH_PATH") || (p!.keys && keys.test(key)))) env[key] = value;
   }
-  if (p!.dir) env.CLAUDE_CONFIG_DIR = p!.dir;
+  if (p!.dir) env[codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"] = p!.dir;
   return env;
 }
 
 /**
  * Environment for a session, and for the list of its commands. Claude Code leaves the artifact tools and their commands
  * out of every session that the Agent SDK starts, unless this is set. An account or a setting that has them off still wins.
+ * Every start of the SDK asks here. So a profile of Codex can never start Claude Code, which would use the normal login.
  */
-export const sessionEnv = (profile: Profile, base?: NodeJS.ProcessEnv): Record<string, string> => ({ ...claudeEnv(profile, base), CLAUDE_CODE_ARTIFACT: "1" });
+export function sessionEnv(profile: Profile, base?: NodeJS.ProcessEnv): Record<string, string> {
+  if (isCodex(profile)) throw Object.assign(new Error(`This needs Claude Code, and the profile ${nameOf(profile)} uses Codex.`), { status: 409 });
+  return { ...claudeEnv(profile, base), CLAUDE_CODE_ARTIFACT: "1" };
+}
 
 /** The Git folder that holds `dir`. A deleted folder has none: its parent is another checkout. */
 export function gitTop(dir: string): string | null {

@@ -4,7 +4,7 @@ import type { Listed } from "./asking.ts";
 import { Keep } from "./keep.ts";
 import { needsYou } from "./needs.ts";
 import { nameOf, type PrLink } from "./prlinks.ts";
-import { profileIds, type Profile } from "./profile.ts";
+import { isCodex, profileIds, type Profile } from "./profile.ts";
 import { peekPull } from "./pulls.ts";
 import { readState, writeState } from "./state.ts";
 import { lookTicket, readMine, type TicketService, type Yours as Theirs } from "./tickets.ts";
@@ -185,7 +185,8 @@ export function agendaOf(p: Profile, sessions: Listed[], now = Date.now()): Agen
   const recent = new Set(tickets.length ? [...sessions].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_MAINS).map((s) => s.id) : []);
   // A session can name a pull request by its number alone. It is the one of yours with that number, when there is only one.
   const byNumber = (n: number) => { const same = prs.filter((f) => f.link.number === n); return same.length === 1 ? [same[0].link] : []; };
-  const facts: SessionFact[] = sessions.map((s) => ({ id: s.id, profile: s.profile, title: s.title, cwd: s.cwd, status: s.status, asks: needsYou(s), question: s.question ?? "", pulls: [...(s.pulls ?? []), ...s.prs.flatMap(byNumber)], ticket: recent.has(s.id) ? mainOf(s, now) : "", at: s.updatedAt }));
+  const codex = isCodex(p);
+  const facts: SessionFact[] = sessions.map((s) => ({ id: s.id, codex, profile: s.profile, title: s.title, cwd: s.cwd, status: s.status, asks: needsYou(s), question: s.question ?? "", pulls: [...(s.pulls ?? []), ...s.prs.flatMap(byNumber)], ticket: recent.has(s.id) ? mainOf(s, now) : "", at: s.updatedAt }));
   // Each owner on GitHub shows in the profile whose sessions work for it most. Only a link that a session wrote counts: a number alone is a guess.
   noteWork(p, sessions, now);
   const isHere = (repo: string) => shows(p, ownerOf(repo));

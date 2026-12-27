@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { isAbsolute, WINDOWS } from "./path.ts";
 import { HttpError } from "./http.ts";
 import { full, HOME } from "./paths.ts";
-import { claudeEnv, COLOURS, dirOf, FILE, findProfile, firstFolder, foundDirs, isId, nameOf, NORMAL_DIR, profiles, real, type Colour, type Profile, type ProfileInfo } from "./profile.ts";
-import { claude, LOGIN_HELP } from "./sessions.ts";
+import { claudeEnv, COLOURS, dirOf, FILE, findProfile, firstFolder, foundDirs, isCodex, isId, nameOf, NORMAL_DIR, profiles, real, type Colour, type Profile, type ProfileInfo } from "./profile.ts";
+import { claude, codexLogin, LOGIN_HELP } from "./sessions.ts";
 import { writeState } from "./state.ts";
 
 /** Changes the list of profiles. Only the page service uses this file, so the list has one writer. */
@@ -13,8 +13,8 @@ export const tilde = (path: string) => (path === HOME || path.startsWith(`${HOME
 const save = (list: ProfileInfo[]) => writeState(FILE, { profiles: list });
 
 /** What the page needs to draw the profiles. `first` is the folder of a new session. */
-export type ShownProfile = { id: Profile; name: string; colour: Colour; first: string };
-export const shown = (): ShownProfile[] => profiles().map((p) => ({ id: p.id, name: p.name, colour: p.colour, first: firstFolder(p) }));
+export type ShownProfile = Pick<ProfileInfo, "id" | "name" | "agent" | "colour"> & { first: string };
+export const shown = (): ShownProfile[] => profiles().map((p) => ({ id: p.id, name: p.name, ...(p.agent && { agent: p.agent }), colour: p.colour, first: firstFolder(p) }));
 /** What the settings show. `login` is the command for a terminal. */
 export type Detail = Omit<ProfileInfo, "dir"> & { dir: string; normal: boolean; exists: boolean; login: string };
 export const details = (): { profiles: Detail[]; found: string[] } => ({
@@ -22,9 +22,12 @@ export const details = (): { profiles: Detail[]; found: string[] } => ({
   found: foundDirs().map(tilde),
 });
 /** You log in with Claude Code itself, in a terminal. This app never sees a password or a token. */
-export const loginCommand = (p: Pick<ProfileInfo, "dir">) => inFolder(p, "claude auth login");
+export const loginCommand = (p: Pick<ProfileInfo, "dir" | "agent">) => inFolder(p, p.agent === "codex" ? "codex login" : "claude auth login");
 /** The same command for the folder of this profile. On Windows for PowerShell, which keeps the folder for the whole window, so it goes away again. */
-export const inFolder = (p: Pick<ProfileInfo, "dir">, command: string) => WINDOWS ? (p.dir ? `$env:CLAUDE_CONFIG_DIR = '${p.dir.replaceAll("'", "''")}'; ${command}; Remove-Item Env:CLAUDE_CONFIG_DIR` : command) : `${p.dir ? `CLAUDE_CONFIG_DIR=${/^[\w./~-]+$/.test(tilde(p.dir)) ? tilde(p.dir) : `'${p.dir.replaceAll("'", `'\\''`)}'`} ` : ""}${command}`;
+export const inFolder = (p: Pick<ProfileInfo, "dir" | "agent">, command: string) => {
+  const key = p.agent === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
+  return WINDOWS ? (p.dir ? `$env:${key} = '${p.dir.replaceAll("'", "''")}'; ${command}; Remove-Item Env:${key}` : command) : `${p.dir ? `${key}=${/^[\w./~-]+$/.test(tilde(p.dir)) ? tilde(p.dir) : `'${p.dir.replaceAll("'", `'\\''`)}'`} ` : ""}${command}`;
+};
 
 /** A free id from the name. */
 function freeId(name: string): Profile {
@@ -55,8 +58,9 @@ export function saveProfile(body: Record<string, any>): Profile {
   if (!isAbsolute(dir) || !dir.startsWith(`${HOME}/`) || dir.includes("/..")) throw new HttpError(400, "The Claude folder must be inside your home folder, for example ~/.claude-work.");
   const same = all.find((p) => real(p.dir ?? NORMAL_DIR) === real(dir));
   if (same) throw new HttpError(409, `The profile ${same.name} uses this Claude folder already.`); // two of them would show each session twice
-  const id = freeId(name);
-  save([...all, { id, ...more, dir: dir === NORMAL_DIR ? null : dir }]);
+  const id = freeId(name), codex = body.agent === "codex";
+  if (codex && dir === NORMAL_DIR) throw new HttpError(400, "This is the folder of Claude Code. The one of Codex is ~/.codex.");
+  save([...all, { id, ...(codex ? { agent: "codex" as const } : {}), ...more, dir: dir === NORMAL_DIR ? null : dir }]);
   return id;
 }
 /** Forgets a profile. The Claude folder, its login and its conversations stay. */
@@ -72,6 +76,7 @@ export type LoginCheck = { ok: boolean; text: string };
 /** Asks Claude Code itself if this profile is logged in. */
 export async function checkProfile(id: Profile): Promise<LoginCheck> {
   if (!existsSync(dirOf(id)) && !findProfile(id)!.keys) return { ok: false, text: "Not logged in yet. Claude Code makes this folder when you log in." };
+  if (isCodex(id)) return codexLogin(id);
   let out = "";
   // It answers in the same way when you are not logged in, but ends with an error.
   try { out = await claude(id, ["auth", "status", "--json"]); } catch (e) { out = (e as { stdout?: string }).stdout ?? ""; if (!out.trim()) return { ok: false, text: (e as Error).message.split("\n")[0] }; }

@@ -25,11 +25,11 @@ type ViewButton = { kind: "side" | "diff" | "pull" | "page" | "web" | "term"; ti
 export function ViewButtons({ place }: { place: "top" | "strip" | "menu" }) {
   const v = useView((v) => v), known = useApp((s) => (s.view?.session ? listed(s.view) : null)), numbers = known ? pullsOf(v) : [], shown = useApp((s) => s.review?.kind), browsing = useApp((s) => s.sessions.find((x) => x.id === s.view?.id)?.browsing) === true, asks = useView((v) => v.pending.some((p) => p.tool === "AskUserQuestion")), { sum, prs } = v, line = useWorkLine();
   const marks = (prs ?? []).filter((p) => !p.error && (p.state === "open" || p.state === "draft") && p.checks.length).map((p) => checksOf(p).mark), state = (["bad", "wait", "good"] as const).find((k) => marks.includes(k));
+  const codex = useApp((s) => s.profiles.find((p) => p.id === v.session?.profile)?.agent === "codex");
   const all: (ViewButton | false)[] = [
     { kind: "diff", title: sum?.files ? plural(sum.files, "changed file") : "What this session changed", label: place === "strip" && sum ? plural(sum.files, "file") : "Changes", fn: () => changesPanel(), end: sum && sum.files > 0 && <small><ins>{`+${sum.plus}`}</ins> <del>{`−${sum.minus}`}</del></small> },
     numbers.length > 0 && { kind: "pull", title: [numbers.length === 1 ? "Pull request" : "Pull requests", state && { bad: "checks failing", wait: "checks running", good: "checks passed" }[state]].filter(Boolean).join(", "), label: numbers.length === 1 ? `PR #${numbers[0].number}` : `${numbers.length} PRs`, fn: prsPanel, end: state && <Mark kind={state} /> },
-    // Always there: a button that comes and goes is one that you cannot find.
-    { kind: "web", title: browsing ? (asks ? "Browser, Claude waits for you" : "Browser, a page is open") : "Browser, no page is open", label: "Browser", fn: browserPanel, state: browsing ? (asks ? "need" : "on") : "off" },
+    !codex && { kind: "web", title: browsing ? (asks ? "Browser, Claude waits for you" : "Browser, a page is open") : "Browser, no page is open", label: "Browser", fn: browserPanel, state: browsing ? (asks ? "need" : "on") : "off" },
     { kind: "term", title: "A shell in the folder of this session", label: "Terminal", fn: () => terminalPanel() },
     { kind: "page", title: "Find and read a Markdown file", label: "Markdown", fn: () => docsPanel() },
     place === "top" && { kind: "side", title: line, label: "Details", fn: toggleSide, end: v.work.length > 0 && <small>{v.work.length}</small> },

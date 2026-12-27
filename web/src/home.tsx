@@ -29,7 +29,7 @@ function NewSession({ home: { profile: p, start, known: first } }: { home: NonNu
   useEffect(() => {
     let on = true;
     setGit(false); setApart(false);
-    call<{ git: boolean }>(`/api/folder?cwd=${encodeURIComponent(cwd)}`).then((r) => { if (on && r.git) { setGit(true); setApart(start.worktree); } }, () => {});
+    call<{ git: boolean }>(`/api/folder?cwd=${encodeURIComponent(cwd)}`).then((r) => { if (on && r.git && !get().profiles.find((x) => x.id === p)?.agent) { setGit(true); setApart(start.worktree); } }, () => {});
     return () => { on = false; };
   }, [cwd, start]);
 

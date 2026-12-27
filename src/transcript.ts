@@ -1,7 +1,9 @@
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "./path.ts";
+import { codexPath } from "./codex-files.ts";
+import { linesOf } from "./codex-lines.ts";
 import { ends } from "./output.ts";
-import { dirOf, type Profile } from "./profile.ts";
+import { dirOf, isCodex, type Profile } from "./profile.ts";
 
 /** Claude Code writes this line itself when a turn ends without an answer. */
 export const FILLER = "No response requested.";
@@ -30,6 +32,7 @@ export function toolSummary(input: Record<string, unknown>): string {
 
 /** Line diff of an Edit or Write call, one "-", "+" or " " prefix per line. */
 export function toolDiff(name: string, input: Record<string, unknown>): string | undefined {
+  if (name === "Edit" && typeof input.diff === "string") return cut(input.diff, MAX_TOOL); // Codex has it ready
   if (name === "Write" && typeof input.content === "string") return cut(input.content.split("\n").map((l) => `+${l}`).join("\n"), MAX_TOOL);
   if (name !== "Edit" || typeof input.old_string !== "string" || typeof input.new_string !== "string") return undefined;
   const a = input.old_string.split("\n"), b = input.new_string.split("\n");
@@ -86,6 +89,7 @@ export function toItems(line: any): Item[] {
   if (!line || line.isSidechain || line.isMeta || line.parent_tool_use_id) return [];
   if (line.type === "system" && line.subtype === "compact_boundary") return [{ kind: "note", text: "Older messages were summarized here." }];
   if (line.isCompactSummary) return [];
+  if (line.type === "codex") return line.note ? [{ kind: "note", text: line.note }] : [];
   if (line.type === "attachment") return sentMeanwhile(line.attachment) ? toItems({ type: "user", timestamp: line.timestamp, uuid: line.attachment.source_uuid, mid: true, message: { content: line.attachment.prompt } }) : [];
   const content = line.message?.content, time = Date.parse(line.timestamp), at = time ? { at: time } : {};
   if (line.type === "assistant" && Array.isArray(content)) {
@@ -124,10 +128,12 @@ export function statusLine(text: string): string {
   return (said ? said.replace(/^[a-z ]+:\s*/i, "") : (lines[0] ?? "").replace(/^BLUF:\s*/, "")).slice(0, 240);
 }
 
+const OF_CODEX = /^(session_meta|turn_context|compacted|response_item|event_msg)$/;
+/** The lines of Codex get the shape of Claude Code's. */
 export function parseLines(text: string): any[] {
   return text.split("\n").flatMap((l) => {
     if (!l) return [];
-    try { return [JSON.parse(l)]; } catch { return []; }
+    try { const line = JSON.parse(l); return line?.payload && OF_CODEX.test(line.type) ? linesOf(line) : [line]; } catch { return []; }
   });
 }
 
@@ -135,6 +141,7 @@ const ID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/;
 
 export async function findTranscript(profile: Profile, sessionId: string): Promise<string | null> {
   if (!ID.test(sessionId)) return null;
+  if (isCodex(profile)) return codexPath(dirOf(profile), sessionId);
   const root = join(dirOf(profile), "projects");
   for (const dir of await readdir(root, { withFileTypes: true }).catch(() => [])) {
     if (!dir.isDirectory()) continue; // a linked folder belongs to another profile

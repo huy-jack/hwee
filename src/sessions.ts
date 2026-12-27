@@ -4,8 +4,10 @@ import { open, stat } from "node:fs/promises";
 import { delimiter, join, slash, WINDOWS } from "./path.ts";
 import { promisify } from "node:util";
 import type { Uses } from "./door.ts";
+import { codexBin } from "./codex.ts";
+import { codexName, codexPrompt } from "./codex-files.ts";
 import { holderOf, type Holder } from "./holder.ts";
-import { claudeEnv, dirOf, HOME, nameOf, profileIds, type Profile } from "./profile.ts";
+import { claudeEnv, dirOf, HOME, isCodex, nameOf, profileIds, type Profile } from "./profile.ts";
 import { stopIn, type Stop } from "./stop.ts";
 import { FILLER, findTranscript, parseLines, statusLine } from "./transcript.ts";
 import { placesOf } from "./windows.ts";
@@ -18,6 +20,13 @@ export function claudeBin(env = process.env): string | null {
   if (WINDOWS) return [`${HOME}/.local/bin/claude.exe`, ...placesOf(env).flatMap((d) => [join(d, "claude.exe"), join(d, "node_modules/@anthropic-ai/claude-code/bin/claude.exe")])].find((p) => existsSync(p)) ?? null;
   const runs = (path: string) => { try { accessSync(path, constants.X_OK); return true; } catch { return false; } };
   return [`${HOME}/.local/bin/claude`, ...(env.PATH ?? "").split(delimiter).filter(Boolean).map((d) => join(d, "claude")), `${HOME}/.claude/local/claude`, "/opt/homebrew/bin/claude", "/usr/local/bin/claude"].find(runs) ?? null;
+}
+/** Asks Codex itself if this profile is logged in. It answers on the error output. */
+export async function codexLogin(profile: Profile): Promise<{ ok: boolean; text: string }> {
+  const bin = codexBin();
+  if (!bin) return { ok: false, text: "Codex was not found on this computer." };
+  try { const { stdout, stderr } = await run(bin, ["login", "status"], { env: claudeEnv(profile), cwd: HOME, timeout: 30_000 }); return { ok: true, text: (stdout + stderr).trim().split("\n").at(-1)! }; }
+  catch (e) { return { ok: false, text: ((e as { stderr?: string }).stderr ?? "").trim().split("\n").at(-1) || (e as Error).message.split("\n")[0] }; }
 }
 export const LOGIN_HELP = "Put the key in the file env beside profiles.json, then restart the app.";
 
@@ -72,6 +81,7 @@ export type Option = { label: string; description: string };
 export type Running = { sessionId: string; pid?: number; id?: string; kind: string; name?: string; cwd: string; status?: string; state?: string; waitingFor?: string; startedAt: number; /** The profile it runs on. */ on?: Profile; held?: Holder };
 
 export async function claude(profile: Profile, args: string[]): Promise<string> {
+  if (isCodex(profile)) throw new Error(`The profile ${nameOf(profile)} uses Codex.`); // else Claude Code would use the normal login
   const bin = claudeBin();
   if (!bin) throw new Error("Claude Code was not found on this computer. Install it from https://claude.com/claude-code, then try again.");
   const { stdout } = await run(bin, args, { env: claudeEnv(profile), cwd: HOME, timeout: 30_000, maxBuffer: 8_000_000 });
@@ -89,7 +99,8 @@ function agentsOf(profile: Profile, maxAge: number): Promise<Running[]> {
   const hit = cache.get(profile);
   if (hit && Date.now() - hit.at < maxAge) return hit.value;
   // Before the first login the folder is not there, and nothing can run in it.
-  const value = existsSync(dirOf(profile)) ? agents(profile).catch((e: Error) => { throw new Error(`${nameOf(profile)}: ${e.message.split("\n")[0]}`); }) : Promise.resolve([]);
+  // Codex has no such list. It refuses a second program on one conversation by itself.
+  const value = existsSync(dirOf(profile)) && !isCodex(profile) ? agents(profile).catch((e: Error) => { throw new Error(`${nameOf(profile)}: ${e.message.split("\n")[0]}`); }) : Promise.resolve([]);
   const entry = { at: Date.now(), value };
   cache.set(profile, entry);
   value.catch(() => { if (cache.get(profile) === entry) cache.delete(profile); });
@@ -163,6 +174,7 @@ export async function describe(path: string): Promise<Described> {
       const { bytesRead } = await file.read(head, 0, head.length, 0);
       cwd = slash(parseLines(head.toString("utf8", 0, bytesRead)).find((l) => typeof l.cwd === "string")?.cwd ?? "");
     }
+    custom ||= await codexName(path); prompt ||= await codexPrompt(path);
     return { title: (custom || auto || prompt).slice(0, 120), name: custom.slice(0, 120), made: auto.slice(0, 120), cwd, answeredAt, line, prs: [...prs], ...(stop && { stop }) };
   } finally {
     await file.close();
@@ -174,7 +186,8 @@ const described = new Map<string, { size: number; saved: Saved }>();
 export async function saved(path: string, mtime: number, size: number): Promise<Saved> {
   let hit = described.get(path);
   if (hit?.saved.mtime !== mtime || hit.size !== size) described.set(path, (hit = { size, saved: { mtime, ...(await describe(path)) } }));
-  return hit.saved;
+  const saved = hit.saved, name = await codexName(path); // it is in another file, so a new name does not change this one
+  return name && name !== saved.name ? { ...saved, name, title: name.slice(0, 120) } : saved;
 }
 
 /** The saved conversation of a session, when there is one already. */

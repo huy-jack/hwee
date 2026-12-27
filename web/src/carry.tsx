@@ -15,8 +15,8 @@ import { closeDialog, Command, ErrorLine, panel, Soft } from "./ui.tsx";
 /** What a message says when you only want Claude to go on. */
 export const GO_ON = "Go on from where you stopped.";
 type Which = Pick<Session, "id" | "profile" | "title" | "status" | "control">;
-/** One that is open in another program has to be taken over first. */
-export const canMove = (s: Which, x: State = get()): boolean => x.carries && x.profiles.length > 1 && (s.control === "full" || s.control === "resume") && x.moves[s.id]?.went?.state !== "starting" && x.moves[s.id]?.came?.state !== "starting";
+/** Only between profiles of Claude Code. One that is open in another program has to be taken over first. */
+export const canMove = (s: Which, x: State = get()): boolean => x.carries && x.profiles.some((p) => p.id !== s.profile && !p.agent) && !x.profiles.find((p) => p.id === s.profile)?.agent && (s.control === "full" || s.control === "resume") && x.moves[s.id]?.went?.state !== "starting" && x.moves[s.id]?.came?.state !== "starting";
 
 /** What you wrote for a move that did not work goes into the message box again, with its photos. */
 export async function takeBack(id: string): Promise<void> {
