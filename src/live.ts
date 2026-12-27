@@ -6,11 +6,12 @@ import type { Readable, Writable } from "node:stream";
 import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerConfig, type McpServerStatus, type ModelInfo, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKRateLimitInfo, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import type { Uses } from "./door.ts";
 import { BROWSER_TOOL, ENDED, Hold, LEAVES, OTHER, PASSWORD } from "./hold.ts";
+import { codexCatalog, codexQuery } from "./codex.ts";
 import { chosenFor, rememberChosen, renewChosen, typedEffort } from "./chosen.ts";
 import { freshName, knownBrowser, MINE, MINE_TOOL, mineServer, ownServers, PROFILES, rememberBrowser, STARTED } from "./own.ts";
 import { endedText, groupState, start } from "./contain.ts";
 import { EFFORTS, type Mode } from "./modes.ts";
-import { claudeEnv, FILES_DIR, sessionEnv, type Profile } from "./profile.ts";
+import { claudeEnv, FILES_DIR, isCodex, sessionEnv, type Profile } from "./profile.ts";
 import type { Open } from "./reopen.ts";
 import type { Ask, Names, Option, Session } from "./sessions.ts";
 import { isGood, stopOf, stopOfRetry, type Stop } from "./stop.ts";
@@ -28,7 +29,7 @@ export type Work = { id: string; kind: string; title: string; detail: string; ba
 type Limit = { used: number; resets: string | null } | null;
 /** The numbers of the terminal's status line. Null means not known yet, or not part of the plan. */
 /** Claude Code can stay silent, and then a panel would load for ever. */
-const inTime = <T>(answer: Promise<T>): Promise<T> => Promise.race([answer, new Promise<never>((_, no) => setTimeout(() => no(new Error("Claude Code did not answer in 15 seconds. Try again.")), 15_000))]);
+const inTime = <T>(answer: Promise<T>): Promise<T> => Promise.race([answer, new Promise<never>((_, no) => setTimeout(() => no(new Error("Claude Code did not answer in 15 seconds. Try again.")), 15_000).unref())]);
 
 export type McpServer = { name: string; status: McpServerStatus["status"]; error: string; from: string; tools: number };
 /** Never the config: it can hold keys. An error text can quote an address with a key in it, so addresses lose what follows "?" and any login. */
@@ -134,7 +135,7 @@ export function catalog(profile: Profile, cwd: string): Promise<Catalog> {
   const key = `${profile}:${cwd}`;
   const hit = catalogs.get(key);
   if (hit && Date.now() - hit.at < 600_000) return hit.value;
-  const value = (async () => {
+  const value = isCodex(profile) ? codexCatalog(cwd, claudeEnv(profile)) : (async () => {
     let finish = () => {};
     const idle = new Promise<void>((resolve) => { finish = resolve; });
     const q = query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> { await idle; })(), options: { cwd, env: sessionEnv(profile), persistSession: false } });
@@ -256,6 +257,7 @@ export class LiveSession {
   /** Claude Code itself, in its own memory group. `ended` and `full` are the last counts from Linux, `said` is the end of its error output. */
   #process: { child: ChildProcess; limitGb: number; ended: number; full: number; said: string } | null = null;
   #query: Query;
+  readonly #codex: boolean;
 
   constructor(o: Start) {
     if (live.size >= MAX_LIVE) throw new Error(`${MAX_LIVE} sessions are already open here, in all profiles together. Close one first.`);
@@ -280,18 +282,18 @@ export class LiveSession {
     this.chrome = (mine && was.chrome) || null; // the extension still says no when it ended meanwhile
     const last = this.items.findLast((i) => i.kind === "text");
     if (last?.kind === "text") this.#line = statusLine(last.text);
-    this.#query = query({
+    const codex = (this.#codex = isCodex(o.profile)), how: Parameters<typeof query>[0] & { prompt: AsyncIterable<SDKUserMessage>; options: Options } = {
       prompt: this.#input(),
       options: {
         cwd: o.cwd,
-        env: { ...sessionEnv(o.profile), PLAYWRIGHT_MCP_BIND: this.browser, PLAYWRIGHT_MCP_IDLE_TIMEOUT: "0" }, // Playwright would close it after an hour, also while you log in. src/tidy.ts closes it.
+        env: { ...(codex ? claudeEnv : sessionEnv)(o.profile), PLAYWRIGHT_MCP_BIND: this.browser, PLAYWRIGHT_MCP_IDLE_TIMEOUT: "0" }, // Playwright would close it after an hour, also while you log in. src/tidy.ts closes it.
         ...(o.copy ? { resume: o.copy.of, forkSession: true, sessionId: this.id, ...(o.copy.upTo ? { resumeSessionAt: o.copy.upTo } : {}), title: o.title } : o.resume ? { resume: o.resume } : { sessionId: this.id, ...(o.named ? { title: o.title } : {}) }),
         ...(o.model ? { model: o.model } : {}),
         ...(o.effort ? { effort: o.effort } : {}),
         // Echoes each message when Claude Code reads it, which is what ends its "Queued" state.
         extraArgs: { "replay-user-messages": null, ...(o.worktree ? { worktree: o.worktree } : {}) },
         permissionMode: o.mode,
-        systemPrompt: { type: "preset", preset: "claude_code", append: `${RUN_RULE}\n\n${BROWSER_RULE}\n\n${DRAW_RULE}\n\n${showRule(this.id)}\n\n${FILE_RULE}` },
+        systemPrompt: { type: "preset", preset: "claude_code", append: (codex ? [RUN_RULE, DRAW_RULE, FILE_RULE] : [RUN_RULE, BROWSER_RULE, DRAW_RULE, showRule(this.id), FILE_RULE]).join("\n\n") },
         tools: { type: "preset", preset: "claude_code" },
         // Without their names here, an SDK session has no task list.
         allowedTools: ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", ...(o.allow ?? [])],
@@ -307,9 +309,10 @@ export class LiveSession {
           return child as ChildProcess & { stdin: Writable; stdout: Readable };
         },
       },
-    });
-    live.set(this.id, this);
-    rememberChosen(this.id, o);
+    };
+    const known = (id: string) => { this.id = id; live.set(id, this); rememberChosen(id, o); };
+    if (codex) this.#query = codexQuery({ ...how, named: known }); // it gives the id
+    else { this.#query = query(how); known(this.id); }
     this.#own = this.#ownProfile();
     void this.#read();
     void this.#readTodos();
@@ -341,11 +344,12 @@ export class LiveSession {
     p.ended = now.ended; p.full = now.full;
     this.#push({ kind: "note", text: endedText(own, p.limitGb) });
   }
-  /** Claude Code runs and can take a message. */
+  /** Claude Code runs and can take a message. A new conversation of Codex has its id only then. */
   async ready(): Promise<void> { await inTime(this.#query.initializationResult()); }
 
   /** Starts Playwright's server again with a profile of this session. Its tools keep their names, and so your permissions. */
   async #ownProfile(): Promise<void> {
+    if (this.#codex) return;
     try {
       const own = (this.#servers = ownServers(await inTime(this.#query.mcpServerStatus()), join(PROFILES, this.browser)));
       if (!Object.keys(own).length && !this.chrome) return;
@@ -357,6 +361,7 @@ export class LiveSession {
   async #putServers(): Promise<Record<string, string>> { return (await inTime(this.#query.setMcpServers({ ...this.#servers, ...(this.chrome && { [MINE]: mineServer(this.browser, this.chrome) }) }))).errors; }
   /** You gave Claude your own Chrome, or took it back. Null: the tools are gone, and a step that runs ends. */
   async useChrome(uses: Uses | null): Promise<void> {
+    if (this.#codex && uses) throw new Error("The Hwee Chrome extension requires Claude Code.");
     await this.#own;
     const before = this.chrome;
     if (before?.id === uses?.id && before?.key === uses?.key) return;
@@ -670,7 +675,7 @@ export class LiveSession {
         this.#emitPending();
       };
       const rules = ctx.suppressAlwaysAllowRule || ctx.autoModeUnchecked ? { updates: [], labels: [] } : sessionRules(ctx.suggestions);
-      this.#waiting.set(ctx.requestId, { pending: { requestId: ctx.requestId, tool, input, reason: ctx.decisionReason, diff: toolDiff(tool, input), always: rules.labels }, toolUseId: ctx.toolUseID, rules: rules.updates, settle });
+      this.#waiting.set(ctx.requestId, { pending: { requestId: ctx.requestId, tool, input, reason: ctx.decisionReason, diff: this.#codex && typeof input.diff === "string" ? input.diff : toolDiff(tool, input), always: rules.labels }, toolUseId: ctx.toolUseID, rules: rules.updates, settle });
       if (this.#sites.length) this.setSites(this.#sites, this.#password); // you were faster than the question
       ctx.signal.addEventListener("abort", () => settle({ behavior: "deny", message: "The request was cancelled." }), { once: true });
       this.#emitPending();
@@ -749,7 +754,7 @@ export class LiveSession {
       }
     } catch (e) {
       const p = this.#process, forced = p?.child.signalCode === "SIGKILL" && p.limitGb > 0;
-      if (!this.#ended) this.#push({ kind: "note", text: forced ? `Claude Code was stopped by force. Most likely memory ran out, for this session (${p.limitGb} GB) or for all sessions together. The conversation is saved: your next message opens it again.` : `Claude Code ended with an error: ${(e as Error).message}` });
+      if (!this.#ended) this.#push({ kind: "note", text: forced ? `Claude Code was stopped by force. Most likely memory ran out, for this session (${p.limitGb} GB) or for all sessions together. The conversation is saved: your next message opens it again.` : `${this.#codex ? "Codex" : "Claude Code"} ended with an error: ${(e as Error).message}` });
       if (!this.#ended && p?.said) console.error(`Session ${this.id.slice(0, 8)} ended with an error: ${p.said.trim()}`);
     } finally {
       this.#ended = true;

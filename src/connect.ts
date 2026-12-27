@@ -2,7 +2,7 @@ import { query, type McpServerConfig, type McpServerStatus, type SDKUserMessage 
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "./path.ts";
 import { HOME } from "./paths.ts";
-import { findProfile, sessionEnv, type Profile } from "./profile.ts";
+import { findProfile, isCodex, sessionEnv, type Profile } from "./profile.ts";
 import { DIR, readState, writeState } from "./state.ts";
 
 /*
@@ -123,7 +123,7 @@ const RANK: Server["status"][] = ["connected", "pending", "needs-auth", "failed"
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export type Found = Record<Service, { state: State; server: string }>;
 /** Which connection each service has. One of this computer goes before one of the account, and `was`, the one from last time, goes before both: another one can be another workspace. */
-export const findServers = (p: Profile, was: Partial<Record<Service, string>> = {}): Promise<Found> => use(p, async (h) => {
+export const findServers = async (p: Profile, was: Partial<Record<Service, string>> = {}): Promise<Found> => isCodex(p) ? Object.fromEntries(SERVICES.map((s) => [s, { server: "", state: "none" }])) as Found : use(p, async (h) => {
   // The ones of the account come about a second later than the others, and all together.
   const of = (all: Server[], s: Service) => all.filter((x) => x.host === HOSTS[s]), from = Date.now(), some = SERVICES.filter((s) => !isOff(p, s));
   let all = await h.servers();

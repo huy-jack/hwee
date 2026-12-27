@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, WINDOWS } from "./src/path.ts";
 import { chosenAfter } from "./src/chosen.ts";
+import { DENIED } from "./src/codex.ts";
+import { codexTurn } from "./src/codex-files.ts";
 import { endHolder } from "./src/holder.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { catalog, dropMoves, isUnused, live, LiveSession, moves, whatStops, type LiveEvent, type Photo } from "./src/live.ts";
@@ -13,7 +15,7 @@ import { EFFORTS, MODES, type Mode } from "./src/modes.ts";
 import { carried, cancelMove, carry, dropFailed, isArriving, isLeaving, leaveMoves, rights, settleMoves } from "./src/move.ts";
 import { cameFrom, moveOf, noteCopy, onMove } from "./src/moved.ts";
 import { sessionPart } from "./src/part.ts";
-import { FILES_DIR, gitTop, nameOf, type Profile, wrongFolder } from "./src/profile.ts";
+import { FILES_DIR, gitTop, isCodex, nameOf, type Profile, wrongFolder } from "./src/profile.ts";
 import { reopenAll, saveOpen, waits } from "./src/reopen.ts";
 import { claude, listRunning, savedNames, type Session } from "./src/sessions.ts";
 import { dropSocket, holdSocket, LINK, SOCKET } from "./src/socket.ts";
@@ -66,6 +68,16 @@ function worktreeName(title: string): string {
   return `${words || "session"}-${randomBytes(3).toString("hex")}`;
 }
 
+/** Codex gives a new conversation its id, and refuses one that another program has open. So its answer comes first, and with a no your text stays in the box. */
+async function begun(s: LiveSession): Promise<LiveSession> {
+  if (isCodex(s.profile)) try { await s.ready(); } catch (e) {
+    s.close();
+    const why = (e as Error).message;
+    throw /active writer/.test(why) ? new HttpError(409, "This session is open in another program of Codex. Close it there first.") : new HttpError(502, `Codex did not start: ${why}`);
+  }
+  return s;
+}
+
 const resuming = new Set<string>();
 type Again = Pick<ConstructorParameters<typeof LiveSession>[0], "model" | "effort" | "halted">;
 async function resumeHere(profile: Profile, id: string, mode: Mode, again?: Again): Promise<LiveSession> {
@@ -77,7 +89,7 @@ async function resumeHere(profile: Profile, id: string, mode: Mode, again?: Agai
     if (owned) return owned;
     if (session.control !== "resume" || !path) throw new HttpError(409, "This session is open in another program. Take it over, or close it there.");
     const { items, lines } = await readTail(path);
-    return new LiveSession({ profile, cwd: folderOf(session.cwd), title: session.title, mode, resume: id, ...rights(cameFrom(id)), history: items, answeredAt: session.answeredAt, stop: stopIn(lines), ...(again ?? chosenAfter(id, lines)) });
+    return await begun(new LiveSession({ profile, cwd: folderOf(session.cwd), title: session.title, mode, resume: id, ...rights(cameFrom(id)), history: items, answeredAt: session.answeredAt, stop: stopIn(lines), ...(again ?? chosenAfter(id, lines)) }));
   } finally {
     resuming.delete(id);
   }
@@ -87,8 +99,9 @@ async function resumeHere(profile: Profile, id: string, mode: Mode, again?: Agai
 async function copyOf(profile: Profile, id: string, upTo: string, mode: Mode): Promise<LiveSession> {
   const { session } = await locate(profile, id, 3_000), path = await findTranscript(profile, id);
   const items = path ? (await readTail(path)).items : [], end = items.findIndex((i) => i.kind === "text" && i.uuid === upTo);
-  if (end < 0) throw new HttpError(404, "This answer is not saved yet, or it is too far back.");
-  const next = new LiveSession({ profile, cwd: folderOf(session.cwd), title: `Copy: ${session.title.slice(0, 90)}`, mode, copy: { of: id, upTo }, ...rights(cameFrom(id)), history: [...items.slice(0, end + 1), { kind: "note", text: "This is a copy. The first conversation stays as it is. Files on the computer are the same for both." }] });
+  const to = end >= 0 && isCodex(profile) ? await codexTurn(path!, upTo) : upTo;
+  if (end < 0 || !to) throw new HttpError(404, "This answer is not saved yet, or it is too far back.");
+  const next = await begun(new LiveSession({ profile, cwd: folderOf(session.cwd), title: `Copy: ${session.title.slice(0, 90)}`, mode, copy: { of: id, upTo: to }, ...rights(cameFrom(id)), history: [...items.slice(0, end + 1), { kind: "note", text: "This is a copy. The first conversation stays as it is. Files on the computer are the same for both." }] }));
   noteCopy(id, { profile, id: next.id }, true);
   return next;
 }
@@ -98,6 +111,7 @@ async function copyOf(profile: Profile, id: string, upTo: string, mode: Mode): P
  * Files on the computer do not go back. Nothing changes before the new one runs: until then your text and the first one are safe.
  */
 async function editOf(profile: Profile, id: string, uuid: string, mode: Mode, { text, photos }: { text: string; photos: Photo[] }): Promise<{ session: Session; back: { text: string; photos: Photo[] }[] }> {
+  if (isCodex(profile)) throw new HttpError(400, "A message to Codex cannot be edited here yet.");
   if (!/^[\w-]{1,100}$/.test(uuid)) throw new HttpError(400, "Say which message you edit.");
   const { session } = await locate(profile, id), owned = live.get(id), said = owned?.items.find((i) => i.kind === "user" && i.uuid === uuid);
   if (session.control !== "full" && session.control !== "resume") throw new HttpError(409, "This session is open in another program. Take it over, or close it there.");
@@ -159,7 +173,7 @@ async function stream(req: IncomingMessage, res: ServerResponse, profile: Profil
   if (owned) {
     open();
     tellMoves();
-    send({ type: "snapshot", edits: true, move: moveOf(id), session: owned.summary(), mode: owned.mode, model: owned.model, effort: owned.effort, halted: owned.halted, items: owned.items.slice(-400), partial: owned.partial, pending: owned.pending, init: owned.init, work: owned.workNow, todos: owned.todos, meter: owned.meter, suggestion: owned.suggestion });
+    send({ type: "snapshot", edits: !isCodex(profile), move: moveOf(id), session: owned.summary(), mode: owned.mode, model: owned.model, effort: owned.effort, halted: owned.halted, items: owned.items.slice(-400), partial: owned.partial, pending: owned.pending, init: owned.init, work: owned.workNow, todos: owned.todos, meter: owned.meter, suggestion: owned.suggestion });
     unsubscribe = owned.subscribe((e: LiveEvent) => { send(e); if (e.type === "closed") res.end(); });
   } else {
     const { session, path } = await locate(profile, id, 3_000);
@@ -168,7 +182,7 @@ async function stream(req: IncomingMessage, res: ServerResponse, profile: Profil
     if (stopped) return;
     open();
     tellMoves();
-    send({ type: "snapshot", edits: true, move: moveOf(id), session, items: tail.items, partial: "", pending: [], work: [], todos });
+    send({ type: "snapshot", edits: !isCodex(profile), move: moveOf(id), session, items: tail.items, partial: "", pending: [], work: [], todos });
     let next = tail.next;
     let known = `${session.control}/${session.status}`;
     let working = false;
@@ -256,8 +270,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     if (wrong) throw new HttpError(400, wrong);
     const title = titleOf(text);
     if (body.worktree === true && gitTop(cwd) !== cwd) throw new HttpError(400, "This folder is not the top of a Git project, so it cannot have a worktree.");
+    if (body.worktree === true && isCodex(profile)) throw new HttpError(400, "A session of Codex cannot have its own worktree here yet.");
     if (body.worktree === true && text.startsWith("!")) throw new HttpError(400, "A session in its own worktree starts with a message to Claude, not with a command.");
-    const session = new LiveSession({ profile, cwd, title, ...(body.worktree === true ? { worktree: worktreeName(title) } : {}), mode: parseMode(body.mode), model: body.model ? parseModel(body.model) : undefined, effort: body.effort ? parseEffort(body.effort) : undefined });
+    const session = await begun(new LiveSession({ profile, cwd, title, ...(body.worktree === true ? { worktree: worktreeName(title) } : {}), mode: parseMode(body.mode), model: body.model ? parseModel(body.model) : undefined, effort: body.effort ? parseEffort(body.effort) : undefined }));
     session.say(text, photos);
     return json(res, 201, session.summary());
   }
@@ -348,7 +363,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
       }
       if (body.decision !== "allow" && body.decision !== "deny") throw new HttpError(400, "Choose allow or deny.");
       if (body.decision === "deny") {
-        session.answer(pending.requestId, { behavior: "deny", message: typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : "The user denied this action." });
+        session.answer(pending.requestId, { behavior: "deny", message: typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : DENIED });
       } else if (pending.tool === "AskUserQuestion") {
         const answers = Object.entries(body.answers ?? {}).filter((e): e is [string, string] => typeof e[1] === "string" && e[1] !== "");
         if (!answers.length) throw new HttpError(400, "Answer the question first.");

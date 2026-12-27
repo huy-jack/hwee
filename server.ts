@@ -34,7 +34,7 @@ import { cookieOf, deviceName, endLogins, isApp, logins, noCookie, startLogin, w
 import { clearedIn, labelsIn, pins, setLabel, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
 import { askLink, closeLink, endLink, lastCame, newLink, shownLink, useLink } from "./src/phone-link.ts";
 import { addPasskey, askLogin, askNew, hasPasskey, passkeys, removePasskey, siteOf, usePasskey } from "./src/passkeys.ts";
-import { findProfile, gitTop, HOME, profileIds, profiles, wrongFolder, type Profile } from "./src/profile.ts";
+import { findProfile, gitTop, HOME, isCodex, profileIds, profiles, wrongFolder, type Profile } from "./src/profile.ts";
 import { checkProfile, details, removeProfile, saveProfile, shown } from "./src/profiles.ts";
 import { isLabelColour, labelText } from "./src/label.ts";
 import { prLink } from "./src/prlinks.ts";
@@ -296,7 +296,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     const gone = new AbortController();
     res.on("close", () => gone.abort()); // you typed on, or left
     const { hits, more } = await searchAll(await transcripts(profile), q, gone.signal);
-    const sessions = await Promise.all(hits.map(async (h) => { const { title, cwd } = await describe(h.path), id = basename(h.path, ".jsonl"); return { id, title: title || id.slice(0, 8), cwd, changed: h.changed, matches: h.matches }; }));
+    const sessions = await Promise.all(hits.map(async (h) => { const { title, cwd } = await describe(h.path), id = basename(h.path, ".jsonl").slice(-36); return { id, title: title || id.slice(0, 8), cwd, changed: h.changed, matches: h.matches }; }));
     return json(res, 200, { sessions, more });
   }
   if (req.method === "GET" && url.pathname === "/api/pr/files") {
@@ -607,6 +607,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     case "chrome": {
       const session = (await openSessions()).sessions.find((s) => s.id === id);
       if (!session?.browser) throw new HttpError(409, "This session is not open in Hwee.");
+      if (isCodex(session.profile)) throw new HttpError(409, "The Hwee Chrome extension requires Claude Code.");
       if (body.do === "use") askChrome(session.browser, session.title, body.chrome); else if (body.do === "stop") await stopChrome(session.browser); else throw new HttpError(400, "Choose use or stop.");
       return json(res, 200, {});
     }

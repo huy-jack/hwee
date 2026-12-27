@@ -5,6 +5,7 @@ import { emptyTold, namesFiles, tellFiles, type ToldFiles } from "./named.ts";
 import { openFile } from "./open.ts";
 import { isNote } from "./secrets.ts";
 import { emptySeen, matters, pictures, see, type Seen } from "./seen.ts";
+import { parseLines } from "./transcript.ts";
 
 /* What a conversation made: work that ended, links and Markdown files. Its pictures, video and sound are in src/gallery.ts. All of it is in the saved file, so it is also there for a session that is closed or runs in another program. */
 export type DoneKind = "command" | "agent" | "workflow" | "monitor";
@@ -21,12 +22,15 @@ type Book = {
   /** The last report of each subagent. */ reports: Map<string, Ref>;
   links: Map<string, Link>; files: Map<string, number>;
   seen: Seen; told: ToldFiles;
+  /** The folder of a session of Codex. Its lines do not say it, only their start and each turn. */ cwd?: string;
 };
 const MAX_LIST = 200;
 export const MAX_OUTPUT = 200_000;
 /** Only lines with one of these, or with something about pictures or files, are parsed. Most of the file is only looked through. */
 const WORDS = ['"origin":{"kind":"task-notification"', '"origin":{"kind":"peer"', '"commandMode":"task-notification"', '"backgroundTaskId"', '"run_in_background":true', '"name":"Write"', "http://", "https://"].map((w) => Buffer.from(w));
 const TYPE = /^(user|assistant|attachment)$/;
+/** The lines of Codex that become one of Claude Code, or that name the folder. */
+const CODEX = ['"type":"item_completed"', '"type":"session_meta"', '"type":"turn_context"'].map((w) => Buffer.from(w));
 
 /** The latest goes last. */
 const put = <T>(map: Map<string, T>, key: string, value: T) => { map.delete(key); map.set(key, value); };
@@ -89,15 +93,17 @@ function readLine(book: Book, line: any, ref: Ref): void {
 
 const empty = (): Book => ({ next: 0, done: new Map(), begun: new Map(), calls: new Map(), reports: new Map(), links: new Map(), files: new Map(), seen: emptySeen(), told: emptyTold() });
 const take = (book: Book, line: Buffer, ref: Ref) => {
-  const seen = matters(line);
+  const codex = CODEX.some((w) => line.includes(w)), seen = codex || matters(line);
   if (!seen && !WORDS.some((w) => line.includes(w)) && !namesFiles(line, book.told)) return;
-  let parsed: any;
-  try { parsed = JSON.parse(line.toString("utf8")); } catch { return; }
-  readLine(book, parsed, ref);
-  const turns = book.seen.turns.length;
-  if (seen) see(book.seen, parsed, ref);
-  for (const turn of book.seen.turns.slice(turns)) book.told.turns.push(turn.at); // only `see` counts your messages
-  tellFiles(book.told, parsed);
+  for (const parsed of parseLines(line.toString("utf8"))) {
+    if (parsed?.type === "codex") { if (typeof parsed.cwd === "string") book.cwd = parsed.cwd; continue; }
+    if (book.cwd && parsed) parsed.cwd ??= book.cwd;
+    readLine(book, parsed, ref);
+    const turns = book.seen.turns.length;
+    if (seen) see(book.seen, parsed, ref);
+    for (const turn of book.seen.turns.slice(turns)) book.told.turns.push(turn.at); // only `see` counts your messages
+    tellFiles(book.told, parsed);
+  }
 };
 export const bookOf = reader(empty, take);
 /** For a look at all conversations: it keeps none, so those of the open pages stay in memory. */

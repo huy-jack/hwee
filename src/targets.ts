@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { makeBrief } from "./brief.ts";
 import type { Leaves } from "./link.ts";
 import { HttpError, standingFolder } from "./http.ts";
-import { dirOf, maySend, nameOf, profileIds, wrongFolder, type Profile } from "./profile.ts";
+import { dirOf, isCodex, maySend, nameOf, profileIds, wrongFolder, type Profile } from "./profile.ts";
 import { checkProfile, type LoginCheck } from "./profiles.ts";
 import { heldBy } from "./moved.ts";
 import { linkOf, sameProjects } from "./project.ts";
@@ -61,6 +61,6 @@ export async function targetsOf(profile: Profile, id: string, { model }: { model
   const [{ title, cwd }, { lines }, brief] = await Promise.all([describe(path), readTail(path), makeBrief(profile, id, path)]);
   const last = lines.findLast((l) => l?.type === "assistant" && !l.isSidechain && l.message?.usage && l.message.model !== "<synthetic>")?.message, u = last?.usage;
   const whole = u ? ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"].reduce((n, k) => n + (Number(u[k]) || 0), 0) : null, here = standingFolder(cwd);
-  const targets = await Promise.all(profileIds().filter((p) => p !== profile).map((p) => one(id, profile, p, here, path, model || last?.model || "default", look)));
+  const targets = await Promise.all(profileIds().filter((p) => p !== profile && !isCodex(p)).map((p) => one(id, profile, p, here, path, model || last?.model || "default", look)));
   return { title: title || id.slice(0, 8), cwd: here, tokens: { whole, brief: Math.ceil(brief.length / 4) }, targets };
 }

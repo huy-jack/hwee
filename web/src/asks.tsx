@@ -28,7 +28,7 @@ export function AskCard({ p, id, after }: { p: Pending; id: string; after?: () =
   const reply: Reply = (button, answer) => void attempt(button, async () => { if (answered.current === p.requestId) return; try { await call(`/api/sessions/${id}/answer`, { requestId: p.requestId, ...answer }); answered.current = p.requestId; if (p.tool !== "AskUserQuestion") answeredOne(); if (!after) answeredIn(id); } finally { await after?.(); } });
   if (p.tool === "AskUserQuestion") return <QuestionCard id={p.requestId} of={id} questions={p.input.questions as Question[]} reply={reply} folds={!after} />;
   const i = p.input as { command?: string; plan?: string; description?: string; file_path?: string };
-  return <section className="ask" data-request={p.requestId}><h3>{`Allow ${toolName(p.tool)}?`}</h3>{(i.description || i.file_path) && <p>{i.description ?? shortPath(i.file_path!)}</p>}
+  return <section className="ask" data-request={p.requestId}><h3>{`Allow ${toolName(p.tool)}?`}</h3>{i.file_path && <p>{shortPath(i.file_path)}</p>}{i.description && <p>{i.description}</p>}
     {p.diff ? <DiffView diff={p.diff} path={i.file_path ?? ""} /> : i.plan ? <Markdown text={i.plan} /> : <Code text={i.command ?? JSON.stringify(i, null, 2)} language={i.command ? "shellscript" : "json"} />}
     <AskHint allow="Allow once" />
     <input ref={reason} placeholder="Reason, if you deny (optional)" aria-label="Reason for denying" />

@@ -13,7 +13,7 @@ export type PrFact = { link: PrLink; title: string; url: string; author: string;
 export type IssueFact = { repo: string; number: number; title: string; url: string; at: number; labels?: string[] };
 /** A ticket in Linear or Jira. `level`: 0 none, 1 low, 2 medium, 3 high, 4 urgent. `priority` is the word of the service. */
 export type TicketFact = { id: string; title: string; url: string; status: string; group: "todo" | "doing" | "done" | "dropped"; level: number; priority: string; /** It is yours. Else you follow the ticket of `person`. */ mine: boolean; person: string; changed: number };
-export type SessionFact = { id: string; profile: Profile; title: string; cwd: string; status: "needs-you" | "busy" | "idle" | "stopped"; /** It waits for your answer. */ asks: boolean; question: string; pulls: PrLink[]; /** The ticket it works on. "": none that Hwee knows. */ ticket: string; at: number };
+export type SessionFact = { id: string; codex?: boolean; profile: Profile; title: string; cwd: string; status: "needs-you" | "busy" | "idle" | "stopped"; /** It waits for your answer. */ asks: boolean; question: string; pulls: PrLink[]; /** The ticket it works on. "": none that Hwee knows. */ ticket: string; at: number };
 
 export type Group = "move" | "wait" | "new";
 /** Why a row is in its group. */
@@ -57,9 +57,10 @@ type Said = { step: Step; lead: string; why: string };
 /** The first rule that is true says it. Claude that waits for you comes before everything, because it blocks work that runs. */
 /** `prio`: the priority that counts, yours or the one of the service. */
 function say(kind: Row["kind"], pr: PrFact | undefined, ticket: TicketFact | undefined, session: SessionFact | undefined, known: boolean, now: number, prio: { level: number; word: string }): Said {
+  const agent = session?.codex ? "Codex" : "Claude";
   const ref = pr ? `#${pr.link.number}` : "", open = pr?.state === "open" || pr?.state === "draft";
-  if (session && session.status !== "stopped" && (session.status === "needs-you" || session.asks)) return { step: "asks", lead: "Claude asks you", why: session.question || "Its session waits for your answer" };
-  if (session?.status === "busy") return { step: "works", lead: "Claude works on it", why: pr && open ? `${ref} is open` : "" };
+  if (session && session.status !== "stopped" && (session.status === "needs-you" || session.asks)) return { step: "asks", lead: `${agent} asks you`, why: session.question || "Its session waits for your answer" };
+  if (session?.status === "busy") return { step: "works", lead: `${agent} works on it`, why: pr && open ? `${ref} is open` : "" };
   if (pr && open && pr.asked && !pr.mine) return { step: "review", lead: "Review asked", why: `${pr.author} asks your review of ${ref}` };
   if (pr?.state === "merged") {
     if (ticket && (ticket.group === "todo" || ticket.group === "doing")) return { step: "merged", lead: "Merged, ticket still open", why: `${ref} is merged, and ${ticket.id} is still ${ticket.status}` };
@@ -78,7 +79,7 @@ function say(kind: Row["kind"], pr: PrFact | undefined, ticket: TicketFact | und
   if (ticket && (ticket.group === "done" || ticket.group === "dropped")) return { step: "ended", lead: ticket.status ? `${ticket.id} is ${ticket.status}` : `${ticket.id} left your list`, why: "A session of it is still open" };
   if (kind === "pr" && pr && !open) return { step: "ended", lead: pr.state === "merged" ? "Merged" : "Closed", why: `${ref} is ${pr.state}, and a session of it is still open` };
   if (ticket && !ticket.mine) return { step: "theirs", lead: `${ticket.person || "Somebody else"} has it`, why: `${ticket.status}, no change ${days(ticket.changed, now)}` };
-  if (session && session.status !== "stopped") return { step: "finished", lead: "Claude finished", why: "Read its answer in the session" };
+  if (session && session.status !== "stopped") return { step: "finished", lead: `${agent} finished`, why: "Read its answer in the session" };
   if (session || known) return { step: "paused", lead: "Paused", why: "Its session is under Earlier" };
   if (prio.level >= 3 && (ticket ? ticket.group === "todo" : kind !== "pr")) return { step: "urgent", lead: `${prio.word} priority, not started`, why: ticket?.status ?? "" };
   return { step: "new", lead: "", why: ticket ? (ticket.group === "doing" ? `${ticket.status}, no session yet` : ticket.status) : kind === "issue" ? "Assigned to you" : kind === "pr" ? `${ref} is closed` : "" };

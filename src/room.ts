@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { query, type ModelInfo, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { nameOf, profileIds, sessionEnv, type Profile } from "./profile.ts";
+import { isCodex, nameOf, profileIds, sessionEnv, type Profile } from "./profile.ts";
 import { DIR } from "./state.ts";
 
 /*
@@ -43,5 +43,5 @@ async function ask(p: Profile): Promise<Room> {
     return toRoom(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).catch(() => null), models);
   } finally { clearTimeout(late); finish(); q.close(); }
 }
-/** For Settings, Usage. */
-export const rooms = (fresh: boolean): Promise<{ profile: Profile; name: string; room: Room }[]> => Promise.all(profileIds().map(async (profile) => ({ profile, name: nameOf(profile), room: await roomOf(profile, fresh).catch(() => NOTHING) })));
+/** For Settings, Usage. Claude Code cannot say it for an account of Codex. */
+export const rooms = (fresh: boolean): Promise<{ profile: Profile; name: string; room: Room }[]> => Promise.all(profileIds().filter((p) => !isCodex(p)).map(async (profile) => ({ profile, name: nameOf(profile), room: await roomOf(profile, fresh).catch(() => NOTHING) })));

@@ -9,7 +9,7 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { FILES_DIR, HOME, dirOf, type Profile } from "./profile.ts";
 import { closed } from "./secrets.ts";
-import { toItems, toolSummary } from "./transcript.ts";
+import { parseLines, toItems, toolSummary } from "./transcript.ts";
 
 const run = promisify(execFile);
 
@@ -151,9 +151,7 @@ export async function searchConversation(path: string, q: string, limit = 50, in
   const found: Match[] = [];
   for await (const l of createInterface({ input, crlfDelay: Infinity })) {
     if (!l.toLowerCase().includes(inJson)) continue;
-    let line: any;
-    try { line = JSON.parse(l); } catch { continue; }
-    for (const m of searchable(line)) if (m.text.toLowerCase().includes(want)) found.push({ ...m, text: m.text.slice(0, 20_000) });
+    for (const m of parseLines(l).flatMap(searchable)) if (m.text.toLowerCase().includes(want)) found.push({ ...m, text: m.text.slice(0, 20_000) });
     if (found.length > limit) found.splice(0, found.length - limit);
   }
   return found.reverse();
@@ -213,8 +211,8 @@ export async function earlierPrompts(profile: Profile, cwd: string, path: string
   const here: string[] = [];
   if (path) {
     for await (const l of createInterface({ input: createReadStream(path, "utf8"), crlfDelay: Infinity })) {
-      if (!/"type":"(user|queued_command)"/.test(l) || l.includes('"tool_result"')) continue;
-      try { for (const i of toItems(JSON.parse(l))) if (i.kind === "user") here.push(i.text.replace(/^\[image\]$/gm, "").trim()); } catch { /* half-written last line */ }
+      if (!/"type":"(user|queued_command|UserMessage)"/.test(l) || l.includes('"tool_result"')) continue;
+      try { for (const i of parseLines(l).flatMap(toItems)) if (i.kind === "user") here.push(i.text.replace(/^\[image\]$/gm, "").trim()); } catch { /* an odd line */ }
     }
   }
   const terminal: string[] = [];

@@ -243,11 +243,11 @@ async function init(): Promise<void> {
     // The normal folder is always there. It can be empty until the first login.
     writeState(FILE, { profiles: profiles() });
     for (const dir of foundDirs()) if (await askYes(`   Add ${dir.replace(HOME, "~")} as a profile?`, !flags.yes)) {
-      const name = basename(dir).replace(/^\.claude-/, "");
-      saveProfile({ name: await ask("   Its name:", `${name[0].toUpperCase()}${name.slice(1)}`), dir });
+      const codex = basename(dir) === ".codex", name = codex ? "codex" : basename(dir).replace(/^\.claude-/, "");
+      saveProfile({ name: await ask("   Its name:", `${name[0].toUpperCase()}${name.slice(1)}`), dir, ...(codex ? { agent: "codex" } : {}) });
     }
   }
-  for (const p of profiles()) say(`   ${p.name}: ${(p.dir ?? NORMAL_DIR).replace(HOME, "~")}`);
+  for (const p of profiles()) say(`   ${p.name}: ${(p.dir ?? NORMAL_DIR).replace(HOME, "~")}${p.agent === "codex" ? " (Codex)" : ""}`);
 
   say("\n2. Address.");
   if (!(await isFree(w))) throw new Stop(`${urlOf(w)} cannot be used: another program has it, or this computer does not have the address. Choose another one with --host or --port.`);

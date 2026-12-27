@@ -77,7 +77,7 @@ function Start() {
     <Field label="Model" name="Model" value={s.model || "default"} pick={(m) => save("model")(m === "default" ? "" : m)} of={models} />
     <Field label="Effort" name="Effort level" value={s.effort} pick={save("effort")} of={[["", "Default"], ...EFFORTS]} />
     <Field label="Mode" value={s.mode} pick={save("mode")} of={[LAST, ...MODES]} note="What Claude may do without asking you." />
-    <Flip sign="branch" label="Own worktree" note="Claude works in a new copy of the project, on its own branch. Only in a Git project." on={s.worktree} pick={save("worktree")} />
+    {!all.find((x) => x.id === p)?.agent && <Flip sign="branch" label="Own worktree" note="Claude works in a new copy of the project, on its own branch. Only in a Git project." on={s.worktree} pick={save("worktree")} />}
   </>;
 }
 

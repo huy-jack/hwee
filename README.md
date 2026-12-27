@@ -63,6 +63,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **Watch the browser** | See the page that Claude has open, and take over for a login |
 | **Lend Claude your own Chrome** | Claude works in the Chrome on your computer, where you are logged in. You allow each website there, and one press ends it. See [how it works](#your-own-chrome) |
 | **Keep work and private apart** | A profile for each Claude login, with its own folders |
+| **Use Codex too** | A profile can also be a login of Codex. Its sessions have the same list, conversation, approvals and diffs. [What is different](#codex) |
 | **Go on when a limit stops you** | Hwee says which limit it is and when it resets. A session can continue in another profile, with its whole conversation or a short brief |
 | **Choose the look** | Six themes, one of them in the colours of Dracula, and your own main colour, fonts and sizes. Each device keeps its own |
 | **Hear when it is done** | A notification when a session needs you, or when one that you chose is finished. On an iPhone, the icon shows how many wait. On Android, you can answer a short command from the notification |
@@ -366,6 +367,19 @@ A profile is one Claude Code login with its own folder, for example one for work
 - Hwee never does this by itself. When one limit stops several sessions, **Continue several…** on the card moves the ones you choose, one after the other.
 - If you made the project folder of one profile a link to the other one, Hwee offers to separate them, and only the memory of the project stays shared.
 - **Settings, Usage** shows what each account has left.
+</details>
+
+<details id="codex">
+<summary><b>Codex: what works and what is different</b></summary>
+
+**Settings, Profiles, Add a profile**, then choose Codex. The normal folder is `~/.codex`. Hwee starts the `codex` of your own computer and its `app-server`, with the login that is there. Checked with Codex 0.180 on a Mac. Hwee itself still needs Claude Code on the computer.
+
+- The list shows the sessions that you started, also those of the Codex app and the terminal. It leaves out `codex exec` and the helpers of Codex.
+- **Ask first** asks before every edit and every command that Codex does not know as safe. **Accept edits** lets Codex work in the project folder and asks for more. **Plan only** can only read. **Auto mode** gives the questions to Codex's own reviewer. These win over the sandbox mode and the approvals in your `config.toml`. Its extra writable folders, network access and temporary folders still count when Codex can write.
+- A message that you write while Codex works waits until the turn ends. Until then you can take it back, or send it now. A new model, effort or mode also counts from the next turn.
+- Codex lets only one program at a time have a conversation. For one that is open in a terminal, Hwee says so: close it there first.
+- Hwee does not open the settings, the saved conversations and the databases in the folder of Codex.
+- Not there yet: editing an earlier message, continuing in another profile, a worktree for a session, taking over the browser, tickets, spoken summaries, the numbers in **Settings, Usage**, and the state of a session that runs in a terminal.
 </details>
 
 <details>
