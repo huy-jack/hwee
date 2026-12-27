@@ -21,9 +21,9 @@ type Answer = { decision: "allow" | "deny" | "always"; reason?: string; answers?
 type Reply = (button: HTMLButtonElement, answer: Answer) => void;
 /** `after` runs when the answer is in, or when somebody else already answered. */
 export function AskCard({ p, id, after }: { p: Pending; id: string; after?: () => Promise<void> }) {
-  const reason = useRef<HTMLInputElement>(null);
+  const reason = useRef<HTMLInputElement>(null), /** Claude has the answer to this one. The card stays until the session says so, and a second press must not send it again. */ answered = useRef("");
   useLayoutEffect(() => { askMoved(); return askMoved; }, []);
-  const reply: Reply = (button, answer) => void attempt(button, async () => { try { await call(`/api/sessions/${id}/answer`, { requestId: p.requestId, ...answer }); if (!after) answeredIn(id); } finally { await after?.(); } });
+  const reply: Reply = (button, answer) => void attempt(button, async () => { if (answered.current === p.requestId) return; try { await call(`/api/sessions/${id}/answer`, { requestId: p.requestId, ...answer }); answered.current = p.requestId; if (!after) answeredIn(id); } finally { await after?.(); } });
   if (p.tool === "AskUserQuestion") return <QuestionCard id={p.requestId} of={id} questions={p.input.questions as Question[]} reply={reply} folds={!after} />;
   const i = p.input as { command?: string; plan?: string; description?: string; file_path?: string };
   return <section className="ask" data-request={p.requestId}><h3>{`Allow ${toolName(p.tool)}?`}</h3>{(i.description || i.file_path) && <p>{i.description ?? shortPath(i.file_path!)}</p>}

@@ -453,7 +453,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }));
     const sent = (what: string) => t.fx.log.filter((l) => l.includes(what)).length; t.fx.snapshot[ID.bash] = { pending: [data.bash] };
     await t.go(session(ID.bash)); await t.settle(800); await t.key("Control+Enter"); t.check(!sent("/answer"), "Ctrl+Enter is not the key on a Mac");
-    await t.key("Meta+Enter"); t.check(sent('"decision":"allow"') === 1, "Cmd+Enter allows"); await t.settle(800); await t.key("Meta+Backspace"); t.check(sent('"decision":"deny"') === 1, "Cmd+Backspace denies");
+    await t.key("Meta+Enter"); t.check(sent('"decision":"allow"') === 1, "Cmd+Enter allows"); t.fx.send(ID.bash, { type: "pending", pending: [data.edit] }); await t.settle(800); await t.key("Meta+Backspace"); t.check(sent('"requestId":"p2","decision":"deny"') === 1, "Cmd+Backspace denies");
     await t.page.evaluate(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "\u00a1", code: "Digit1", altKey: true, bubbles: true, cancelable: true }))); await t.settle();
     t.check(t.page.url().endsWith((await t.page.locator("#list [data-id]").first().getAttribute("data-id"))!), "Option+1 opens the first session, also when the Mac types another sign");
     await t.key("?"); t.check((await t.page.locator("#dialog kbd").allTextContents()).includes("⌘Enter"), "the list shows the names of a Mac"); await t.snap("keys");
@@ -1754,7 +1754,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     /** A finger on a row. */
     const push = async (id: string, by: number) => {
       await t.page.locator(row(id)).scrollIntoViewIfNeeded(); await quiet(t); const at = (await t.page.locator(row(id)).boundingBox())!, x = at.x + at.width * 0.8, y = at.y + at.height / 2, cdp = await t.page.context().newCDPSession(t.page), send = (type: string, n: number) => cdp.send("Input.dispatchTouchEvent", { type: type as "touchMove", touchPoints: type === "touchEnd" ? [] : [{ x: x - by * n, y }] });
-      await send("touchStart", 0); for (let i = 1; i <= 6; i++) await send("touchMove", i / 6); return async () => { await send("touchEnd", 1); await new Promise((r) => setTimeout(r, 500)); }; // real time: a tap a few milliseconds after a push gets no click from Chrome, and no person is that fast
+      await send("touchStart", 0); for (let i = 1; i <= 6; i++) await send("touchMove", i / 6); return async () => { await new Promise((r) => setTimeout(r, 200)); await send("touchMove", 1); await send("touchEnd", 1); /* it rests before it lifts: after a throw, Chrome can take the next tap as the end of the throw, and gives no click */ await new Promise((r) => setTimeout(r, 500)); }; // real time: a tap a few milliseconds after a push gets no click from Chrome, and no person is that fast
     };
     const press = async (id: string) => { if (t.phone) { await (await push(id, 150))(); await t.settle(400); } else { await t.page.locator(row(id)).hover(); await t.click(`${row(id)} button[title="Close"]`); await t.settle(300); } };
     if (t.phone) {
