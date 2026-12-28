@@ -14,10 +14,10 @@ export const WHY: Record<Lock, string> = {
   yours: "You gave or named this file.", before: "It is older than this session.", git: "It is in Git.", unsure: "Hwee could not ask Git about it.", link: "It is a link to another file.", other: "Another open session uses it.",
 };
 /** Files that are saved in Git, and those that Git could not be asked about. One call for each folder, and one for each project. */
-export async function inGit(paths: string[]): Promise<{ saved: Set<string>; unsure: Set<string> }> {
-  const saved = new Set<string>(), unsure = new Set<string>(), tops = new Map<string, string[]>();
+export async function inGit(paths: string[]): Promise<{ saved: Set<string>; unsure: Set<string>; /** In a project of Git, saved there or not. */ inside: Set<string> }> {
+  const saved = new Set<string>(), inside = new Set<string>(), unsure = new Set<string>(), tops = new Map<string, string[]>();
   await Promise.all([...Map.groupBy(paths, dirname)].map(async ([folder, all]) => {
-    try { const top = (await git(folder, ["rev-parse", "--show-toplevel"])).replace(/\n$/, ""); tops.set(top, [...tops.get(top) ?? [], ...all]); }
+    try { const top = (await git(folder, ["rev-parse", "--show-toplevel"])).replace(/\n$/, ""); tops.set(top, [...tops.get(top) ?? [], ...all]); all.forEach((p) => inside.add(p)); }
     // The one answer that means "there is no Git here". Each other one leaves the files alone: no program "git", a folder of another user, or a worktree whose project moved.
     catch (e) { if (!/not a git repository \(or any/.test(String((e as { stderr?: string }).stderr))) all.forEach((p) => unsure.add(p)); }
   }));
@@ -26,7 +26,7 @@ export async function inGit(paths: string[]): Promise<{ saved: Set<string>; unsu
       for (let i = 0; i < all.length; i += 500) for (const name of (await git(top, ["ls-files", "-z", "--", ...all.slice(i, i + 500).map((p) => relative(top, p))])).split("\0")) if (name) saved.add(resolve(top, name)).add(resolve(top, name).normalize("NFC")); // a Mac writes "ả" in another way than Git
     } catch { all.forEach((p) => unsure.add(p)); }
   }));
-  return { saved, unsure };
+  return { saved, unsure, inside };
 }
 /** With the real path of each: one file can be written in more than one way, through a linked folder. */
 export async function withReal(paths: Set<string>): Promise<Set<string>> { return new Set([...paths, ...(await Promise.all([...paths].map((p) => realpath(p).catch(() => p))))]); }
@@ -64,14 +64,14 @@ export async function locksIn(path: string, others: Set<string>[]): Promise<Reco
   return Object.fromEntries([...locks].map(([p, lock]) => [p.id, WHY[lock]]));
 }
 /** Deletes these pieces of one conversation. The page says which ones and what it saw, never a path. All rules are looked at again here. */
-export async function clean(path: string, wanted: Wanted[], title: string, others: Set<string>[], /** One more rule. */ may: (p: Piece, real: string) => boolean = () => true): Promise<Cleaned> {
+export async function clean(path: string, wanted: Wanted[], title: string, others: Set<string>[], /** One more rule. `shows`: what the answers of this conversation show now. */ may: (p: Piece, real: string, shows: Set<string>) => boolean = () => true): Promise<Cleaned> {
   const { seen } = await bookOf(path), all = new Map((await makeGallery(seen)).groups.flatMap((g) => g.pieces.map((p) => [p.id, p] as const))), kept: Cleaned["kept"] = [], files = new Map<string, File & { name: string }>();
-  const asked = wanted.flatMap((w) => { const p = all.get(w.id); if (!p) kept.push({ name: "A file", why: "It is no longer in this list." }); return p ? [{ p, w }] : []; }), locks = await locksOf(asked.map((x) => x.p), seen, others);
+  const asked = wanted.flatMap((w) => { const p = all.get(w.id); if (!p) kept.push({ name: "A file", why: "It is no longer in this list." }); return p ? [{ p, w }] : []; }), locks = await locksOf(asked.map((x) => x.p), seen, others), shows = await withReal(new Set([...all.values()].filter((p) => p.forYou).map((p) => p.path)));
   for (const { p, w } of asked) {
     const lock = locks.get(p);
     if (lock) kept.push({ name: p.name, why: WHY[lock] });
     else if (p.file!.size !== w.size || !(Math.abs(p.file!.changed - w.changed) < 2)) kept.push({ name: p.name, why: "It changed since you saw it." });
-    else if (!may(p, await realpath(p.path))) kept.push({ name: p.name, why: "An answer shows it now." });
+    else if (!may(p, await realpath(p.path), shows)) kept.push({ name: p.name, why: "An answer shows it now." });
     else files.set(await realpath(p.path), { path: p.path, name: p.name, ...p.file! }); // one file can be in two groups
   }
   const { batch, done, kept: stayed } = await trash([...files.values()].map(({ path, size, changed }) => ({ path, size, changed })), title);

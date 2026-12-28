@@ -25,6 +25,8 @@ export async function openNow(): Promise<{ id: string; paths: Set<string> }[]> {
 }
 export const othersThan = async (id: string) => (await openNow()).filter((o) => o.id !== id).map((o) => o.paths);
 
+/** The browser tools put their screenshots there, also inside a project. */
+const byBrowser = (path: string) => path.includes(`${sep}.playwright-mcp${sep}`);
 /** On a Mac the folder for temporary files is behind a link. */
 const TMP = (() => { try { return realpathSync(tmpdir()); } catch { return tmpdir(); } })();
 /**
@@ -33,7 +35,7 @@ const TMP = (() => { try { return realpathSync(tmpdir()); } catch { return tmpdi
  */
 export function isTemporary(path: string, claude = profileIds().map(dirOf)): boolean {
   const p = resolve(path), under = (root: string) => p.startsWith(resolve(root) + sep);
-  return ["/tmp", "/private/tmp", tmpdir(), TMP, CACHE].some(under) || p.split(sep).slice(0, -1).some((part) => part.startsWith(".playwright")) || claude.some((root) => under(root) && p.slice(resolve(root).length).split(sep).slice(0, -1).includes("tmp"));
+  return ["/tmp", "/private/tmp", tmpdir(), TMP, CACHE].some(under) || byBrowser(p) || claude.some((root) => under(root) && /^\/jobs\/[^/]+\/tmp\//.test(p.slice(resolve(root).length)));
 }
 
 /** One file of a conversation. `stays`: a rule that never changes keeps it. */
@@ -81,7 +83,7 @@ async function look(): Promise<void> {
   const { talks, next } = await readAll((of) => { now = { ...now, looks: { done: 0, of }, problem: "" }; }, () => { now.looks!.done++; });
   const sizes = new Map((await Promise.all([...new Set([...next.values()].flatMap((k) => k.files.map((f) => f.path)))].map(async (p) => [p, await stat(p).catch(() => null)] as const))).flatMap(([p, s]) => (s?.isFile() ? [[p, s] as const] : [])));
   const reals = new Map(await Promise.all([...sizes.keys()].map(async (p) => [p, await realpath(p).catch(() => p)] as const)));
-  const { saved: inRepo, unsure } = await inGit([...new Set(reals.values())]), open = await openNow(), at = Date.now(), total = none(), sums = AGES.map(none), counted = new Set<string>(), checked = new Set<string>(), out: Talk[] = [];
+  const { saved: inRepo, unsure, inside } = await inGit([...new Set(reals.values())]), open = await openNow(), at = Date.now(), total = none(), sums = AGES.map(none), counted = new Set<string>(), checked = new Set<string>(), out: Talk[] = [];
   chosen = new Map();
   for (const t of talks) {
     const forYou = none(), checks = AGES.map(none), list = new Map<string, Check>(), mine = new Set<string>();
@@ -90,7 +92,7 @@ async function look(): Promise<void> {
       if (!s) continue;
       if (!counted.has(f.path)) { counted.add(f.path); add(total, s.size); }
       if (f.forYou) { if (!mine.has(f.path)) add(forYou, s.size); mine.add(f.path); continue; }
-      if (!f.image || f.stays || !isTemporary(real) || shown.has(f.path) || shown.has(real) || inRepo.has(real) || unsure.has(real) || list.has(real) || open.some((o) => o.id !== t.id && (o.paths.has(f.path) || o.paths.has(real)))) continue;
+      if (!f.image || f.stays || !isTemporary(real) || (inside.has(real) && !byBrowser(real)) || shown.has(f.path) || shown.has(real) || inRepo.has(real) || unsure.has(real) || list.has(real) || open.some((o) => o.id !== t.id && (o.paths.has(f.path) || o.paths.has(real)))) continue;
       const age = (at - Math.max(f.at, s.mtimeMs)) / DAY; list.set(real, { id: f.id, size: s.size, changed: s.mtimeMs, age });
       AGES.forEach((days, i) => { if (age >= days) { add(checks[i], s.size); if (!checked.has(`${days} ${real}`)) { checked.add(`${days} ${real}`); add(sums[i], s.size); } } });
     }
@@ -114,7 +116,7 @@ export async function cleanAll(stamp: string, talks: { profile: string; id: stri
   for (const { profile, id } of talks) {
     const c = chosen.get(`${profile} ${id}`), wanted = c?.checks.filter((x) => x.age >= days) ?? [];
     if (!c || !wanted.length) continue;
-    const open = await openNow(), { batch, files, bytes, kept } = await clean(c.path, wanted, now.talks.find((t) => t.id === id && t.profile === profile)?.title ?? "", open.filter((o) => o.id !== id).map((o) => o.paths), (p, real) => p.kind === "image" && !p.forYou && isTemporary(real) && !shown.has(p.path) && !shown.has(real));
+    const open = await openNow(), { batch, files, bytes, kept } = await clean(c.path, wanted, now.talks.find((t) => t.id === id && t.profile === profile)?.title ?? "", open.filter((o) => o.id !== id).map((o) => o.paths), (p, real, shows) => p.kind === "image" && !p.forYou && !shows.has(real) && isTemporary(real) && !shown.has(p.path) && !shown.has(real));
     if (batch) out.batches.push(batch);
     out.files += files; out.bytes += bytes; out.kept.push(...kept);
   }

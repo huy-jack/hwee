@@ -1,5 +1,6 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
@@ -14,8 +15,8 @@ for (const home of Object.values(homes)) mkdirSync(join(home, "projects", "p"), 
 const { allMedia, cleanAll, isTemporary } = await import("../src/allmedia.ts"), { SOCKET } = await import("../src/socket.ts"), { restore, trash } = await import("../src/trash.ts");
 
 /** The session service: only what is open. */
-let open: { id: string; profile: string }[] = [], broken = false;
-const host = createServer((_, res) => { res.writeHead(broken ? 500 : 200, { "content-type": "application/json" }).end(JSON.stringify(broken ? { error: "It is broken." } : { sessions: open, limits: [], moves: [] })); });
+let open: { id: string; profile: string }[] = [], broken = false, asked = () => {};
+const host = createServer((_, res) => { asked(); res.writeHead(broken ? 500 : 200, { "content-type": "application/json" }).end(JSON.stringify(broken ? { error: "It is broken." } : { sessions: open, limits: [], moves: [] })); });
 before(() => new Promise<void>((done) => host.listen(SOCKET, done))); after(() => host.close());
 
 let n = 0;
@@ -63,8 +64,8 @@ test("a file of another open session stays, also when it opened after the look",
 
 test("only a picture in a temporary folder goes. Everywhere else it stays, also in a folder that nobody knows", () => {
   const h = homedir(), claude = [`${h}/.claude`];
-  for (const p of ["/tmp/a.png", "/tmp/claude-1000/x/scratchpad/a.png", `${h}/.cache/shots/a.png`, `${h}/dev/shop/.playwright-mcp/a.png`, `${h}/.playwright-artifacts/a.png`, `${h}/.claude/jobs/1/tmp/ph/a.png`]) assert.ok(isTemporary(p, claude), p);
-  for (const p of [`${h}/dev/shop/.private/evidence/a.png`, `${h}/dev/shop/out/a.png`, `${h}/dev/shop/tmp/a.png`, `${h}/.claude/shots/a.png`, "/tmp/../srv/a.png", "/tmpfiles/a.png", `${h}/Pictures/.playwright.png`, `${h}/.claude-other/tmp/a.png`]) assert.ok(!isTemporary(p, claude), p);
+  for (const p of ["/tmp/a.png", "/tmp/claude-1000/x/scratchpad/a.png", `${h}/.cache/shots/a.png`, `${h}/dev/shop/.playwright-mcp/a.png`, `${h}/.claude/jobs/1/tmp/ph/a.png`]) assert.ok(isTemporary(p, claude), p);
+  for (const p of [`${h}/dev/shop/.private/evidence/a.png`, `${h}/dev/shop/out/a.png`, `${h}/dev/shop/tmp/a.png`, `${h}/.claude/shots/a.png`, `${h}/.claude/skills/x/tmp/a.png`, `${h}/dev/shop/.playwright-baselines/a.png`, "/tmp/../srv/a.png", "/tmpfiles/a.png", `${h}/Pictures/.playwright.png`, `${h}/.claude-other/tmp/a.png`]) assert.ok(!isTemporary(p, claude), p);
 });
 
 test("the list and the delete both keep to that", async () => {
@@ -84,4 +85,15 @@ test("what an answer shows stays: after the look, through a link, by a name that
   { const x = saved("acme"); x.you("Go"); const f = check(x, "x1/same.png"), g = check(x, "x2/same.png", png(7, 7)); x.says("The result is same.png"); assert.equal((await (await press(x))()).files, 0, "you choose which one it means"); assert.ok(existsSync(f) && existsSync(g)); }
   { const x = saved("acme"), y = saved("private"); x.you("Go"); y.you("Go"); const f = check(x, "five.png"), s = statSync(f); y.says(`![x](${f})`); const { batch } = await trash([{ path: f, size: s.size, changed: s.mtimeMs }], ""); await look(); await restore(batch!); x.says("More"); assert.equal((await (await press(x))()).files, 0, "it was away during a look"); assert.ok(existsSync(f)); }
   { const x = saved("acme"); x.you("Go"); const f = check(x, "six.png"); assert.equal((await (await press(x))()).files, 1, "one that nobody shows goes"); assert.ok(!existsSync(f)); }
+});
+
+test("a project in a temporary folder is a project. Only what the browser tools put there goes", async () => {
+  const x = saved("acme"); x.you("Go"); execFileSync("git", ["init", "-q"], { cwd: x.cwd }); const d = png(100, 50), work = x.file("public/hero.png", d), shot = x.file(".playwright-mcp/page.png", png(3, 3)); for (const f of [work, shot]) x.call("Read", { file_path: f }, readFileSync(f)); x.says("Done.");
+  const r = await look(); assert.equal(files(r, x.id)?.[0], 1); assert.equal((await cleanAll(r.stamp, [{ profile: "acme", id: x.id }], 0)).files, 1); assert.deepEqual([existsSync(work), existsSync(shot)], [true, false]);
+});
+
+test("its own session shows the picture in a new answer while the clean-up already runs", async () => {
+  const x = saved("acme"); x.you("Go"); const f = x.file("late.png"); x.call("Read", { file_path: f }, png(100, 50)); const r = await look(); open = [{ id: x.id, profile: "acme" }];
+  asked = () => { asked = () => {}; x.you("Next"); x.says(`![x](${f})`); }; // who is open is asked after the answers are read
+  assert.equal((await cleanAll(r.stamp, [{ profile: "acme", id: x.id }], 0)).files, 0); open = []; assert.ok(existsSync(f));
 });

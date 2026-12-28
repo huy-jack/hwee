@@ -18,7 +18,7 @@ export type Seen = {
   turns: Turn[]; says: Say[]; looks: Look[]; /** When the conversation began. */ start: number;
   /** Full paths in calls, in outputs and in texts, by the name of the file. */ paths: Map<string, Set<string>>;
   /** Files that you named or attached: they are yours. */ given: Set<string>; /** Your own words that name such files. A path can be written in many ways, and the name of the file is in all of them. */ told: string[];
-  /** Paths in calls that start from the folder of that moment. Only a guess, so they say what is used, never what a name means. */ near: Set<string>;
+  /** Paths in calls and outputs that start from the folder of that moment. Only a guess, so they say what is used, never what a name means. */ near: Set<string>;
   calls: Map<string, { tool: string; path: string }>;
 };
 export const emptySeen = (): Seen => ({ turns: [], says: [], looks: [], start: 0, paths: new Map(), given: new Set(), told: [], near: new Set(), calls: new Map() });
@@ -90,7 +90,7 @@ export function see(seen: Seen, line: any, ref: Ref): void {
     if (b?.type !== "tool_result") continue;
     const from = seen.calls.get(b.tool_use_id) ?? { tool: "", path: "" };
     seen.calls.delete(b.tool_use_id);
-    pathsOf(seen, wordsOf(b.content));
+    pathsOf(seen, wordsOf(b.content)); nearOf(seen, wordsOf(b.content), cwd);
     for (const p of picturesIn(b)) {
       const size = sizeOf(Buffer.from(p.data.slice(0, 4_000), "base64")) ?? sizeOf(Buffer.from(p.data.slice(0, (HEAD / 3) * 4), "base64"));
       seen.looks.push({ key: `${ref.at}-${n}`, ref, n: n++, hash: createHash("sha1").update(p.data).digest("hex"), at, turn: Math.max(0, seen.turns.length - 1), ...from, width: size?.width ?? 0, height: size?.height ?? 0 });

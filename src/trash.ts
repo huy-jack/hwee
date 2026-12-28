@@ -20,26 +20,36 @@ function alone<T>(fn: () => Promise<T>): Promise<T> { const mine = last.then(fn)
 const held = (id: string, i: number) => join(DELETED_DIR, id, String(i));
 /** On another disk a file cannot move in one step. It first gets this name beside its place, so no program writes to it while it is copied. */
 const aside = (id: string, i: number, path: string) => join(dirname(path), `.hwee-${id}-${i}`);
-const isFile = (path: string) => lstat(path).then((s) => s.isFile(), () => false);
+/** Only a clear "no such file" means that it is gone. A disk that does not answer can still have it. */
+const isThere = (path: string) => lstat(path).then(() => true, (e) => !["ENOENT", "ENOTDIR"].includes(codeOf(e)));
 /** Where a deleted file is now. After a stop in the middle it can still be beside its place. */
-const placeOf = async (b: Batch, i: number): Promise<string | null> => { for (const p of [held(b.id, i), aside(b.id, i, b.files[i].path)]) if (await isFile(p)) return p; return null; };
+const placeOf = async (b: Batch, i: number): Promise<string | null> => { for (const p of [held(b.id, i), aside(b.id, i, b.files[i].path)]) if (await isThere(p)) return p; return null; };
+/** A name beside the place, for a copy that comes back. */
+const half = (id: string, i: number, path: string) => `${aside(id, i, path)}.back`;
+const sync = async (path: string) => { const f = await open(path); try { await f.sync(); } finally { await f.close(); } };
 
 /** The whole file is on the disk before this ends. */
 async function copy(from: string, to: string): Promise<void> {
   const s = await lstat(from);
   await copyFile(from, to); await utimes(to, s.atimeMs / 1000, s.mtimeMs / 1000).catch(() => {});
-  const file = await open(to); try { await file.sync(); } finally { await file.close(); }
+  await sync(to);
   if ((await lstat(to)).size !== s.size) throw new Error("The copy is not complete.");
 }
-/** Never puts a file in the place of another one, and never half a file. `half` is a name beside the place, for a copy. */
-async function putBack(from: string, to: string, half: string): Promise<void> {
+/** Never puts a file in the place of another one, and never half a file. */
+async function putBack(from: string, to: string, part: string): Promise<void> {
   const taken = (e: unknown) => codeOf(e) === "EEXIST" || codeOf(e) === "ENOENT";
+  // It stopped here before, on a disk that knows no links: the empty file at the place is ours.
+  if (await lstat(part).then(() => true, () => false) && (await lstat(to).catch(() => null))?.size === 0) await rm(to);
   try { await link(from, to); } catch (e) {
     if (taken(e)) throw e;
     try {
-      await copy(from, half);
-      try { await link(half, to); } catch (e) { if (taken(e)) throw e; await (await open(to, "wx")).close(); await rename(half, to); } // a disk that knows no links: take the place first
-    } finally { await rm(half, { force: true }).catch(() => {}); }
+      await copy(from, part);
+      try { await link(part, to); } catch (e) {
+        if (taken(e)) throw e;
+        await (await open(to, "wx")).close(); // no links on this disk: take the place first
+        try { await rename(part, to); } catch (e) { await rm(to, { force: true }); throw e; }
+      }
+    } finally { await rm(part, { force: true }).catch(() => {}); }
   }
   await unlink(from).catch(() => {}); // it is back. What is left here goes later
 }
@@ -66,10 +76,10 @@ export const trash = (files: File[], title: string, now = Date.now()) => alone(a
     const same = async () => { const s = await lstat(here); if (!s.isFile() || !isSame(s, f)) throw new Error("It changed a moment ago."); };
     try {
       await same();
-      if (here === side) { await copy(side, `${to}.part`); await same(); await rename(`${to}.part`, to); await unlink(side); }
+      if (here === side) { await copy(side, `${to}.part`); await same(); await rename(`${to}.part`, to); await sync(dirname(to)); await unlink(side); }
       done.push(f);
     } catch (e) {
-      const back = await putBack(here, f.path, `${side}.back`).then(() => true, () => false);
+      const back = await putBack(here, f.path, half(id, i, f.path)).then(() => true, () => false);
       if (back && here === side) await rm(to, { force: true });
       kept.push({ path: f.path, why: back ? (e as Error).message : `${(e as Error).message} It could not go back to its place, so it is in Recently deleted.` });
     }
@@ -99,16 +109,20 @@ export const restore = (id: string, paths?: string[]) => alone(async (): Promise
   for (const [i, f] of b.files.entries()) {
     const from = paths && !paths.includes(f.path) ? null : await placeOf(b, i), side = aside(id, i, f.path);
     if (!from) continue;
-    try { await mkdir(dirname(f.path), { recursive: true }); await putBack(from, f.path, `${side}.back`); done.push(f.path); await rm(side, { force: true }).catch(() => {}); }
+    try { await mkdir(dirname(f.path), { recursive: true }); await putBack(from, f.path, half(id, i, f.path)); done.push(f.path); await rm(side, { force: true }).catch(() => {}); }
     catch (e) { kept.push({ path: f.path, why: codeOf(e) === "EEXIST" ? "There is a new file at its place." : (e as Error).message }); }
   }
   await tidy(b);
   return { done, kept };
 });
 /** Takes the folder of a batch away when no file of it is left. */
-async function tidy(b: Batch): Promise<void> { for (const i of b.files.keys()) if (await placeOf(b, i)) return; await drop(b); }
+async function tidy(b: Batch): Promise<void> {
+  for (const i of b.files.keys()) if (await placeOf(b, i)) return;
+  const names = await readdir(join(DELETED_DIR, b.id)).catch(() => null);
+  if (names && !names.some((n) => /^\d+$/.test(n))) await drop(b); // asked in two ways, because this cannot be undone
+}
 async function drop(b: Batch): Promise<void> {
-  for (const [i, f] of b.files.entries()) await rm(aside(b.id, i, f.path), { force: true }).catch(() => {});
+  for (const [i, f] of b.files.entries()) for (const p of [aside(b.id, i, f.path), half(b.id, i, f.path)]) await rm(p, { force: true }).catch(() => {});
   await rm(join(DELETED_DIR, b.id), { recursive: true, force: true });
 }
 /** For good: the space comes back now. */

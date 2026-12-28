@@ -64,3 +64,19 @@ test("one list that is broken hides only itself, and Empty leaves alone what it 
   for (const [n, text] of [[1, ""], [2, '{"at":1,"fi'], [3, '{"at":1,"files":[null,{"path":5}]}'], [4, "null"]] as const) { fs.mkdirSync(dir(n), { recursive: true }); fs.writeFileSync(join(dir(n), "about.json"), text); fs.writeFileSync(join(dir(n), "0"), "KEEP"); }
   assert.deepEqual((await trashed()).map((b) => b.id), [batch]); await sweepTrash(Date.now() + 8 * DAY); assert.equal((await trashed()).length, 0); await emptyTrash(); assert.equal(where(t, "KEEP").length, 4); fs.rmSync(DELETED_DIR, { recursive: true });
 });
+
+test("a disk that does not answer for a moment is not an empty folder", async () => {
+  const t = talk(), a = t.file("a.png", "WHOLE"); let on = false;
+  during({ rename: async (x: string, y: string) => { await real.rename(x, y); if (x === a) on = true; }, lstat: async (p: string) => { if (on && p.startsWith(DELETED_DIR) && where(t, "WHOLE")[0]?.startsWith("deleted") && looked++) throw Object.assign(new Error("EIO"), { code: "EIO" }); return real.lstat(p); } }); let looked = 0;
+  await trash([of(a)], ""); during({}); assert.equal(where(t, "WHOLE").length, 1); await restore((await trashed())[0].id); assert.deepEqual(where(t, "WHOLE"), ["place/a.png"]);
+});
+
+test("a disk without links: a stop at the last step leaves nothing in the way, and nothing stays beside the place", async () => {
+  const t = talk(), a = t.file("a.png", "WHOLE"), { batch } = await trash([of(a)], ""), none = { ...otherDisk, link: no("EPERM") };
+  // An error: the empty file that held the place goes again.
+  during({ ...none, rename: no("EIO") }); assert.equal((await restore(batch!)).done.length, 0); during({}); assert.deepEqual(fs.readdirSync(t.cwd), []);
+  // A stop: nothing could clean up.
+  during({ ...none, rename: no("EIO"), rm: no("EIO"), unlink: no("EIO") }); await restore(batch!); during({}); assert.equal(fs.readdirSync(t.cwd).length, 2);
+  during(none); assert.deepEqual((await restore(batch!)).done, [a]); during({}); assert.deepEqual([fs.readFileSync(a, "utf8"), fs.readdirSync(t.cwd)], ["WHOLE", ["a.png"]]);
+  const again = (await trash([of(a)], "")).batch!; during({ ...none, copyFile: async (_: string, y: string) => { fs.writeFileSync(y, "WHO"); throw new Error("stop"); }, rm: no("EIO") }); await restore(again); during({}); assert.equal(fs.readdirSync(t.cwd).length, 1); await emptyTrash(); assert.deepEqual(fs.readdirSync(t.cwd), []);
+});

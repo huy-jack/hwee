@@ -111,6 +111,7 @@ test("a file of another open session stays, however that session writes it", asy
   assert.deepEqual(await used("my shots/a.png", (o, f) => o.call("Bash", { command: `open ${f.replaceAll(" ", "\\ ")}` }, "ok")), other);
   assert.deepEqual(await used("after.png", (o, f) => { o.call("Bash", { command: Array.from({ length: 60 }, (_, i) => `/x/${i}/after.png`).join(" ") }, "ok"); o.call("Read", { file_path: f }, "ok"); }), other, "the 61st path with this name");
   assert.deepEqual(await used("sub/rel.png", (o, _, t) => o.add({ type: "assistant", uuid: "z", cwd: t.cwd, message: { stop_reason: "tool_use", content: [{ type: "tool_use", id: "q", name: "Bash", input: { command: "ffmpeg -i sub/rel.png o.webm" } }] } })), other, "from its own folder");
+  assert.deepEqual(await used(".playwright-mcp/home.png", (o, _, t) => o.add({ type: "user", cwd: t.cwd, message: { content: [{ type: "tool_result", tool_use_id: "s", content: [{ type: "text", text: "- [Screenshot of page](.playwright-mcp/home.png)" }] }] } })), other, "only an output names it");
   assert.deepEqual(await used("free.png", (o) => o.says("Something else")), [""]);
 });
 
