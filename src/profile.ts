@@ -29,7 +29,7 @@ const FIRST: ProfileInfo[] = [{ id: "main", name: "Claude", dir: null, folders: 
 
 /** Null for one that cannot be used. A bad one must not stop the others. */
 function clean(p: any, at: number): ProfileInfo | null {
-  const codex = p?.agent === "codex";
+  const codex = p?.agent === "codex" || (typeof p?.dir === "string" && isCodexDir(full(p.dir)));
   if (!isId(p?.id) || (codex && p.dir === null) || (p.dir !== null && typeof p.dir !== "string") || (p.dir !== null && !isAbsolute(full(p.dir)))) return null;
   return {
     id: p.id, name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : p.id, ...(codex ? { agent: "codex" } : {}), dir: p.dir === null ? null : full(p.dir),
@@ -85,6 +85,8 @@ export function firstFolder(p: ProfileInfo): string {
 
 /** The same folder under two names is one folder. */
 export const real = (path: string): string => { try { return realpathSync(path); } catch { return resolve(path); } };
+/** The normal folder of Codex is never one of Claude Code, also when the page or the file does not say so. */
+export const isCodexDir = (dir: string): boolean => real(dir) === real(`${HOME}/.codex`);
 /** Folders beside ~/.claude that Claude Code uses too, and the one of Codex. A copy or the folder of a plugin has none of these files, or a dot before the rest of its name. */
 export function foundDirs(home = HOME, used = profiles().map((p) => p.dir ?? NORMAL_DIR)): string[] {
   const taken = new Set(used.map(real));

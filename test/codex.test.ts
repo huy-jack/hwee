@@ -11,8 +11,8 @@ mkdirSync(day, { recursive: true }); writeFileSync(log, "");
 writeFileSync(join(process.env.DASHBOARD_STATE_DIR!, "profiles.json"), JSON.stringify({ profiles: [{ id: "main", name: "Main", dir: join(dir, "claude"), sendsTo: ["codex", "other"] }, { id: "other", name: "Other", dir: join(dir, "other") }, { id: "codex", name: "Codex", agent: "codex", dir, sendsTo: ["main"] }, { id: "bad", agent: "codex", dir: null }] }));
 Object.assign(process.env, { DASHBOARD_CODEX_BIN: join(import.meta.dirname, "../scripts/fake-codex.ts"), DASHBOARD_NO_GROUPS: "1", FAKE_LOG: log });
 const { linesOf, plainCommand } = await import("../src/codex-lines.ts"), { codexTurn } = await import("../src/codex-files.ts");
-const { LiveSession, catalog, live } = await import("../src/live.ts"), { DENIED } = await import("../src/codex.ts"), { claudeEnv, maySend, profileIds, sessionEnv } = await import("../src/profile.ts");
-const { listAll } = await import("../src/list.ts"), { claude } = await import("../src/sessions.ts"), { findTranscript, readTail, toItems } = await import("../src/transcript.ts"), { earlierPrompts, searchConversation } = await import("../src/extras.ts"), { earlier } = await import("../src/earlier.ts"), { findServers } = await import("../src/connect.ts"), { loginCommand, saveProfile, shown } = await import("../src/profiles.ts");
+const { LiveSession, catalog, live } = await import("../src/live.ts"), { DENIED } = await import("../src/codex.ts"), { claudeEnv, maySend, parseProfiles, profileIds, sessionEnv } = await import("../src/profile.ts");
+const { listAll } = await import("../src/list.ts"), { claude } = await import("../src/sessions.ts"), { findTranscript, readTail, toItems } = await import("../src/transcript.ts"), { earlierPrompts, searchConversation } = await import("../src/extras.ts"), { earlier } = await import("../src/earlier.ts"), { findServers } = await import("../src/connect.ts"), { loginCommand, removeProfile, saveProfile, shown } = await import("../src/profiles.ts");
 const { bookOf } = await import("../src/results.ts"), { mentionsOf } = await import("../src/clean.ts"), { filesOf } = await import("../src/files.ts"), { recall } = await import("../src/recall.ts"), { canHoldKeys } = await import("../src/secrets.ts");
 after(() => { for (const s of live.values()) s.close(); });
 
@@ -75,6 +75,8 @@ test("a profile of Codex never starts Claude Code with the normal login", async 
   assert.throws(() => sessionEnv("codex"), /uses Codex/); await assert.rejects(claude("codex", ["agents"]), /uses Codex/);
   assert.equal((await findServers("codex")).Linear.state, "none");
   assert.equal(loginCommand({ dir: `${homedir()}/.codex`, agent: "codex" }), "CODEX_HOME=~/.codex codex login");
+  assert.deepEqual(parseProfiles('{"profiles":[{"id":"a","dir":"~/.codex"},{"id":"c","dir":"~/.codex/."},{"id":"b","dir":"~/.claude-b"}]}').map((p) => p.agent), ["codex", "codex", undefined], "the folder of Codex is never one of Claude Code");
+  const added = saveProfile({ name: "Added", dir: "~/.codex" }); assert.equal(JSON.parse(readFileSync(join(process.env.DASHBOARD_STATE_DIR!, "profiles.json"), "utf8")).profiles.at(-1).agent, "codex"); removeProfile(added, []);
   assert.throws(() => saveProfile({ name: "New", agent: "codex", dir: "~/.claude" }), /~\/\.codex/);
 });
 

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, WINDOWS } from "./path.ts";
 import { HttpError } from "./http.ts";
 import { full, HOME } from "./paths.ts";
-import { claudeEnv, COLOURS, dirOf, FILE, findProfile, firstFolder, foundDirs, isCodex, isId, nameOf, NORMAL_DIR, profiles, real, type Colour, type Profile, type ProfileInfo } from "./profile.ts";
+import { claudeEnv, COLOURS, dirOf, FILE, findProfile, firstFolder, foundDirs, isCodex, isCodexDir, isId, nameOf, NORMAL_DIR, profiles, real, type Colour, type Profile, type ProfileInfo } from "./profile.ts";
 import { claude, codexLogin, LOGIN_HELP } from "./sessions.ts";
 import { writeState } from "./state.ts";
 
@@ -58,7 +58,7 @@ export function saveProfile(body: Record<string, any>): Profile {
   if (!isAbsolute(dir) || !dir.startsWith(`${HOME}/`) || dir.includes("/..")) throw new HttpError(400, "The Claude folder must be inside your home folder, for example ~/.claude-work.");
   const same = all.find((p) => real(p.dir ?? NORMAL_DIR) === real(dir));
   if (same) throw new HttpError(409, `The profile ${same.name} uses this Claude folder already.`); // two of them would show each session twice
-  const id = freeId(name), codex = body.agent === "codex";
+  const id = freeId(name), codex = body.agent === "codex" || isCodexDir(dir);
   if (codex && dir === NORMAL_DIR) throw new HttpError(400, "This is the folder of Claude Code. The one of Codex is ~/.codex.");
   save([...all, { id, ...(codex ? { agent: "codex" as const } : {}), ...more, dir: dir === NORMAL_DIR ? null : dir }]);
   return id;
