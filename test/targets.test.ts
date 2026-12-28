@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, test } from "node:test";
+import { after, beforeEach, test } from "node:test";
 
 // Its own home folder with two profiles, before anything reads where home is.
 const root = realpathSync(mkdtempSync(join(tmpdir(), "targets-"))), state = join(root, "state"), work = join(root, "work"), A = join(root, "a"), B = join(root, "b"), ID = "11111111-1111-4111-8111-111111111111", NEW = "22222222-2222-4222-8222-222222222222";
@@ -13,7 +13,7 @@ for (const d of [state, work, at(A), B]) mkdirSync(d, { recursive: true });
 writeFileSync(join(root, "claude"), `#!/bin/sh\n[ "$CLAUDE_CONFIG_DIR" = "${B}" ] && cat ${LIST} || echo '[]'\n`, { mode: 0o755 }); process.env.DASHBOARD_CLAUDE_BIN = join(root, "claude");
 const profiles = (sends: string[] = ["b"], folders: string[] = []) => writeFileSync(join(state, "profiles.json"), JSON.stringify({ profiles: [{ id: "a", name: "Aurora", dir: A, folders, sendsTo: sends }, { id: "b", name: "Boreal", dir: B, folders: [] }, { id: "c", name: "Cirrus", dir: join(root, "c"), folders: [] }] }));
 const line = (o: object) => `${JSON.stringify(o)}\n`, said = (role: string, text: string, more: object = {}, time = "2026-12-20T10:00:00Z") => line({ type: role, uuid: `${role}-${text}`, timestamp: time, cwd: work, message: { role, content: role === "user" ? text : [{ type: "text", text }], ...more } });
-profiles();
+profiles(); after(() => rmSync(root, { recursive: true, force: true }));
 const { toRoom } = await import("../src/room.ts"), { targetsOf } = await import("../src/targets.ts"), { separate } = await import("../src/separate.ts"), { makeBrief, MAX_BRIEF } = await import("../src/brief.ts");
 const { pins, setPin, setTell, setTicket, takeAlong, tells, ticketOf } = await import("../src/marks.ts"), { tokenUse } = await import("../src/tokens.ts"), { noteMove } = await import("../src/moved.ts");
 beforeEach(() => { profiles(); writeFileSync(LIST, "[]"); writeFileSync(at(A, `${ID}.jsonl`), line({ type: "ai-title", aiTitle: "Fix the export" }) + said("user", "Fix the export") + said("assistant", "Done.", { id: "m1", model: "claude-opus-5-6", usage: { input_tokens: 5, cache_read_input_tokens: 149_000, cache_creation_input_tokens: 900, output_tokens: 95 } })); });

@@ -1,6 +1,6 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -40,8 +40,8 @@ test("a saved conversation is stopped when its last answer is a refusal", async 
   assert.equal(stopIn([good, saved("five_hour"), { type: "user", message: { content: "again" } }])!.why, "fiveHour");
   assert.equal(stopIn([saved("five_hour"), good]), null); assert.equal(stopIn([saved("five_hour"), refused("overloaded")]), null); assert.equal(stopIn([]), null);
   assert.equal(stopIn([saved("five_hour"), { ...good, isSidechain: true }])!.why, "fiveHour", "a subagent says nothing about the session");
-  const path = join(mkdtempSync(join(tmpdir(), "stop-")), "a.jsonl"), lines = (...all: object[]) => writeFileSync(path, all.map((l) => JSON.stringify({ cwd: "/x", ...l })).join("\n"));
-  lines(good, saved("seven_day")); assert.equal((await describe(path)).stop?.why, "week"); lines(saved("seven_day"), good); assert.ok(!("stop" in (await describe(path))));
+  const dir = mkdtempSync(join(tmpdir(), "stop-")), path = join(dir, "a.jsonl"), lines = (...all: object[]) => writeFileSync(path, all.map((l) => JSON.stringify({ cwd: "/x", ...l })).join("\n"));
+  lines(good, saved("seven_day")); assert.equal((await describe(path)).stop?.why, "week"); lines(saved("seven_day"), good); assert.ok(!("stop" in (await describe(path)))); rmSync(dir, { recursive: true });
 });
 
 const session = (id: string, status: Session["status"], stop?: Session["stop"]): Session => ({ id, profile: "acme", title: id, cwd: "/x", control: "full", status, updatedAt: 0, answeredAt: 0, line: "", prs: [], ...(stop ? { stop } : {}) });
