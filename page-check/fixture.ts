@@ -45,6 +45,8 @@ export class Fixture {
     { id: "private", name: "Private", dir: "~/.claude", normal: true, folders: [], colour: "teal", keys: false, exists: true, login: "claude auth login" }], found: ["~/.claude-client"] };
   /** Memory and disk of the server. Null: nothing measures them, so the page shows nothing. */
   health: any = null;
+  /** Who uses the memory. One that closed is no longer in it. */
+  users: any = structuredClone(data.users);
   /** `limits` is false on a Mac. `measures` is false on a Linux without python3. */ measures = true; limits = true;
   /** New versions of Hwee. Null: this server knows nothing about them. The first is what each look at the list brings, the second is for the settings. */
   update: any = null; updates: any = null;
@@ -179,7 +181,7 @@ export class Fixture {
       case "GET /api/files": return { files: q.get("docs") ? ["docs/notes.md", "README.md"].filter((f) => f.toLowerCase().includes(q.get("q")!.toLowerCase())) : ["src/", "src/total.ts", "a file.txt"].filter((f) => f.includes(q.get("q")!)) };
       case "POST /api/files": return { path: `/home/me/.local/share/claude-dashboard/files/0a1b2c3d/${q.get("name")}` };
       case "GET /api/exists": return { found: /^(~\/|src\/|docs\/|a file|README)/.test(q.get("name")!) };
-      case "GET /api/server": return { health: this.health, ...data.users };
+      case "GET /api/server": return { health: this.health, ...this.users };
       case "GET /api/server/history": return { points: data.points(q.get("range")!) };
       case "GET /api/usage": return data.uses;
       case "GET /api/server/disk": case "POST /api/server/clean": return { places: data.places };
@@ -220,9 +222,10 @@ export class Fixture {
       const look = this.tickets[what.split("/")[3]], t = look.ticket!, to = t.statuses.find((s) => s.id === body.status);
       return (this.tickets[what.split("/")[3]] = { ...look, at: data.NOW, ticket: to ? { ...t, statusId: to.id, status: { name: to.name, group: to.group } } : { ...t, talk: [...t.talk, { id: `c${t.talk.length + 1}`, who: "dev-one", at: data.NOW, text: body.text }] } });
     }
+    if (m?.[2] === "stop" || m?.[2] === "end") { const id = what.split("/")[3]; this.users.users = this.users.users.filter((u: any) => u.session?.id !== id); return {}; }
     if (m?.[2] === "closeidle" || m?.[2] === "close") {
-      const s = this.get(what.split("/")[3]), stops = m[2] === "closeidle" ? this.stops[s.id] ?? null : null;
-      if (!stops) { s.control = "resume"; s.status = "stopped"; }
+      const id = what.split("/")[3], s = this.get(id), stops = m[2] === "closeidle" ? this.stops[id] ?? null : null;
+      if (!stops) { if (s) { s.control = "resume"; s.status = "stopped"; } this.users.users = this.users.users.filter((u: any) => u.session?.id !== id); }
       return m[2] === "close" ? {} : { closed: !stops, stops };
     }
     if (m) return m[2] === "copy" ? this.get(data.ID.idle) : {};

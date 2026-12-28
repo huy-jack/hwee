@@ -6,7 +6,7 @@ import { Choice, confirmDialog } from "./ui.tsx";
 import { hears, notifiesHere, pushPanel } from "./push.tsx";
 
 /* What you can do with a session, in the list and in the session itself. */
-export const hrefOf = (s: Session) => `#/s/${s.profile}/${s.id}`;
+export const hrefOf = (s: Pick<Session, "id" | "profile">) => `#/s/${s.profile}/${s.id}`;
 const HOLDER: Record<Control, string> = { full: "Open here", background: "Runs in the background", view: "", resume: "Stopped" };
 /** "Claude Desktop", "a terminal in herdr". */
 export const appOf = (h?: Holder) => (!h ? "another program" : !h.terminal ? h.app : h.app ? `a terminal in ${h.app}` : "a terminal");
@@ -31,7 +31,7 @@ export function TellChoice({ s }: { s: Session }) {
 }
 type There = Pick<Session, "id" | "profile" | "title" | "status" | "also">;
 /** What the other program loses. It is asked to end, as closing its window does. */
-const losses = (s: There, h: Holder) => [
+export const losses = (s: Pick<Session, "status">, h: Holder) => [
   s.status === "busy" && "Claude is working there now, and that work stops.", s.status === "needs-you" && "Claude waits for your answer there. It can ask again after that.",
   "Text that you typed there and did not send is lost.", `Commands that it runs in the background stop too.${h.terminal ? " The terminal itself stays open." : ""}`].filter(Boolean).join(" ");
 /** Closes the session where it is open now, then opens it here. */
@@ -53,7 +53,7 @@ export function endThere(s: There, h: Holder) {
 export const canEnd = (s: Session) => s.control === "full" || s.control === "background" || Boolean(s.held);
 
 /** What you lose, for the question before it closes. */
-function lost({ status, work }: Stops): string {
+export function lost({ status, work }: Stops): string {
   const runs = work.length === 1 ? `"${work[0]}" still runs, and it stops.` : work.length ? `${work.length} tasks still run in the background, and they stop.` : "";
   return [status === "busy" ? "Claude is working now, and that work stops." : status === "needs-you" ? "Claude waits for your answer." : "", runs].filter(Boolean).join(" ") || "Claude stops.";
 }
