@@ -13,6 +13,8 @@ const REPO = "/home/me/dev/shop", TREE = `${REPO}/.claude/worktrees/checkout-fix
 
 const session = (n: number, title: string, more: Partial<Session>): Session => ({ id: id(n), profile: "acme", title, cwd: REPO, control: "full", status: "idle", updatedAt: NOW - n * 7 * MIN, answeredAt: 0, line: "", prs: [], ...more }) as Session;
 export const ID = { bash: id(1), plan: id(2), question: id(3), terminal: id(4), halted: id(5), waits: id(6), busy: id(10), background: id(11), idle: id(20), pinned: id(21), prs: id(22), seen: id(23), stopped: id(30), old: id(31), other: id(50) };
+/** Where a session can go on: one that can, and one that is not turned on. */
+export const targets = (over: object = {}) => ({ title: "Copy the settings page", cwd: "/home/me/dev/shop", tokens: { whole: 152_340, brief: 1_240 }, targets: [{ profile: "private", name: "Private", block: "", why: "", warn: "", paid: false, known: true, windows: [{ name: "5-hour", used: 12, resets: null }, { name: "Weekly", used: 40, resets: null }], model: "opus", models: [{ value: "opus", displayName: "Opus" }, { value: "sonnet", displayName: "Sonnet" }], ...over }] });
 export const sessions = (): Session[] => [
   session(1, "Fix the checkout total", { status: "needs-you", line: "Runs the tests", ask: { requestId: "r1", tool: "Bash", text: "npm test -- --run checkout", whole: true, more: 0 } }),
   session(2, "Plan the search page with a very long name that does not fit on one line of the list", { status: "needs-you", cwd: TREE, ask: { requestId: "r2", tool: "ExitPlanMode", text: "1. Read the page\n2. Change the query", whole: false, more: 2 } }),

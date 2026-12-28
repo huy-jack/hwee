@@ -3,6 +3,7 @@ import { canEnd, closeSession, endThere, holderOf, PinChoice, TellChoice } from 
 import { attempt, call, message, refreshList } from "./api.ts";
 import { browserPanel } from "./browser.tsx";
 import { boxes, write } from "./boxes.ts";
+import { canMove, carryPanel } from "./carry.tsx";
 import { changesPanel } from "./changes.tsx";
 import { docsPanel } from "./files.tsx";
 import { Icon } from "./icons.tsx";
@@ -44,7 +45,7 @@ const Tip = ({ name, more }: { name: React.ReactNode; more?: string }) => <span 
 /* ---------- the session's menu ---------- */
 export const sessionMenu = () => void panel("Session", <Menu />);
 function Menu() {
-  const s = useView((v) => v.session)!, context = useView((v) => v.meter?.context), line = useWorkLine(), full = s.control === "full";
+  const s = useView((v) => v.session)!, context = useView((v) => v.meter?.context), line = useWorkLine(), full = s.control === "full", { went, came } = useView((v) => v.move), can = useApp(() => canMove(s));
   return <>
     <Soft>{joined(holderOf(s), nameOf(s.profile), shortPath(s.cwd))}</Soft>
     <div className="tiles"><ViewButtons place="menu" /></div>
@@ -58,6 +59,9 @@ function Menu() {
       <Choice sign="search" label="Search this conversation" fn={searchPanel} />
       {boxes.session && <Choice sign="history" label="Earlier prompts" fn={promptsPanel} />}
       <Choice sign="copy" label="Copy conversation" note="Go on from an earlier answer, in a new session" fn={copyPanel} />
+      {can && <Choice sign="move" label="Continue in another profile" note="For example when this account is out of its limit" fn={(b) => void attempt(b, () => carryPanel(s))} />}
+      {came?.state === "done" && <Choice sign="out" label={`Continued from ${nameOf(came.from.profile)}`} note="Open the first session" fn={() => { location.hash = `#/s/${came.from.profile}/${came.from.id}`; }} />}
+      {went?.state === "done" && <Choice sign="out" label={`Continued in ${nameOf(went.to.profile)}`} note="Open that session" fn={() => { location.hash = `#/s/${went.to.profile}/${went.to.id}`; }} />}
       <Choice name="docs" sign="read" label="Markdown files" fn={() => docsPanel()} />
       <hr />
       <PinChoice s={s} /><TellChoice s={s} />

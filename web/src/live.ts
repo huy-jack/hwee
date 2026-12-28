@@ -36,11 +36,22 @@ export function connect() {
     clearTimeout(retry);
     retry = setTimeout(async () => {
       if (!isCurrent(v)) return;
-      try { await call(`/api/sessions?profile=${get().profile}`); connect(); } catch { if (isCurrent(v) && !isLogin()) lost(); }
+      try {
+        const { sessions } = await call<{ sessions: { id: string }[] }>(`/api/sessions?profile=${get().profile}`);
+        if (!sessions.some((s) => s.id === v.id) && goBack()) return; // the restart ended its move
+        connect();
+      } catch { if (isCurrent(v) && !isLogin()) lost(); }
     }, 2000);
   }
 }
 
+/** A session that has just come from another profile is gone when it gets no answer there. Its first one is open again then. */
+function goBack(): boolean {
+  const { came } = get().view!.move;
+  if (came?.state !== "starting") return false;
+  location.replace(`#/s/${came.from.profile}/${came.from.id}`);
+  return true;
+}
 /** Live text that is not on the screen yet. It comes in many small parts, and each drawing formats the whole answer again: so one drawing for each frame of the screen. */
 let waiting = "";
 function drawText() {
@@ -65,7 +76,7 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
       const next = settle(goesOn ? goesOn.log : e.items.reduce(addItem, emptyLog()), e.session.status), fresh = firstNew(next.blocks, v.readTo)?.key;
       setNow(withView({
         firstNew: fresh ?? (goesOn ? v.firstNew : 0),
-        ...(goesOn ? {} : { visit: newKey(), past: null }), lost: false, edits: e.edits === true, mode: e.mode ?? v.mode, model: e.model ?? "default", effort: e.effort ?? "", halted: e.halted ?? null, pending: e.pending, partial: e.partial, work: e.work, todos: e.todos, meter: e.meter ?? null, suggestion: e.suggestion ?? "",
+        ...(goesOn ? {} : { visit: newKey(), past: null }), lost: false, edits: e.edits === true, move: e.move ?? {}, mode: e.mode ?? v.mode, model: e.model ?? "default", effort: e.effort ?? "", halted: e.halted ?? null, pending: e.pending, partial: e.partial, work: e.work, todos: e.todos, meter: e.meter ?? null, suggestion: e.suggestion ?? "",
         log: next,
       }));
       if (!had) { focusBox(); goOnEditing(); }
@@ -94,7 +105,8 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
     case "delivered": return setView({ log: delivered(log, e.uuid, e.mid) });
     case "takenback": known = known.filter((i) => i.kind !== "user" || i.uuid !== e.uuid); return setView({ log: without(log, e.uuid) });
     case "moved": return location.replace(`#/s/${get().profile}/${e.id}`);
-    case "closed": connect(); return void refreshList();
+    case "move": if (!e.move.came && goBack()) return; setView({ move: e.move }); return void refreshList();
+    case "closed": if (goBack()) return; connect(); return void refreshList();
   }
 }
 /** These are on the screen, and you look at it. */
@@ -179,5 +191,5 @@ function warnUsage() {
 }
 export const say = (text: string) => { const { view, profile } = get(); return call(`/api/sessions/${view!.id}/message`, { profile, mode: view!.mode, text }); };
 export function openView(id: string): Partial<ReturnType<typeof get>> {
-  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, answered: 0, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, branch: "", prs: null, ticket: undefined, results: undefined, remarks: savedRemarks(id), edit: savedEdit(id), edits: false } };
+  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, answered: 0, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, branch: "", prs: null, ticket: undefined, results: undefined, remarks: savedRemarks(id), edit: savedEdit(id), edits: false, move: {} } };
 }

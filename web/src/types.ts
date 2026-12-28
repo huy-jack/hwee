@@ -1,4 +1,5 @@
 import type { Halted, LiveEvent, Meter, Pending, Work } from "../../src/live.ts";
+import type { Moves } from "../../src/moved.ts";
 import type { Session } from "../../src/sessions.ts";
 import type { Item, Todo } from "../../src/transcript.ts";
 
@@ -24,9 +25,12 @@ export type { Profile, ProfileInfo } from "../../src/profile.ts";
 export type { Cleared } from "../../src/marks.ts";
 export type { Stops } from "../../src/live.ts";
 export type { Stop } from "../../src/stop.ts";
+export type { Moves, ShownMove } from "../../src/moved.ts";
+export type { Target, Targets } from "../../src/targets.ts";
+export type { Room, Window as Limit } from "../../src/room.ts";
 export type { Detail, LoginCheck, ShownProfile } from "../../src/profiles.ts";
 export type { Settings, StartWith } from "../../src/settings.ts";
 
 /** The first message of a stream: all there is until now. The last six are there only when the session is open in the dashboard. */
-type Snapshot = { type: "snapshot"; /** Not there from an older session service. */ edits?: true; session: Session; items: Item[]; partial: string; pending: Pending[]; work: Work[]; todos: Todo[]; mode?: string; model?: string; effort?: string; halted?: Halted; meter?: Meter; suggestion?: string };
-export type StreamEvent = Snapshot | LiveEvent;
+type Snapshot = { type: "snapshot"; /** Not there from an older session service. */ edits?: true; session: Session; items: Item[]; partial: string; pending: Pending[]; work: Work[]; todos: Todo[]; mode?: string; model?: string; effort?: string; halted?: Halted; meter?: Meter; suggestion?: string; move?: Moves };
+export type StreamEvent = Snapshot | LiveEvent | { type: "move"; move: Moves };

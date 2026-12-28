@@ -6,8 +6,10 @@ import { askLine, askPanel, HaltedButtons } from "./asks.tsx";
 import { boxes } from "./boxes.ts";
 import { MessageBox } from "./compose.tsx";
 import { Icon } from "./icons.tsx";
+import { canMove, carryPanel } from "./carry.tsx";
 import { filesOf } from "./kept.ts";
 import { $, ago, joined, shortPath, store } from "./lib.ts";
+import { askFirst, moveLine } from "./moves.tsx";
 import { allPanel } from "./panels.tsx";
 import { focusHome, pickables } from "./route.ts";
 import { sendOnce, wentOut } from "./send.ts";
@@ -90,9 +92,9 @@ class Steady extends Component<SteadyProps> {
 /* ---------- a row ---------- */
 const numbers = (pulls: Pull[]) => pulls.map((p) => `#${p.number}`).join(", ");
 function Row({ s, on, phone }: { s: Session; on: boolean; phone: boolean }) {
-  const where = place(s.cwd), kind = rowDot(s, phone), pulls = pullsIn(s), end = s.control === "background" ? "Stop" : "Close", swipe = useSwipe(canEnd(s) ? () => endSession(s) : null);
+  const where = place(s.cwd), kind = rowDot(s, phone), move = moveLine(s, useApp((x) => x.moves[s.id])), pulls = pullsIn(s), end = s.control === "background" ? "Stop" : "Close", swipe = useSwipe(canEnd(s) ? () => endSession(s) : null);
   return <div className={["row", s.status === "stopped" && kind !== "new" && "old", on && "picked"].filter(Boolean).join(" ")} id={`s-${s.id}`} data-id={s.id} data-swipe={canEnd(s) ? end : undefined} {...swipe}>
-    <a href={hrefOf(s)} aria-current={isOpen(s) ? "page" : undefined}><Dot kind={kind} /><span className="t">{s.title}</span><span className="l">{s.stop ? stopLine(s.stop) : s.line}</span>{s.stop && phone && <small className="held">{stopSign(s.stop)}</small>}{s.control === "view" ? <small className="held" title={holderOf(s)}>{holderSign(s.held)}</small> : s.also && <small className="held also" title={`Open here and in ${appOf(s.also)}`}>{`Also ${holderSign(s.also).replace("In", "in")}`}</small>}{where && <span className="p">{where}</span>}
+    <a href={hrefOf(s)} aria-current={isOpen(s) ? "page" : undefined}><Dot kind={kind} /><span className="t">{s.title}</span><span className="l">{move ? move[0] : s.stop ? stopLine(s.stop) : s.line}</span>{phone && (move || s.stop) && <small className="held">{move ? move[1] : stopSign(s.stop!)}</small>}{s.control === "view" ? <small className="held" title={holderOf(s)}>{holderSign(s.held)}</small> : s.also && <small className="held also" title={`Open here and in ${appOf(s.also)}`}>{`Also ${holderSign(s.also).replace("In", "in")}`}</small>}{where && <span className="p">{where}</span>}
       {pulls.length > 0 && <span className="pr" title={numbers(pulls)}>{pulls.length === 1 ? numbers(pulls) : `${pulls.length} PRs`}</span>}{kind !== "busy" && <time>{ago(s.updatedAt)}</time>}</a>
     <span className="do"><button className="ico more" type="button" aria-label={`More: ${s.title}`} title="More" onClick={() => rowPanel(s)}><Icon name="dots" /></button>{/* on a phone, instead of the buttons */}
       {s.control !== "view" ? <Mini s={s} sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Mini s={s} sign="take" label="Take over" fn={() => takeOver(s)} />}{canEnd(s) && <Mini s={s} sign={s.control === "background" ? "stop" : "close"} label={end} fn={() => endSession(s)} />}</span>
@@ -100,11 +102,12 @@ function Row({ s, on, phone }: { s: Session; on: boolean; phone: boolean }) {
 }
 const Mini = ({ s, sign, label, fn }: { s: Session; sign: string; label: string; fn: () => void }) => <button className="mini" type="button" aria-label={`${label}: ${s.title}`} title={label} onClick={fn}><Icon name={sign} /><span>{label}</span></button>;
 function rowPanel(s: Session) {
-  const stop = s.control === "background";
-  panel(s.title, <><Soft>{joined(holderOf(s), place(s.cwd), numbers(pullsIn(s)))}</Soft>{s.stop ? <p>{stopLine(s.stop)}</p> : s.line && <p>{s.line}</p>}
+  const stop = s.control === "background", move = moveLine(s, get().moves[s.id]);
+  panel(s.title, <><Soft>{joined(holderOf(s), place(s.cwd), numbers(pullsIn(s)))}</Soft>{move ? <p>{move[0]}</p> : s.stop ? <p>{stopLine(s.stop)}</p> : s.line && <p>{s.line}</p>}
     <div className="choices">
       {s.control !== "view" ? <Choice sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Choice sign="take" label="Take over" note="Close it there and open it here" fn={() => takeOver(s)} />}
       <Choice sign="out" label="Open" fn={() => { location.hash = hrefOf(s); }} />
+      {canMove(s) && <Choice sign="move" label="Continue in another profile" fn={(b) => void attempt(b, () => carryPanel(s))} />}
       <hr /><PinChoice s={s} /><TellChoice s={s} />{canEnd(s) && <hr />}
       {canEnd(s) && <Choice sign={stop ? "stop" : "close"} label={stop ? "Stop session" : s.held ? "Close it there" : "Close session"} fn={() => endSession(s)} bad />}
     </div></>);
@@ -178,7 +181,7 @@ function Reply({ first }: { first: Session }) {
       toast(`Sent to ${title}.`);
     } finally { await refreshList(); }
   });
-  const submit = () => { if (now.control === "background" && busy) confirmDialog("Stop its work and reply?", `"${title}" is working in the background. Your reply stops that work, then continues the same conversation here.`, "Stop and reply", deliver); else void deliver(); };
+  const submit = () => { if (now.control === "background" && busy) confirmDialog("Stop its work and reply?", `"${title}" is working in the background. Your reply stops that work, then continues the same conversation here.`, "Stop and reply", deliver); else askFirst(now, deliver); };
   return <section className="reply" aria-label="Reply"><p>Reply to <b>{title}</b><small>{note}</small></p>
     <MessageBox name="reply" draft={() => draft} placeholder="Write your reply" label={`Reply to ${title}`} where={() => [first.cwd]} fit={0} saved submit={submit}
       act={() => <span className="act"><button className="mini" type="button" onClick={closeReply}>Cancel</button><button ref={send} className="send" type="submit" aria-label="Send reply" title="Send reply"><Icon name="up" /></button></span>} /></section>;

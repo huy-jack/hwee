@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { findMedia, sendMedia } from "../src/media.ts";
 import type { Stops } from "../src/live.ts";
+import type { Moves } from "../src/moved.ts";
 import type { TerminalInfo, ToPage } from "../src/terminals.ts";
 import * as data from "./data.ts";
 
@@ -24,6 +25,7 @@ export class Fixture {
   /** What keeps an idle session open until you say yes. */ stops: Record<string, Stops> = {};
   pins = [data.ID.pinned]; cleared: Record<string, { to: string; at: number }> = {};
   tells: string[] = [];
+  /** Sessions that go to another profile. `carries` is false with an older session service. */ moves: Record<string, Moves> = {}; carries = true;
   errors: string[] = [];
   locked = false;
   /** Whether an invite link opens from the internet. */
@@ -120,7 +122,7 @@ export class Fixture {
       const id = stream[1], set = this.#streams.get(id) ?? new Set(); this.#streams.set(id, set.add(res));
       res.on("close", () => set.delete(res));
       const s = this.get(id), full = s.control === "full";
-      res.write(`data: ${JSON.stringify({ type: "snapshot", edits: true, session: s, items: data.items(), partial: "", pending: [], work: [], todos: [], ...(full ? { mode: "default", model: "default", effort: "", halted: null, init: null, meter: null } : {}), ...this.snapshot[id] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: "snapshot", edits: true, session: s, items: data.items(), partial: "", pending: [], work: [], todos: [], move: this.moves[id] ?? {}, ...(full ? { mode: "default", model: "default", effort: "", halted: null, init: null, meter: null } : {}), ...this.snapshot[id] })}\n\n`);
       return;
     }
     const screen = url.pathname.match(/^\/api\/sessions\/([^/]+)\/screen$/);
@@ -151,7 +153,7 @@ export class Fixture {
     switch (what) {
       case "GET /api/sessions": { // a new device has no profile yet, and one can be removed: then it is the first one
         const at = this.profiles.some((p) => p.id === profile) ? profile : this.profiles[0].id, own = at === "acme";
-        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], cleared: this.cleared, tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits };
+        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], cleared: this.cleared, moves: this.moves, carries: this.carries, tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits };
       }
       case "GET /api/login": return this.ways;
       case "GET /api/logins": return this.access;
@@ -228,6 +230,7 @@ export class Fixture {
       if (!stops) { if (s) { s.control = "resume"; s.status = "stopped"; } this.users.users = this.users.users.filter((u: any) => u.session?.id !== id); }
       return m[2] === "close" ? {} : { closed: !stops, stops };
     }
+    if (m?.[2] === "move") return this.others[0];
     if (m) return m[2] === "copy" ? this.get(data.ID.idle) : {};
     return what.startsWith("POST ") ? {} : undefined;
   }

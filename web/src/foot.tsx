@@ -10,24 +10,25 @@ import { Icon } from "./icons.tsx";
 import { isNear, toBottom } from "./layout.tsx";
 import { filesOf } from "./kept.ts";
 import { modelName, store } from "./lib.ts";
-import { StopCard } from "./moves.tsx";
+import { askFirst, isOnWay, MoveCard, StopCard } from "./moves.tsx";
 import { contextPanel } from "./panels.tsx";
 import { giveBack } from "./prompt.tsx";
 import { sendOnce, wentOut } from "./send.ts";
-import { get, isCurrent, setView, toast, useApp, useView } from "./state.ts";
+import { get, isCurrent, listed, setView, toast, useApp, useView } from "./state.ts";
 import type { Meter } from "./types.ts";
 
 /** Under the conversation: what waits for you, then the message box. */
 export function Foot() {
   const v = get().view!, [open, setOpen] = useState(() => Boolean(store.get(draftOf(v.id), "") || filesOf(draftOf(v.id)).length));
-  const halted = useView((v) => v.halted), pending = useView((v) => v.pending), control = useView((v) => v.session?.control), also = useApp((x) => x.sessions.find((s) => s.id === v.id)?.also);
+  const halted = useView((v) => v.halted), pending = useView((v) => v.pending), control = useView((v) => v.session?.control), onWay = useView((v) => isOnWay(v.move)), also = useApp((x) => x.sessions.find((s) => s.id === v.id)?.also);
   const place = (yes: boolean) => { if (yes === open) return; const near = isNear(); flushSync(() => setOpen(yes)); if (near) toBottom(); };
   return <div id="foot" className={open ? "open" : undefined}>
     {halted && <HaltedCard of={halted} id={v.id} />}
-    <StopCard />
+    <MoveCard />
+    {!onWay && <StopCard />}
     {pending.map((p) => <AskCard key={p.requestId} p={p} id={v.id} />)}
     {also && <div className="box locked also"><p>{`This conversation is open in ${appOf(also)} too. Two programs that write to it can mix it up.`}</p><button className="btn" type="button" onClick={() => endThere({ ...get().view!.session!, also }, also)}>Close it there</button></div>}
-    {control === "view" || control === "background" ? <TakeOver /> : control && <Message place={place} full={control === "full"} />}
+    {control === "view" || control === "background" ? <TakeOver /> : control && !onWay && <Message place={place} full={control === "full"} />}
   </div>;
 }
 /** It is open in another program. That one must end first: two on one conversation would mix it up. */
@@ -43,7 +44,7 @@ function Message({ place, full }: { place: (open: boolean) => void; full: boolea
   const cwd = useView((v) => v.session!.cwd), busy = useView((v) => v.session!.status) === "busy" && full, modelNow = useView((v) => v.meter?.model), hint = useView((v) => (full && v.session!.status === "idle" && !v.edit ? v.suggestion : "")), edit = useView((v) => v.edit);
   const mode = useChoice("mode"), model = useChoice("model"), effort = useChoice("effort"), models = useModels(model.value, full ? cwd : null); // asking for them starts Claude Code
   const pickMode = (m: string) => { store.set("mode", m); if (full) void mode.pick(m); else setView({ mode: m }); };
-  const submit = () => attempt(form.current!.querySelector<HTMLButtonElement>("[type=submit]"), async () => {
+  const deliver = () => attempt(form.current!.querySelector<HTMLButtonElement>("[type=submit]"), async () => {
     const { profile } = get(), { value: text } = boxes.session!.text, draft = draftOf(v.id), files = [...filesOf(draft)], what = outgoing(text, files), message = { profile, mode: mode.value, ...what };
     if (edit) return sendEdit(v, edit, message, text, files);
     await sendOnce(draft, `/api/sessions/${v.id}/message`, message, what);
@@ -51,6 +52,7 @@ function Message({ place, full }: { place: (open: boolean) => void; full: boolea
     if (!isCurrent(v)) return;
     setView({ suggestion: "" }); answeredIn(v.id); toBottom();
   });
+  const submit = () => { askFirst(listed(get().view!), deliver); };
   /** Stop means stop: what waits does not start after it. It comes back, so you can change it or send it again. */
   const stop = (e: React.MouseEvent<HTMLButtonElement>) => attempt(e.currentTarget, async () => {
     const { back = [] } = await call<{ /** Not there from an older session service, which goes on through an update. */ back?: Sent[] }>(`/api/sessions/${v.id}/interrupt`, { back: true });
