@@ -10,7 +10,7 @@ import { endedText, groupState, start } from "./contain.ts";
 import { EFFORTS, type Mode } from "./modes.ts";
 import { claudeEnv, FILES_DIR, sessionEnv, type Profile } from "./profile.ts";
 import type { Open } from "./reopen.ts";
-import type { Ask, Option, Session } from "./sessions.ts";
+import type { Ask, Names, Option, Session } from "./sessions.ts";
 import { killGroup, runShell, type Shell } from "./shell.ts";
 import { readTodos, RUNS_ON, statusLine, toItems, toolDiff, type Item, type Todo } from "./transcript.ts";
 
@@ -176,6 +176,8 @@ export class LiveSession {
   title: string;
   /** The name in the saved conversation, as last seen. */
   #savedName: string;
+  /** The title is yours, or says that this is a copy. A name that Claude makes does not replace it. */
+  #named: boolean;
   mode: Mode;
   items: Item[];
   partial = "";
@@ -229,6 +231,7 @@ export class LiveSession {
     this.profile = o.profile;
     this.cwd = o.cwd;
     this.title = this.#savedName = o.title;
+    this.#named = o.copy !== undefined;
     this.mode = o.mode;
     this.model = o.model ?? "default";
     this.effort = o.effort ?? "";
@@ -453,12 +456,14 @@ export class LiveSession {
   /** The CLI's own command, so the new name is saved in the right profile and shows in the terminal too. */
   rename(title: string): void {
     this.title = title;
+    this.#named = true;
     this.#emitStatus();
     this.#enqueue(`/rename ${title}`, randomUUID());
   }
 
   /** /rename also works as a message and in a terminal. Only a new name in the file counts: after `rename` the file has the old one for a moment. */
-  takeName(name: string): void {
+  takeName({ name: yours, made }: Names): void {
+    const name = yours || (this.#named ? "" : made);
     if (!name || name === this.#savedName) return;
     this.#savedName = name;
     if (name === this.title) return;

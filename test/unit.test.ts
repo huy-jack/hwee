@@ -291,12 +291,13 @@ test("a session with a very long first request still has its folder", async () =
   assert.deepEqual([cwd, title], ["/work", "Long"]);
 });
 
-test("only a name from /rename counts as the name of a session, not one that Claude made", async () => {
+test("a name from /rename is kept apart from one that Claude made", async () => {
   const path = join(mkdtempSync(join(tmpdir(), "dash-test-")), "a.jsonl"), add = (l: object) => appendFileSync(path, `${JSON.stringify(l)}\n`);
   add({ type: "user", cwd: "/work" }); add({ type: "ai-title", aiTitle: "Made by Claude" });
-  assert.deepEqual([(await describe(path)).title, (await describe(path)).name], ["Made by Claude", ""]);
+  const names = async () => { const { title, name, made } = await describe(path); return [title, name, made]; };
+  assert.deepEqual(await names(), ["Made by Claude", "", "Made by Claude"]);
   add({ type: "custom-title", customTitle: "mine" }); add({ type: "ai-title", aiTitle: "Made by Claude" });
-  assert.deepEqual([(await describe(path)).title, (await describe(path)).name], ["mine", "mine"]);
+  assert.deepEqual(await names(), ["mine", "mine", "Made by Claude"]);
 });
 
 test("a session asks when Claude's last message ends with a question and you did not answer", async () => {

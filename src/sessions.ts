@@ -111,7 +111,7 @@ export function runningToSession(profile: Profile, r: Running, saved?: Saved): S
   return {
     id: r.sessionId,
     profile,
-    title: r.name || r.sessionId.slice(0, 8),
+    title: saved?.name || saved?.made || r.name || r.sessionId.slice(0, 8), // the process can still have an old name, when another one renamed the conversation
     cwd: r.cwd,
     control: background ? "background" : "view",
     // Background sessions say "blocked", terminal sessions say "waiting".
@@ -124,7 +124,7 @@ export function runningToSession(profile: Profile, r: Running, saved?: Saved): S
   };
 }
 
-type Described = { title: string; /** Given with /rename. The title is this name, or one that Claude made. */ name: string; cwd: string; answeredAt: number; line: string; prs: number[] };
+type Described = { title: string; /** Given with /rename. */ name: string; /** The name that Claude made. The title is the first of: `name`, `made`, your last message. */ made: string; cwd: string; answeredAt: number; line: string; prs: number[] };
 export type Saved = Described & { mtime: number };
 
 export async function describe(path: string): Promise<Described> {
@@ -150,7 +150,7 @@ export async function describe(path: string): Promise<Described> {
       const { bytesRead } = await file.read(head, 0, head.length, 0);
       cwd = parseLines(head.toString("utf8", 0, bytesRead)).find((l) => typeof l.cwd === "string")?.cwd ?? "";
     }
-    return { title: (custom || auto || prompt).slice(0, 120), name: custom.slice(0, 120), cwd, answeredAt, line, prs: [...prs] };
+    return { title: (custom || auto || prompt).slice(0, 120), name: custom.slice(0, 120), made: auto.slice(0, 120), cwd, answeredAt, line, prs: [...prs] };
   } finally {
     await file.close();
   }
@@ -164,8 +164,11 @@ export async function saved(path: string, mtime: number): Promise<Saved> {
   return hit;
 }
 
-/** The name given with /rename, in the dashboard or in a terminal. Empty when there is none. */
-export async function savedName(profile: Profile, id: string): Promise<string> {
+/** The saved conversation of a session, when there is one already. */
+export async function savedOf(profile: Profile, id: string): Promise<Saved | undefined> {
   const path = await findTranscript(profile, id);
-  return path ? (await saved(path, (await stat(path)).mtimeMs)).name : "";
+  return path ? saved(path, (await stat(path)).mtimeMs) : undefined;
 }
+export type Names = Pick<Described, "name" | "made">;
+/** The name given with /rename, in the dashboard or in a terminal, and the one that Claude made. Empty when there is none. */
+export async function savedNames(profile: Profile, id: string): Promise<Names> { const { name = "", made = "" } = (await savedOf(profile, id)) ?? {}; return { name, made }; }

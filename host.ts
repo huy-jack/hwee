@@ -13,7 +13,7 @@ import { EFFORTS, MODES, type Mode } from "./src/modes.ts";
 import { sessionPart } from "./src/part.ts";
 import { FILES_DIR, gitTop, type Profile, wrongFolder } from "./src/profile.ts";
 import { reopenAll, saveOpen, waits } from "./src/reopen.ts";
-import { claude, describe, listRunning, runningToSession, savedName, type Session } from "./src/sessions.ts";
+import { claude, describe, listRunning, runningToSession, savedNames, savedOf, type Session } from "./src/sessions.ts";
 import { holdSocket, LINK, SOCKET } from "./src/socket.ts";
 import { readState } from "./src/state.ts";
 import { findTranscript, parseLines, readFrom, readTail, readTodos, toItems } from "./src/transcript.ts";
@@ -70,9 +70,9 @@ async function locate(profile: Profile, id: string, maxAge = 0): Promise<{ sessi
   if (owned) return { session: owned.summary(), path: null };
   const running = (await listRunning(profile, maxAge)).find((s) => s.sessionId === id);
   const path = await findTranscript(profile, id);
-  if (running) return { session: runningToSession(profile, running), jobId: running.id, path };
+  if (running) return { session: runningToSession(profile, running, await savedOf(profile, id)), jobId: running.id, path };
   if (!path) throw new HttpError(404, "Session not found.");
-  const { name, ...saved } = await describe(path);
+  const { name, made, ...saved } = await describe(path);
   return { session: { ...saved, id, profile, title: saved.title || id.slice(0, 8), control: "resume", status: "stopped", updatedAt: statSync(path).mtimeMs }, path };
 }
 
@@ -206,7 +206,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
   if (req.headers["x-link"] !== LINK) throw new HttpError(409, `The page is newer than the service that runs your sessions. Restart that service: systemctl --user restart ${process.env.DASHBOARD_UNIT ?? "claude-dashboard"}-sessions`);
   if (req.method === "GET" && url.pathname === "/live") {
     const all = [...live.values()];
-    await Promise.all(all.map(async (s) => s.takeName(await savedName(s.profile, s.id).catch(() => ""))));
+    await Promise.all(all.map(async (s) => s.takeName(await savedNames(s.profile, s.id).catch(() => ({ name: "", made: "" })))));
     return json(res, 200, { sessions: all.map((s) => ({ ...s.summary(), browser: s.browser, used: s.browserUsed })), limits: all.map((s) => ({ profile: s.profile, fiveHour: s.meter.fiveHour })), moves, part: PART, started: STARTED, waits: waits() } satisfies Open);
   }
   if (req.method === "GET" && url.pathname === "/memory") return json(res, 200, { sessions: [...live.values()].map((s) => s.memory()).filter((m) => m !== null) });

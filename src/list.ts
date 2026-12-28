@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { isOver, OTHER } from "./holder.ts";
 import { dirOf, type Profile } from "./profile.ts";
 import { prLink, unique, type PrLink } from "./prlinks.ts";
-import { runningToSession, saved, type Session } from "./sessions.ts";
-import { findTranscript, statusLine } from "./transcript.ts";
+import { runningToSession, saved, savedOf, type Session } from "./sessions.ts";
+import { statusLine } from "./transcript.ts";
 import { trace } from "./work.ts";
 import { listYours } from "./yours.ts";
 
@@ -67,7 +67,7 @@ async function recent(profile: Profile, days: number): Promise<Session[]> {
   const files = await transcripts(profile, Date.now() - days * 86_400_000);
   const sessions: Session[] = [];
   for (const f of files.slice(0, days > 14 ? 150 : 55)) {
-    const { mtime, name, ...rest } = await saved(f.path, f.mtime);
+    const { mtime, name, made, ...rest } = await saved(f.path, f.mtime);
     if (rest.title && rest.cwd) sessions.push({ id: f.id, profile, control: "resume", status: "stopped", updatedAt: mtime, ...rest });
   }
   return sessions;
@@ -76,7 +76,7 @@ async function recent(profile: Profile, days: number): Promise<Session[]> {
 /** Owned sessions win over the CLI's list, which wins over saved history. A pinned session is always in it, however old. */
 export async function listAll(profile: Profile, owned: Session[], pinned: string[] = [], days = 14, problem?: string): Promise<{ sessions: Session[]; errors: string[] }> {
   const errors: string[] = problem ? [problem] : [];
-  const now = async (id: string) => { const path = await findTranscript(profile, id); return path ? saved(path, (await stat(path)).mtimeMs) : undefined; };
+  const now = (id: string) => savedOf(profile, id);
   const seen = new Map(await Promise.all(owned.filter((s) => s.profile === profile).map(async (s): Promise<[string, Session]> => [s.id, { ...s, prs: (await now(s.id))?.prs ?? [] }])));
   const add = (s: Session) => { if (!seen.has(s.id)) seen.set(s.id, s); };
   try {
@@ -89,7 +89,7 @@ export async function listAll(profile: Profile, owned: Session[], pinned: string
     (await recent(profile, days)).forEach(add);
     await Promise.all(pinned.filter((id) => !seen.has(id)).map(async (id) => {
       const s = await now(id);
-      if (s?.cwd) { const { mtime, name, ...rest } = s; add({ id, profile, control: "resume", status: "stopped", updatedAt: mtime, ...rest, title: rest.title || id.slice(0, 8) }); }
+      if (s?.cwd) { const { mtime, name, made, ...rest } = s; add({ id, profile, control: "resume", status: "stopped", updatedAt: mtime, ...rest, title: rest.title || id.slice(0, 8) }); }
     }));
   } catch (e) { errors.push(`Could not list sessions (${(e as Error).message.split("\n")[0]})`); }
   const known = await jobs(profile);

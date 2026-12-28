@@ -5,7 +5,7 @@ import { alerts, health, watchNow, type Told } from "./health.ts";
 import { openSessions, type Open } from "./link.ts";
 import { setWarned, tells, warnedUntil } from "./marks.ts";
 import { nameOf, profileIds, type Profile } from "./profile.ts";
-import { runningToSession, type Session } from "./sessions.ts";
+import { runningToSession, savedOf, type Session } from "./sessions.ts";
 import { isQuiet, settings } from "./settings.ts";
 import { DIR, readState, writeState } from "./state.ts";
 import { listYours } from "./yours.ts";
@@ -174,7 +174,7 @@ function keepKnown(): void {
 async function look(profile: Profile, open: Open): Promise<void> {
   const owned = open.sessions.filter((s) => s.profile === profile), ids = new Set(open.sessions.map((s) => s.id));
   let others: Session[] | null = null;
-  try { others = (await listYours(profile)).filter((r) => !ids.has(r.sessionId)).map((r) => runningToSession(profile, r)); } catch { /* unknown, not gone */ }
+  try { others = await Promise.all((await listYours(profile)).filter((r) => !ids.has(r.sessionId)).map(async (r) => runningToSession(profile, r, await savedOf(profile, r.sessionId)))); } catch { /* unknown, not gone */ }
   const before = known.get(profile) ?? null;
   if (!before && !others) return;
   const now = news(before, [...owned, ...(others ?? [])], isQuiet(settings().quiet));
