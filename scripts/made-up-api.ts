@@ -57,17 +57,17 @@ export async function until<T>(what: string, look: () => T | Promise<T>, ms = 15
   }
 }
 /** A home folder with the profiles "a" and "b", and the session service on it. */
-export async function home(api: Api, sends: Record<string, string[]> = { a: ["b"], b: ["a"] }) {
+export async function home(api: Api, sends: Record<string, string[]> = { a: ["b"], b: ["a"] }, /** A real one only for a test with the page service. */ port = 1) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mv-"))), state = join(root, "state"), work = join(root, "work"), dir = (p: string) => join(root, p), bin = join(root, "claude");
   for (const d of [state, work, join(root, "run")]) mkdirSync(d);
   for (const p of ["a", "b"]) { mkdirSync(dir(p)); writeFileSync(join(dir(p), "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: `${api.url}/${p}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CODE_MAX_RETRIES: "0" } })); }
   const profiles = (more: Record<string, object> = {}, to = sends) => writeFileSync(join(state, "profiles.json"), JSON.stringify({ profiles: ["a", "b"].map((id) => ({ id, name: id.toUpperCase(), dir: dir(id), folders: [], colour: "pink", keys: true, sendsTo: to[id] ?? [], ...more[id] })) }));
   profiles();
-  // `claude agents --json`: nothing runs outside this service.
-  writeFileSync(bin, "#!/bin/sh\necho '[]'\n"); chmodSync(bin, 0o755);
-  const env = { PATH: process.env.PATH, HOME: root, XDG_RUNTIME_DIR: join(root, "run"), DASHBOARD_STATE_DIR: state, DASHBOARD_FILES_DIR: join(root, "files"), DASHBOARD_PORT: "1", DASHBOARD_CLAUDE_BIN: bin, ANTHROPIC_API_KEY: "sk-ant-made-up", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1", DISABLE_AUTOUPDATER: "1", HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1" };
+  // `claude agents --json`: nothing runs outside this service. `claude auth status --json`: every profile has a login.
+  writeFileSync(bin, "#!/bin/sh\n[ \"$1\" = auth ] && echo '{\"loggedIn\":true}' || echo '[]'\n"); chmodSync(bin, 0o755);
+  const env = { PATH: process.env.PATH, HOME: root, XDG_RUNTIME_DIR: join(root, "run"), DASHBOARD_STATE_DIR: state, DASHBOARD_FILES_DIR: join(root, "files"), DASHBOARD_PORT: String(port), DASHBOARD_CLAUDE_BIN: bin, ANTHROPIC_API_KEY: "sk-ant-made-up", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1", DISABLE_AUTOUPDATER: "1", HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1" };
   let host: ChildProcess, log = "";
-  const socket = join(state, "host-1.sock");
+  const socket = join(state, `host-${port}.sock`);
   const ask = (method: string, path: string, body?: object) => new Promise<{ status: number; body: any }>((done, fail) => {
     const up = request({ socketPath: socket, agent: false, method, path, headers: { "x-link": "1", "content-type": "application/json" } }, async (res) => { let t = ""; for await (const c of res.setEncoding("utf8")) t += c; done({ status: res.statusCode!, body: JSON.parse(t || "{}") }); });
     up.on("error", fail); up.end(body && JSON.stringify(body));
@@ -79,6 +79,17 @@ export async function home(api: Api, sends: Record<string, string[]> = { a: ["b"
   };
   const stop = (signal: NodeJS.Signals = "SIGTERM") => new Promise<void>((r) => { host.once("exit", () => r()); host.kill(signal); });
   await start();
+  let front: ChildProcess | undefined;
+  /** The page service too, as a browser sees it. Gives the way to ask it, logged in with a made-up password. */
+  const page = async () => {
+    const password = "made-up-password-of-a-test"; writeFileSync(join(state, "token"), password);
+    const settings = Object.assign({}, env, { DASHBOARD_SPLIT: "1" });
+    front = spawn(process.execPath, [resolve(import.meta.dirname, "../server.ts")], { env: settings, stdio: ["ignore", "pipe", "pipe"] });
+    for (const s of [front.stdout!, front.stderr!]) s.setEncoding("utf8").on("data", (d) => { log += d; });
+    const url = `http://127.0.0.1:${port}`, json = { "content-type": "application/json" };
+    const res = await until("the page service", () => fetch(`${url}/api/login`, { method: "POST", headers: json, body: JSON.stringify({ password }) }).catch(() => null)), cookie = res.headers.get("set-cookie")!.split(";")[0];
+    return { url, cookie, ask: async (method: string, path: string, body?: object): Promise<{ status: number; body: any }> => { const r = await fetch(`${url}${path}`, { method, headers: { ...json, cookie }, body: body && JSON.stringify(body) }); return { status: r.status, body: await r.json() }; } };
+  };
   const post = (id: string, action: string, body: object = {}) => ask("POST", `/api/sessions/${id}/${action}`, body);
   const list = async (): Promise<any[]> => (await ask("GET", "/live")).body.sessions;
   /** Every id that a profile has a conversation of. */
@@ -91,7 +102,7 @@ export async function home(api: Api, sends: Record<string, string[]> = { a: ["b"
     up.on("error", (e) => { if (!events.length) fail(e); }); up.end();
   });
   return {
-    root, work, dir, state, ask, post, list, ids, watch, start, stop, profiles, log: () => log,
+    root, work, dir, state, page, ask, post, list, ids, watch, start, stop, profiles, log: () => log,
     project: (p: string) => join(dir(p), "projects", work.replace(/[^a-zA-Z0-9]/g, "-")),
     idle: (id: string) => until(`${id} to be idle`, async () => (await list()).some((s) => s.id === id && s.status === "idle")),
     /** A session in `p` that has one answer. */
@@ -101,7 +112,7 @@ export async function home(api: Api, sends: Record<string, string[]> = { a: ["b"
       await until("its answer", async () => (await list()).some((s) => s.id === body.id && s.status === "idle" && s.answeredAt));
       return body.id;
     },
-    notes: (): any[] => { const f = join(state, "moves-1.json"); return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")).list : []; },
-    end: async () => { if (host.exitCode === null && host.signalCode === null) await stop(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); },
+    notes: (): any[] => { const f = join(state, `moves-${port}.json`); return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")).list : []; },
+    end: async () => { front?.kill("SIGKILL"); if (host.exitCode === null && host.signalCode === null) await stop(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); },
   };
 }
