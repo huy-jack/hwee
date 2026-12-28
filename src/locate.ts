@@ -1,12 +1,12 @@
-import { existsSync, statSync } from "node:fs";
-import { HttpError, parseFolder } from "./http.ts";
+import { statSync } from "node:fs";
+import { HttpError, parseFolder, standingFolder } from "./http.ts";
 import { live } from "./live.ts";
 import type { Profile } from "./profile.ts";
 import { describe, listRunning, runningToSession, savedOf, type Session } from "./sessions.ts";
 import { findTranscript } from "./transcript.ts";
 
-/** The folder of a session. A worktree can be removed later; then Claude Code goes on in the main checkout, and so does this. */
-export const folderOf = (cwd: string) => parseFolder(existsSync(cwd) ? cwd : cwd.replace(/\/\.claude\/worktrees\/.*$/, ""));
+/** The folder of a session. */
+export const folderOf = (cwd: string) => parseFolder(standingFolder(cwd));
 
 /** Fresh look at who holds a session. Every write goes through this, never through a cached list. */
 export async function locate(profile: Profile, id: string, maxAge = 0): Promise<{ session: Session; jobId?: string; path: string | null }> {

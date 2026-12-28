@@ -156,7 +156,7 @@ async function stream(req: IncomingMessage, res: ServerResponse, profile: Profil
   if (owned) {
     open();
     tellMoves();
-    send({ type: "snapshot", edits: true, moves: true, move: moveOf(id), session: owned.summary(), mode: owned.mode, model: owned.model, effort: owned.effort, halted: owned.halted, items: owned.items.slice(-400), partial: owned.partial, pending: owned.pending, init: owned.init, work: owned.workNow, todos: owned.todos, meter: owned.meter, suggestion: owned.suggestion });
+    send({ type: "snapshot", edits: true, move: moveOf(id), session: owned.summary(), mode: owned.mode, model: owned.model, effort: owned.effort, halted: owned.halted, items: owned.items.slice(-400), partial: owned.partial, pending: owned.pending, init: owned.init, work: owned.workNow, todos: owned.todos, meter: owned.meter, suggestion: owned.suggestion });
     unsubscribe = owned.subscribe((e: LiveEvent) => { send(e); if (e.type === "closed") res.end(); });
   } else {
     const { session, path } = await locate(profile, id, 3_000);
@@ -165,7 +165,7 @@ async function stream(req: IncomingMessage, res: ServerResponse, profile: Profil
     if (stopped) return;
     open();
     tellMoves();
-    send({ type: "snapshot", edits: true, moves: true, move: moveOf(id), session, items: tail.items, partial: "", pending: [], work: [], todos });
+    send({ type: "snapshot", edits: true, move: moveOf(id), session, items: tail.items, partial: "", pending: [], work: [], todos });
     let next = tail.next;
     let known = `${session.control}/${session.status}`;
     let working = false;
@@ -200,7 +200,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
   if (req.method === "GET" && url.pathname === "/live") {
     const all = [...live.values()];
     await Promise.all(all.map(async (s) => s.takeName(await savedNames(s.profile, s.id).catch(() => ({ name: "", made: "" })))));
-    return json(res, 200, { sessions: all.map((s) => ({ ...s.summary(), browser: s.browser, used: s.browserUsed })), limits: all.map((s) => ({ profile: s.profile, fiveHour: s.meter.fiveHour })), moves, part: PART, started: STARTED, waits: waits() } satisfies Open);
+    return json(res, 200, { sessions: all.map((s) => ({ ...s.summary(), browser: s.browser, used: s.browserUsed })), limits: all.map((s) => ({ profile: s.profile, fiveHour: s.meter.fiveHour })), moves, part: PART, started: STARTED, waits: waits(), carries: true } satisfies Open);
   }
   if (req.method === "GET" && url.pathname === "/memory") return json(res, 200, { sessions: [...live.values()].map((s) => s.memory()).filter((m) => m !== null) });
   if (req.method === "GET" && url.pathname === "/api/catalog") return json(res, 200, await catalog(parseProfile(url.searchParams.get("profile")), parseFolder(url.searchParams.get("cwd"))));

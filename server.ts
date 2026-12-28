@@ -29,6 +29,11 @@ import { checkProfile, details, removeProfile, saveProfile, shown } from "./src/
 import { prLink } from "./src/prlinks.ts";
 import { addPrompt, removePrompt, savedPrompts } from "./src/prompts.ts";
 import { readPullFiles, readPulls, withPulls } from "./src/pulls.ts";
+import { briefOf } from "./src/brief.ts";
+import { allMoves, moveOf, type Moves } from "./src/moved.ts";
+import { rooms } from "./src/room.ts";
+import { separate } from "./src/separate.ts";
+import { targetsOf } from "./src/targets.ts";
 import { addDevice, deviceOf, ENDS_SOON, findDevice, hearing, keepDevicesOf, parseDevice, publicKey, removeDevice, removeDevicesOf, send, tellAdded, tellEnds, tellInvited, watch } from "./src/push.ts";
 import { describe } from "./src/sessions.ts";
 import { change, settings } from "./src/settings.ts";
@@ -141,10 +146,16 @@ const openFolder = (id: string) => openSessions().then((open) => open.sessions.f
 const browserOf = async (id: string) => (await openSessions()).sessions.find((s) => s.id === id)?.browser;
 
 /** What the session service answers. The rest is answered here, so it also works while that service restarts. */
-const THERE = new Set("stream pending context mcp message takeback run stopshell stopwork takeover stop end continue leave copy edit interrupt close closeidle mode model effort rename answer".split(" "));
+const THERE = new Set("stream pending context mcp message takeback run stopshell stopwork takeover stop end continue leave copy edit interrupt close closeidle move cancelmove dropmove mode model effort rename answer".split(" "));
+
+/** The ones in the list that go to another profile, or came from one. A new one is not there before its account has answered, except when it is open. */
+function withMoves<T extends { id: string; control: string }>(sessions: T[]): { sessions: T[]; moves: Record<string, Moves> } {
+  const starting = allMoves().filter((m) => m.state === "starting"), hidden = new Set(starting.map((m) => m.temp)), early = new Set(starting.map((m) => m.to.id)), here = sessions.filter((s) => !hidden.has(s.id) && (s.control === "full" || !early.has(s.id)));
+  return { sessions: here, moves: Object.fromEntries(here.map((s) => [s.id, moveOf(s.id)] as const).filter(([, m]) => m.went || m.came)) };
+}
 
 /** These can start a new Claude Code process. */
-const STARTS = new Set(["message", "run", "copy", "edit"]);
+const STARTS = new Set(["message", "run", "copy", "edit", "move"]);
 /** 428 asks you first, and "anyway" is your yes. 503 is a no: with almost no memory left, one more process can end the others. */
 async function admit(url: URL, id?: string): Promise<void> {
   const { answer, text } = admission(health(), settings().guard, url.searchParams.has("anyway"));
@@ -167,7 +178,7 @@ function parseLang(value: unknown): Lang {
 async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Login): Promise<void> {
   const match = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(\w+)$/);
   if (match ? THERE.has(match[2]) : url.pathname === "/api/catalog" || (url.pathname === "/api/sessions" && req.method === "POST")) {
-    const start = async () => { if (req.method === "POST" && (!match || STARTS.has(match[2]))) await admit(url, match?.[2] === "copy" || match?.[2] === "edit" ? undefined : match?.[1]); };
+    const start = async () => { if (req.method === "POST" && (!match || STARTS.has(match[2]))) await admit(url, ["copy", "edit", "move"].includes(match?.[2] ?? "") ? undefined : match?.[1]); };
     const key = req.headers["idempotency-key"];
     if (req.method === "POST" && isKey(key)) { // a message: the same one again gets the first answer
       const body = await wholeBody(req), { status, headers, body: answer } = await once(key, async () => { await start(); return relay(req.url!, body); });
@@ -180,15 +191,16 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
   if (req.method === "GET" && url.pathname === "/api/sessions") {
     // A new device, or one that looked at a profile that is gone, gets the first one.
     const profile = (findProfile(url.searchParams.get("profile")) ?? profiles()[0]).id;
-    const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, problem: e.message }));
-    const { sessions, errors } = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem);
-    return json(res, 200, { profile, profiles: shown(), sessions: await withPulls(await withAsking(await withBrowsers(sessions))), errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
+    const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, carries: o.carries === true, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, carries: false, problem: e.message }));
+    const all = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem), { errors } = all, { sessions, moves } = withMoves(all.sessions);
+    return json(res, 200, { profile, profiles: shown(), sessions: await withPulls(await withAsking(await withBrowsers(sessions))), errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
   }
   if (url.pathname.startsWith("/api/terminals")) await admitTerminal(req);
   if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: (await openTerminals()).terminals });
   if (req.method === "GET" && url.pathname === "/api/folder") { const cwd = parseFolder(url.searchParams.get("cwd")); return json(res, 200, { git: gitTop(cwd) === cwd }); }
   if (req.method === "GET" && url.pathname === "/api/folders") return json(res, 200, await lookFolder(parseProfile(url.searchParams.get("profile")), (url.searchParams.get("path") ?? "").slice(0, 1_000)));
   if (req.method === "GET" && url.pathname === "/api/profiles") return json(res, 200, details());
+  if (req.method === "GET" && url.pathname === "/api/profiles/room") return json(res, 200, { rooms: await rooms(url.searchParams.has("fresh")) });
   if (req.method === "GET" && url.pathname === "/api/profiles/check") return json(res, 200, await checkProfile(parseProfile(url.searchParams.get("profile"))));
   if (req.method === "GET" && url.pathname === "/api/tickets/links") { const p = parseProfile(url.searchParams.get("profile")); return json(res, 200, { links: url.searchParams.has("fresh") ? await lookAgain(p) : linksOf(p) }); }
   if (req.method === "GET" && url.pathname === "/api/version") return json(res, 200, { ...VERSION, started: STARTED });
@@ -273,6 +285,12 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     }
     const profile = parseProfile(url.searchParams.get("profile"));
     const path = await findTranscript(profile, id);
+    if (what === "targets") return json(res, 200, await targetsOf(profile, id, { model: (url.searchParams.get("model") ?? "").slice(0, 80) }));
+    if (what === "brief") {
+      const text = await briefOf(profile, id);
+      if (!text) throw new HttpError(409, "This session has saved nothing yet. Try again in a few seconds.");
+      return json(res, 200, { text });
+    }
     if (what === "changes") {
       const seen = path ? await trace(path) : { edited: [], visited: [], commits: [] };
       return json(res, 200, { folders: await readChanges([...seen.edited, ...seen.visited, ...((cwd) => (cwd ? [cwd] : []))(await openFolder(id))], seen.commits) });
@@ -363,6 +381,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       return;
     }
     case "/api/profiles/save": { const id = saveProfile(body); return json(res, 200, { id, profile: id, profiles: shown() }); }
+    case "/api/profiles/separate": return json(res, 200, await separate(parseProfile(body.profile), parseFolder(body.cwd)));
     case "/api/profiles/remove": {
       // When the open sessions are not known, this fails: one of them could be in that profile.
       removeProfile(body.id, (await openSessions()).sessions.map((s) => s.profile));

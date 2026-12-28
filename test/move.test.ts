@@ -29,7 +29,7 @@ describe("a session goes on in another profile", { concurrency: 4 }, () => {
     mkdirSync(join(p.dir("a"), "tasks", one), { recursive: true }); writeFileSync(join(p.dir("a"), "tasks", one, "1.json"), JSON.stringify({ id: "1", subject: "Cut the kiwi", status: "pending" }));
     await p.post(one, "rename", { title: "Fruit" }); await p.idle(one);
     const before = readFileSync(join(p.project("a"), `${one}.jsonl`), "utf8");
-    const watching = await p.watch("a", one); assert.equal(watching.first.moves, true, "this service can do it");
+    const watching = await p.watch("a", one); assert.deepEqual(watching.first.move, {}); assert.equal((await p.ask("GET", "/live")).body.carries, true, "this service can do it");
     const { status, body } = await p.move(one); assert.equal(status, 201, body.error);
     const two = body.id; assert.notEqual(two, one); assert.equal(body.profile, "b"); assert.equal(body.title, "Fruit");
     await p.note(one, "done"); await until("the first one to close", async () => (await p.list()).every((s) => s.id !== one));

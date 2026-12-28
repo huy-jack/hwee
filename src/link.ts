@@ -2,7 +2,8 @@ import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline, type Duplex } from "node:stream";
 import { HttpError } from "./http.ts";
 import type { Meter } from "./live.ts";
-import { moveMarks } from "./marks.ts";
+import { moveMarks, takeAlong } from "./marks.ts";
+import { allMoves } from "./moved.ts";
 import type { Answer } from "./once.ts";
 import type { Profile } from "./profile.ts";
 import type { Session } from "./sessions.ts";
@@ -10,7 +11,7 @@ import { LINK, SOCKET, TERM_SOCKET } from "./socket.ts";
 import type { TerminalInfo } from "./terminals.ts";
 
 /** The sessions that are open in the dashboard, both profiles together. */
-export type Open = { sessions: Session[]; limits: { profile: Profile; fiveHour: Meter["fiveHour"] }[]; moves: { n: number; from: string; to: string }[]; part: string; started: number; /** Not open again yet, because almost no memory is free. */ waits: number };
+export type Open = { sessions: Session[]; limits: { profile: Profile; fiveHour: Meter["fiveHour"] }[]; moves: { n: number; from: string; to: string }[]; part: string; started: number; /** It can move a session to another profile. Not there from an older one. */ carries?: true; /** Not open again yet, because almost no memory is free. */ waits: number };
 
 const RUNS = { [SOCKET]: "runs your sessions", [TERM_SOCKET]: "holds your terminals" };
 const down = (at = SOCKET) => new HttpError(503, `The service that ${RUNS[at]} is not running. It starts again by itself in a few seconds.`);
@@ -39,6 +40,7 @@ function ask(method: string, path: string, body?: object, at = SOCKET): Promise<
 export async function openSessions(): Promise<Open> {
   const open: Open = await ask("GET", "/live");
   for (const m of open.moves) { moveMarks(m.from, m.to); await ask("POST", "/moved", { from: m.from, to: m.to }, TERM_SOCKET).catch(() => {}); } // without that service there is no terminal to move
+  for (const m of open.carries ? allMoves().filter((m) => m.state === "done" && !m.told) : []) { takeAlong(m.from, m.to); await ask("POST", "/carried", { id: m.to.id }); }
   if (open.moves.length) await ask("POST", "/moved", { n: open.moves.at(-1)!.n });
   return open;
 }

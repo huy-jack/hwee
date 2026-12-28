@@ -43,6 +43,13 @@ export function moveMarks(from: string, to: string): void {
   if (Object.hasOwn(marks.tickets, from)) save({ tickets: { ...marks.tickets, [to]: marks.tickets[from] } });
 }
 
+/** The work goes on in another profile, so your marks go there too. */
+export function takeAlong(from: { profile: Profile; id: string }, to: { profile: Profile; id: string }): void {
+  if (pins(from.profile).includes(from.id)) { setPin(from.profile, from.id, false); setPin(to.profile, to.id, true); }
+  if (marks.tell.includes(from.id)) save({ tell: marks.tell.map((x) => (x === from.id ? to.id : x)) });
+  if (Object.hasOwn(marks.tickets, from.id)) setTicket(to.id, marks.tickets[from.id]);
+}
+
 export const viewedIn = (folder: string): Map<string, string> => new Map(Object.hasOwn(marks.viewed, folder) ? marks.viewed[folder] : []);
 export function setViewed(folder: string, path: string, stamp: string | null): void {
   const files = viewedIn(folder);
