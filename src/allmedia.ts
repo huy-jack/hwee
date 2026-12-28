@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readFileSync, realpathSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { setImmediate as pause } from "node:timers/promises";
-import { clean, inGit, locksOf, mentionsOf, type Cleaned } from "./clean.ts";
+import { clean, inGit, locksOf, mentionsOf, withReal, type Cleaned } from "./clean.ts";
 import { makeGallery } from "./gallery.ts";
 import { openSessions } from "./link.ts";
 import { transcripts } from "./list.ts";
@@ -21,31 +21,38 @@ import { findTranscript } from "./transcript.ts";
 export async function openNow(): Promise<{ id: string; paths: Set<string> }[]> {
   const ids = new Map<string, Profile>((await openSessions()).sessions.map((s) => [s.id, s.profile]));
   for (const all of await Promise.all(profileIds().map(async (p) => (await listRunning(p)).map((r) => [r.sessionId, p] as const)))) for (const [id, p] of all) if (!ids.has(id)) ids.set(id, p);
-  return (await Promise.all([...ids].map(async ([id, profile]) => { const path = await findTranscript(profile, id); return path ? [{ id, paths: mentionsOf((await bookOf(path)).seen) }] : []; }))).flat();
+  return (await Promise.all([...ids].map(async ([id, profile]) => { const path = await findTranscript(profile, id); return path ? [{ id, paths: await mentionsOf((await bookOf(path)).seen) }] : []; }))).flat();
 }
 export const othersThan = async (id: string) => (await openNow()).filter((o) => o.id !== id).map((o) => o.paths);
 
+/** On a Mac the folder for temporary files is behind a link. */
+const TMP = (() => { try { return realpathSync(tmpdir()); } catch { return tmpdir(); } })();
 /**
  * In a place for things that nobody keeps. Only these go without a look at each picture. In a project folder a picture can be
  * proof for a ticket, or the work itself: no answer has to name it, and Git does not have to know it. A place that is not here stays.
  */
 export function isTemporary(path: string, claude = profileIds().map(dirOf)): boolean {
   const p = resolve(path), under = (root: string) => p.startsWith(resolve(root) + sep);
-  return ["/tmp", tmpdir(), CACHE].some(under) || p.split(sep).slice(0, -1).some((part) => part.startsWith(".playwright")) || claude.some((root) => under(root) && p.slice(resolve(root).length).split(sep).slice(0, -1).includes("tmp"));
+  return ["/tmp", "/private/tmp", tmpdir(), TMP, CACHE].some(under) || p.split(sep).slice(0, -1).some((part) => part.startsWith(".playwright")) || claude.some((root) => under(root) && p.slice(resolve(root).length).split(sep).slice(0, -1).includes("tmp"));
 }
 
 /** One file of a conversation. `stays`: a rule that never changes keeps it. */
 type Kept = { id: string; path: string; image: boolean; forYou: boolean; stays: boolean; at: number };
-type Known = { size: number; mtime: number; files: Kept[] };
-const VERSION = 1, FILE = join(DIR, "media.json");
+/** `shows`: what its answers name, also a file that is not there now, for it can come back. */
+type Known = { size: number; mtime: number; files: Kept[]; shows: string[] };
+const VERSION = 2, FILE = join(DIR, "media.json");
 let known: Map<string, Known> | null = null;
 function remembered(): Map<string, Known> {
   if (!known) try { const r = JSON.parse(readFileSync(FILE, "utf8")); known = new Map(r.version === VERSION ? Object.entries(r.talks as Record<string, Known>) : []); } catch { known = new Map(); }
   return known;
 }
-async function lookInto(path: string): Promise<Kept[]> {
+async function lookInto(path: string): Promise<Pick<Known, "files" | "shows">> {
   const { seen } = await bookOnce(path), pieces = (await makeGallery(seen)).groups.flatMap((g) => g.pieces).filter((p) => p.path), locks = await locksOf(pieces, seen, [], false);
-  return pieces.filter((p) => locks.get(p) !== "none").map((p) => ({ id: p.id, path: p.path, image: p.kind === "image", forYou: p.forYou, stays: locks.has(p), at: p.at }));
+  return {
+    files: pieces.filter((p) => locks.get(p) !== "none").map((p) => ({ id: p.id, path: p.path, image: p.kind === "image", forYou: p.forYou, stays: locks.has(p), at: p.at })),
+    // Without the file nobody can say which one a short name means. Then it is each one with that name.
+    shows: [...new Set(pieces.filter((p) => p.forYou).flatMap((p) => [p.path, ...(p.file ? [] : seen.paths.get(basename(p.path)) ?? [])]))],
+  };
 }
 
 export const AGES = [0, 7, 30] as const;
@@ -56,30 +63,36 @@ type Check = { id: string; size: number; changed: number; age: number };
 let now: AllMedia = { looks: null, problem: "", stamp: "", at: 0, talks: [], total: { files: 0, bytes: 0 }, checks: AGES.map(() => ({ files: 0, bytes: 0 })) }, chosen = new Map<string, { path: string; checks: Check[] }>(), shown = new Set<string>();
 const DAY = 86_400_000, add = (s: Sum, bytes: number) => { s.files++; s.bytes += bytes; }, none = (): Sum => ({ files: 0, bytes: 0 });
 
-async function look(): Promise<void> {
-  const memory = remembered(), talks = (await Promise.all(profileIds().map(async (profile) => (await transcripts(profile)).map((t) => ({ ...t, profile }))))).flat(), looks = (now = { ...now, looks: { done: 0, of: talks.length }, problem: "" }).looks!;
-  const next = new Map<string, Known>();
+/** Reads each conversation that changed since the last time. */
+async function readAll(begins: (of: number) => void, step: () => void) {
+  const memory = remembered(), talks = (await Promise.all(profileIds().map(async (profile) => (await transcripts(profile)).map((t) => ({ ...t, profile }))))).flat(), next = new Map<string, Known>();
+  begins(talks.length);
   for (const t of talks) {
     const s = await stat(t.path).catch(() => null), was = memory.get(t.path);
-    if (s) next.set(t.path, was?.size === s.size && was.mtime === s.mtimeMs ? was : { size: s.size, mtime: s.mtimeMs, files: await lookInto(t.path) });
-    looks.done++; await pause(); // the other pages get their turn
+    if (s) next.set(t.path, was?.size === s.size && was.mtime === s.mtimeMs ? was : { size: s.size, mtime: s.mtimeMs, ...await lookInto(t.path) });
+    step(); await pause(); // the other pages get their turn
   }
   known = next; writeSecret(FILE, JSON.stringify({ version: VERSION, talks: Object.fromEntries(next) }));
-  const sizes = new Map((await Promise.all([...new Set([...next.values()].flatMap((k) => k.files.map((f) => f.path)))].map(async (p) => [p, await stat(p).catch(() => null)] as const))).flatMap(([p, s]) => (s?.isFile() ? [[p, s] as const] : [])));
   // What an answer shows in one session is no check in another one.
-  shown = new Set([...next.values()].flatMap((k) => k.files.filter((f) => f.forYou).map((f) => f.path)));
-  const { saved: inRepo, unsure } = await inGit([...sizes.keys()]), open = await openNow(), at = Date.now(), total = none(), sums = AGES.map(none), counted = new Set<string>(), checked = new Set<string>(), out: Talk[] = [];
+  shown = await withReal(new Set([...next.values()].flatMap((k) => k.shows)));
+  return { talks, next };
+}
+async function look(): Promise<void> {
+  const { talks, next } = await readAll((of) => { now = { ...now, looks: { done: 0, of }, problem: "" }; }, () => { now.looks!.done++; });
+  const sizes = new Map((await Promise.all([...new Set([...next.values()].flatMap((k) => k.files.map((f) => f.path)))].map(async (p) => [p, await stat(p).catch(() => null)] as const))).flatMap(([p, s]) => (s?.isFile() ? [[p, s] as const] : [])));
+  const reals = new Map(await Promise.all([...sizes.keys()].map(async (p) => [p, await realpath(p).catch(() => p)] as const)));
+  const { saved: inRepo, unsure } = await inGit([...new Set(reals.values())]), open = await openNow(), at = Date.now(), total = none(), sums = AGES.map(none), counted = new Set<string>(), checked = new Set<string>(), out: Talk[] = [];
   chosen = new Map();
   for (const t of talks) {
     const forYou = none(), checks = AGES.map(none), list = new Map<string, Check>(), mine = new Set<string>();
     for (const f of next.get(t.path)?.files ?? []) {
-      const s = sizes.get(f.path);
+      const s = sizes.get(f.path), real = reals.get(f.path) ?? f.path;
       if (!s) continue;
       if (!counted.has(f.path)) { counted.add(f.path); add(total, s.size); }
       if (f.forYou) { if (!mine.has(f.path)) add(forYou, s.size); mine.add(f.path); continue; }
-      if (!f.image || f.stays || !isTemporary(f.path) || shown.has(f.path) || inRepo.has(f.path) || unsure.has(f.path) || list.has(f.path) || open.some((o) => o.id !== t.id && o.paths.has(f.path))) continue;
-      const age = (at - Math.max(f.at, s.mtimeMs)) / DAY; list.set(f.path, { id: f.id, size: s.size, changed: s.mtimeMs, age });
-      AGES.forEach((days, i) => { if (age >= days) { add(checks[i], s.size); if (!checked.has(`${days} ${f.path}`)) { checked.add(`${days} ${f.path}`); add(sums[i], s.size); } } });
+      if (!f.image || f.stays || !isTemporary(real) || shown.has(f.path) || shown.has(real) || inRepo.has(real) || unsure.has(real) || list.has(real) || open.some((o) => o.id !== t.id && (o.paths.has(f.path) || o.paths.has(real)))) continue;
+      const age = (at - Math.max(f.at, s.mtimeMs)) / DAY; list.set(real, { id: f.id, size: s.size, changed: s.mtimeMs, age });
+      AGES.forEach((days, i) => { if (age >= days) { add(checks[i], s.size); if (!checked.has(`${days} ${real}`)) { checked.add(`${days} ${real}`); add(sums[i], s.size); } } });
     }
     if (!list.size && !forYou.files) continue;
     chosen.set(`${t.profile} ${t.id}`, { path: t.path, checks: [...list.values()] });
@@ -95,11 +108,13 @@ export function allMedia(fresh = false): AllMedia {
 /** Deletes Claude's checks of these sessions: only pictures in temporary folders, never what an answer shows. */
 export async function cleanAll(stamp: string, talks: { profile: string; id: string }[], days: number): Promise<Omit<Cleaned, "batch"> & { batches: string[] }> {
   if (now.looks || stamp !== now.stamp) throw new Error("The list is old. Look again first.");
-  const open = await openNow(), out = { batches: [] as string[], files: 0, bytes: 0, kept: [] as Cleaned["kept"] };
+  // The list can be hours old. What the answers show is read again, and who has a session open is asked before each conversation.
+  await readAll(() => {}, () => {});
+  const out = { batches: [] as string[], files: 0, bytes: 0, kept: [] as Cleaned["kept"] };
   for (const { profile, id } of talks) {
     const c = chosen.get(`${profile} ${id}`), wanted = c?.checks.filter((x) => x.age >= days) ?? [];
     if (!c || !wanted.length) continue;
-    const { batch, files, bytes, kept } = await clean(c.path, wanted, now.talks.find((t) => t.id === id && t.profile === profile)?.title ?? "", open.filter((o) => o.id !== id).map((o) => o.paths), (p) => p.kind === "image" && !p.forYou && isTemporary(p.path) && !shown.has(p.path));
+    const open = await openNow(), { batch, files, bytes, kept } = await clean(c.path, wanted, now.talks.find((t) => t.id === id && t.profile === profile)?.title ?? "", open.filter((o) => o.id !== id).map((o) => o.paths), (p, real) => p.kind === "image" && !p.forYou && isTemporary(real) && !shown.has(p.path) && !shown.has(real));
     if (batch) out.batches.push(batch);
     out.files += files; out.bytes += bytes; out.kept.push(...kept);
   }

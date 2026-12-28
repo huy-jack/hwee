@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, rmdir, unlink, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { copyFile, link, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, unlink, utimes, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
 import { DELETED_DIR } from "./paths.ts";
 
 /* "Recently deleted": a file that you delete here moves to a folder of Hwee and can come back for 7 days. One press of Delete is one batch: a folder with the files, and a list of where they were. */
@@ -14,75 +13,105 @@ const codeOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? "";
 /** Times are in milliseconds with a fraction, and a copy can lose the fraction. */
 const isSame = (s: { size: number; mtimeMs: number }, f: File) => s.size === f.size && Math.abs(s.mtimeMs - f.changed) < 2;
 
-/** Never puts a file in the place of another one. */
-async function moveNew(from: string, to: string): Promise<void> {
+/** One change at a time: a file that comes back must not be in the way of Empty. */
+let last: Promise<unknown> = Promise.resolve();
+function alone<T>(fn: () => Promise<T>): Promise<T> { const mine = last.then(fn); last = mine.catch(() => {}); return mine; }
+
+const held = (id: string, i: number) => join(DELETED_DIR, id, String(i));
+/** On another disk a file cannot move in one step. It first gets this name beside its place, so no program writes to it while it is copied. */
+const aside = (id: string, i: number, path: string) => join(dirname(path), `.hwee-${id}-${i}`);
+const isFile = (path: string) => lstat(path).then((s) => s.isFile(), () => false);
+/** Where a deleted file is now. After a stop in the middle it can still be beside its place. */
+const placeOf = async (b: Batch, i: number): Promise<string | null> => { for (const p of [held(b.id, i), aside(b.id, i, b.files[i].path)]) if (await isFile(p)) return p; return null; };
+
+/** The whole file is on the disk before this ends. */
+async function copy(from: string, to: string): Promise<void> {
+  const s = await lstat(from);
+  await copyFile(from, to); await utimes(to, s.atimeMs / 1000, s.mtimeMs / 1000).catch(() => {});
+  const file = await open(to); try { await file.sync(); } finally { await file.close(); }
+  if ((await lstat(to)).size !== s.size) throw new Error("The copy is not complete.");
+}
+/** Never puts a file in the place of another one, and never half a file. `half` is a name beside the place, for a copy. */
+async function putBack(from: string, to: string, half: string): Promise<void> {
+  const taken = (e: unknown) => codeOf(e) === "EEXIST" || codeOf(e) === "ENOENT";
   try { await link(from, to); } catch (e) {
-    if (codeOf(e) === "EEXIST" || codeOf(e) === "ENOENT") throw e;
-    // Another disk, or one that knows no links. First the whole copy, then the old one goes.
-    const s = await lstat(from);
-    if (!s.isFile()) throw new Error("It is not a file.");
-    await copyFile(from, to, constants.COPYFILE_EXCL);
-    await utimes(to, s.atimeMs / 1000, s.mtimeMs / 1000).catch(() => {});
-    if ((await lstat(to)).size !== s.size) { await unlink(to); throw new Error("The copy is not complete."); }
+    if (taken(e)) throw e;
+    try {
+      await copy(from, half);
+      try { await link(half, to); } catch (e) { if (taken(e)) throw e; await (await open(to, "wx")).close(); await rename(half, to); } // a disk that knows no links: take the place first
+    } finally { await rm(half, { force: true }).catch(() => {}); }
   }
-  await unlink(from).catch(async (e) => { await unlink(to); throw e; });
+  await unlink(from).catch(() => {}); // it is back. What is left here goes later
 }
 async function note(id: string, about: About): Promise<void> {
   const path = join(DELETED_DIR, id, "about.json");
-  await writeFile(`${path}.new`, JSON.stringify(about), { mode: 0o600 }); await rename(`${path}.new`, path);
+  await writeFile(`${path}.new`, JSON.stringify(about), { mode: 0o600, flush: true }); await rename(`${path}.new`, path);
 }
 
 /** Moves these files away. `kept`: what stayed, and why. Each must still be what you saw. */
-export async function trash(files: File[], title: string, now = Date.now()): Promise<{ batch: string | null; done: File[]; kept: { path: string; why: string }[] }> {
-  const id = randomUUID(), done: File[] = [], kept: { path: string; why: string }[] = [], folder = join(DELETED_DIR, id);
+export const trash = (files: File[], title: string, now = Date.now()) => alone(async (): Promise<{ batch: string | null; done: File[]; kept: { path: string; why: string }[] }> => {
+  const id = randomUUID(), done: File[] = [], kept: { path: string; why: string }[] = [], batch: Batch = { id, at: now, title, files };
   if (!files.length) return { batch: null, done, kept };
-  await mkdir(folder, { recursive: true, mode: 0o700 });
-  // The list comes first. When the computer stops in the middle, each file is at one of the two places, and the list knows both.
+  await mkdir(join(DELETED_DIR, id), { recursive: true, mode: 0o700 });
+  // The list comes first. When the computer stops in the middle, each file is at one of the places that `placeOf` knows.
   await note(id, { at: now, title, files });
   for (const [i, f] of files.entries()) {
-    const to = join(folder, String(i));
+    const to = held(id, i), side = aside(id, i, f.path); let here = to;
     try {
       if (!(await lstat(f.path)).isFile()) { kept.push({ path: f.path, why: "It is a link now." }); continue; }
-      await moveNew(f.path, to);
-      // Looked at after the move: nothing can come between this and the move.
-      const s = await lstat(to);
-      if (!s.isFile() || !isSame(s, f)) { await moveNew(to, f.path); kept.push({ path: f.path, why: "It changed a moment ago." }); continue; }
+      // One step, and both names are new: whatever is at the place in that moment moves, and nothing is replaced.
+      await rename(f.path, to).catch(async (e) => { if (codeOf(e) !== "EXDEV") throw e; await rename(f.path, side); here = side; });
+    } catch (e) { kept.push({ path: f.path, why: codeOf(e) === "ENOENT" ? "It is already gone." : ["EACCES", "EPERM", "EROFS"].includes(codeOf(e)) ? "Hwee may not delete it." : (e as Error).message }); continue; }
+    // From here on the file is ours. Looked at only now, so nothing can come between.
+    const same = async () => { const s = await lstat(here); if (!s.isFile() || !isSame(s, f)) throw new Error("It changed a moment ago."); };
+    try {
+      await same();
+      if (here === side) { await copy(side, `${to}.part`); await same(); await rename(`${to}.part`, to); await unlink(side); }
       done.push(f);
-    } catch (e) { kept.push({ path: f.path, why: codeOf(e) === "ENOENT" ? "It is already gone." : ["EACCES", "EPERM", "EROFS"].includes(codeOf(e)) ? "Hwee may not delete it." : (e as Error).message }); }
+    } catch (e) {
+      const back = await putBack(here, f.path, `${side}.back`).then(() => true, () => false);
+      if (back && here === side) await rm(to, { force: true });
+      kept.push({ path: f.path, why: back ? (e as Error).message : `${(e as Error).message} It could not go back to its place, so it is in Recently deleted.` });
+    }
   }
-  if (!done.length) await rm(folder, { recursive: true });
+  await tidy(batch);
   return { batch: done.length ? id : null, done, kept };
-}
+});
 
 async function read(id: string): Promise<Batch | null> {
-  const about = await readFile(join(DELETED_DIR, id, "about.json"), "utf8").then((t) => JSON.parse(t) as About, () => null);
-  return about && Array.isArray(about.files) && Number.isFinite(about.at) ? { ...about, id } : null;
+  try {
+    const { at, title, files } = JSON.parse(await readFile(join(DELETED_DIR, id, "about.json"), "utf8")) as About;
+    return Number.isFinite(at) && Array.isArray(files) && files.every((f) => typeof f.path === "string" && isAbsolute(f.path)) ? { id, at, title: String(title ?? ""), files } : null;
+  } catch { return null; } // one broken list must not hide the others
 }
-const isIn = (b: Batch, i: number) => lstat(join(DELETED_DIR, b.id, String(i))).then((s) => s.isFile(), () => false);
 const batchIds = async () => (await readdir(DELETED_DIR).catch((e) => { if (codeOf(e) === "ENOENT") return []; throw e; })).filter(isId);
+/** What has no list that can be read is left alone, also by Empty: the page never showed it. */
+const batches = async () => (await Promise.all((await batchIds()).map(read))).filter((b) => b !== null);
 /** What can come back, the newest first. */
 export async function trashed(): Promise<Batch[]> {
-  const all = await Promise.all((await batchIds()).map(async (id) => { const b = await read(id); return b && { ...b, files: (await Promise.all(b.files.map(async (f, i) => ((await isIn(b, i)) ? [f] : [])))).flat() }; }));
-  return all.filter((b): b is Batch => Boolean(b?.files.length)).sort((a, b) => b.at - a.at);
+  const all = await Promise.all((await batches()).map(async (b) => ({ ...b, files: (await Promise.all(b.files.map(async (f, i) => ((await placeOf(b, i)) ? [f] : [])))).flat() })));
+  return all.filter((b) => b.files.length).sort((a, b) => b.at - a.at);
 }
 /** Puts files back at their place. Without `paths`: all of that batch. */
-export async function restore(id: string, paths?: string[]): Promise<{ done: string[]; kept: { path: string; why: string }[] }> {
+export const restore = (id: string, paths?: string[]) => alone(async (): Promise<{ done: string[]; kept: { path: string; why: string }[] }> => {
   const b = isId(id) ? await read(id) : null, done: string[] = [], kept: { path: string; why: string }[] = [];
   if (!b) throw new Error("This is no longer in Recently deleted.");
-  let rest = 0;
   for (const [i, f] of b.files.entries()) {
-    if (!(await isIn(b, i))) continue;
-    if (paths && !paths.includes(f.path)) { rest++; continue; }
-    try { await mkdir(dirname(f.path), { recursive: true }); await moveNew(join(DELETED_DIR, id, String(i)), f.path); done.push(f.path); }
-    catch (e) { rest++; kept.push({ path: f.path, why: codeOf(e) === "EEXIST" ? "There is a new file at its place." : (e as Error).message }); }
+    const from = paths && !paths.includes(f.path) ? null : await placeOf(b, i), side = aside(id, i, f.path);
+    if (!from) continue;
+    try { await mkdir(dirname(f.path), { recursive: true }); await putBack(from, f.path, `${side}.back`); done.push(f.path); await rm(side, { force: true }).catch(() => {}); }
+    catch (e) { kept.push({ path: f.path, why: codeOf(e) === "EEXIST" ? "There is a new file at its place." : (e as Error).message }); }
   }
-  if (!rest) await drop(id);
+  await tidy(b);
   return { done, kept };
+});
+/** Takes the folder of a batch away when no file of it is left. */
+async function tidy(b: Batch): Promise<void> { for (const i of b.files.keys()) if (await placeOf(b, i)) return; await drop(b); }
+async function drop(b: Batch): Promise<void> {
+  for (const [i, f] of b.files.entries()) await rm(aside(b.id, i, f.path), { force: true }).catch(() => {});
+  await rm(join(DELETED_DIR, b.id), { recursive: true, force: true });
 }
-async function drop(id: string): Promise<void> { await rm(join(DELETED_DIR, id), { recursive: true, force: true }); }
 /** For good: the space comes back now. */
-export async function emptyTrash(): Promise<void> { for (const id of await batchIds()) await drop(id); await rmdir(DELETED_DIR).catch(() => {}); }
+export const emptyTrash = () => alone(async (): Promise<void> => { for (const b of await batches()) await drop(b); await rmdir(DELETED_DIR).catch(() => {}); });
 /** What is there for more than 7 days goes for good. That counts from the day you deleted it: the file itself can be much older. */
-export async function sweepTrash(now = Date.now()): Promise<void> {
-  for (const id of await batchIds()) { const b = await read(id); if (b && now - b.at > DAYS * 86_400_000) await drop(id); }
-}
+export const sweepTrash = (now = Date.now()) => alone(async (): Promise<void> => { for (const b of await batches()) if (now - b.at > DAYS * 86_400_000) await drop(b); });

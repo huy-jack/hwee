@@ -6,7 +6,7 @@ import { kindOf } from "./media.ts";
 import { FILES_DIR, HOME } from "./paths.ts";
 import { HEAD, sizeOf, type Pixels } from "./pixels.ts";
 import { bookOf } from "./results.ts";
-import type { Look, Seen } from "./seen.ts";
+import { isTold, type Look, type Seen } from "./seen.ts";
 import { DAYS, trashed } from "./trash.ts";
 
 /* The pictures, videos and sound of a conversation, in groups: one for each request of you. The answer, the sidebar and the clean-up all show this one list, so a name means the same file everywhere. */
@@ -50,6 +50,8 @@ export async function infoOf(path: string): Promise<Info | null> {
   } finally { await file.close(); }
 }
 
+/** Of the files with one name only the last ones are looked at. */
+const MOST = 50;
 /** The files behind the names of one look at the list. Each is asked for only once. */
 function finder(seen: Seen, isDeleted: (path: string) => boolean) {
   const known = new Map<string, Promise<Info | null>>(), info = (path: string) => { const was = known.get(path) ?? infoOf(path); known.set(path, was); return was; };
@@ -57,7 +59,7 @@ function finder(seen: Seen, isDeleted: (path: string) => boolean) {
   const find = async (cwd: string, name: string): Promise<{ full: string; found: Info | null; choices: string[] }> => {
     const full = resolve(cwd, name.replace(/^~(?=\/)/, HOME)), here = await info(full);
     if (here || /^[~/]/.test(name) || isDeleted(full)) return { full, found: here, choices: [] };
-    const end = `/${name.replace(/^(?:\.{1,2}\/)+/, "")}`, paths = [...seen.paths.get(basename(name)) ?? []].filter((p) => p !== full && p.endsWith(end)), all = await Promise.all(paths.map(info));
+    const end = `/${name.replace(/^(?:\.{1,2}\/)+/, "")}`, paths = [...seen.paths.get(basename(name)) ?? []].filter((p) => p !== full && p.endsWith(end)).slice(-MOST), all = await Promise.all(paths.map(info));
     const real = [...new Map(all.flatMap((i) => (i ? [[i.real, i] as const] : []))).values()];
     const gone = real.length ? undefined : paths.find(isDeleted);
     if (gone) return { full: gone, found: null, choices: [] };
@@ -66,7 +68,7 @@ function finder(seen: Seen, isDeleted: (path: string) => boolean) {
   return { info, find };
 }
 const ATTACHED = /^[0-9a-f]{8}\//;
-const isYours = (seen: Seen, path: string) => seen.given.has(path) || (path.startsWith(`${FILES_DIR}/`) && ATTACHED.test(path.slice(FILES_DIR.length + 1)));
+const isYours = (seen: Seen, path: string) => seen.given.has(path) || isTold(seen, path) || (path.startsWith(`${FILES_DIR}/`) && ATTACHED.test(path.slice(FILES_DIR.length + 1)));
 /** "mcp__plugin_playwright_playwright__browser_take_screenshot" is "Browser". */
 function sourceOf(tool: string): string {
   if (/playwright|browser|chrome/i.test(tool)) return "Browser";
@@ -112,6 +114,9 @@ export async function makeGallery(seen: Seen): Promise<Gallery> {
       pieceOf(turn, `look ${l.key}`, () => ({ kind: "image", name: l.path ? basename(l.path) : sourceOf(l.tool), path: l.path, file: null, copy: l.key, show: "copy", width: l.width, height: l.height, at: l.at, forYou: false, later: false, older: l.path !== "", choices: [], deleted: null }));
     }
   }
+  // An answer named one of these files, and only you know which.
+  const maybe = new Set([...groups.values()].flatMap((g) => [...g.values()].flatMap((p) => (p.forYou ? p.choices : []))));
+  for (const g of groups.values()) for (const p of g.values()) if (maybe.has(p.path)) p.forYou = true;
   return { named, groups: [...groups].sort(([a], [b]) => b - a).map(([id, pieces]) => {
     const all = [...pieces.values()];
     return { id, text: seen.turns[id]?.text ?? "", at: Math.max(...all.map((p) => p.at)), pieces: [...all.filter((p) => p.forYou), ...all.filter((p) => !p.forYou).sort((a, b) => b.at - a.at)] };

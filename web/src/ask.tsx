@@ -12,8 +12,10 @@ export function useBack(on: boolean, fn: () => boolean) {
   useEffect(() => {
     if (!on) return;
     const box = dialog(), me = () => last.current(), stop = (e: Event) => { if (e.target === box && steps.at(-1) === me && me()) { e.preventDefault(); e.stopImmediatePropagation(); } }; // the window hears it only after this
-    steps.push(me); box.addEventListener("cancel", stop, true);
-    return () => { steps.splice(steps.indexOf(me), 1); box.removeEventListener("cancel", stop, true); };
+    // A page can stop "cancel" only once: Chrome closes the window at the next Esc. So the key itself is stopped. Back on a phone has no key.
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.isComposing && box.open && steps.at(-1) === me && me()) { e.preventDefault(); e.stopImmediatePropagation(); } };
+    steps.push(me); box.addEventListener("cancel", stop, true); addEventListener("keydown", key, true);
+    return () => { steps.splice(steps.indexOf(me), 1); box.removeEventListener("cancel", stop, true); removeEventListener("keydown", key, true); };
   }, [on]);
 }
 

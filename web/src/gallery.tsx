@@ -51,6 +51,7 @@ function Pictures({ group }: { group?: number }) {
   const [all, setAll] = useState(!mine.length || (group !== undefined && !mine.some((g) => g.id === group))), [text, setText] = useState(""), [folds, setFolds] = useState<Record<number, boolean>>(group === undefined ? {} : { [group]: true }), box = useRef<HTMLDivElement>(null);
   const [pick, setPick] = useState<Pick>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [said, setSaid] = useState<{ text: string; batch: string | null; kept: Cleaned["kept"] } | null>(null), asks = useAsks();
   useBack(pick !== null && !asks.now, () => { setPick(null); return true; });
+  const shownIn = useMemo(() => new Set(every.flatMap((g) => g.pieces).filter((p) => p.forYou).map((p) => p.path)), [every]);
   const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean), fits = (p: Piece) => words.every((w) => `${p.name} ${p.path}`.toLowerCase().includes(w));
   const groups = (all ? every : mine).flatMap((g) => { const pieces = words.length ? g.pieces.filter(fits) : g.pieces; return pieces.length ? [{ ...g, pieces }] : []; });
   // The newest group is open. For you: as many as are quick to look through.
@@ -76,17 +77,17 @@ function Pictures({ group }: { group?: number }) {
       {every.length > 0 && !pick && <Small label="Select" sign="yes" title="Choose files to delete" disabled={busy} onClick={() => void start()} />}</div>
     {error && <ErrorLine>{error}</ErrorLine>}
     {!groups.length && <Soft>{gallery === undefined ? "Loading…" : words.length ? "No name matches." : "There are no pictures in this conversation."}</Soft>}
-    {groups.map((g, i) => <Group key={g.id} g={g} all={all} open={isOpen(g, i)} fold={(on) => setFolds({ ...folds, [g.id]: on })} pick={pick} tick={tick} />)}
+    {groups.map((g, i) => <Group key={g.id} g={g} shown={shownIn} all={all} open={isOpen(g, i)} fold={(on) => setFolds({ ...folds, [g.id]: on })} pick={pick} tick={tick} />)}
     {pick && <div className="pickbar" tabIndex={-1}>{asks.now ? <Asked asks={asks} at="pictures" /> : <><span role="status">{busy ? "Deleting…" : !pick.locks ? "Looking which files may go…" : chosen.length ? `${plural(chosen.length, "file")}, ${sizeText(size)}` : "Choose what to delete. A lock says why a file has to stay."}</span>
       <button className="btn" type="button" disabled={busy} onClick={() => setPick(null)}>Cancel</button><button className="btn primary" type="button" disabled={!chosen.length || busy} onClick={ask}>{chosen.length ? `Delete ${chosen.length}` : "Delete"}</button></>}</div>}
     {said && !pick && <div className="pickbar"><Outcome text={said.text} busy={busy} undo={said.batch !== null && (() => void undo())}><button className="ico" type="button" aria-label="Close this line" onClick={() => setSaid(null)}><Icon name="close" /></button></Outcome><Stayed of={said.kept} /></div>}
   </div>;
 }
-type GroupProps = { g: PictureGroup; all: boolean; open: boolean; fold: (on: boolean) => void; pick: Pick; tick: (pieces: Piece[], on: boolean) => void };
-function Group({ g, all, open, fold, pick, tick }: GroupProps) {
+type GroupProps = { g: PictureGroup; /** The files that any answer shows. */ shown: Set<string>; all: boolean; open: boolean; fold: (on: boolean) => void; pick: Pick; tick: (pieces: Piece[], on: boolean) => void };
+function Group({ g, shown, all, open, fold, pick, tick }: GroupProps) {
   const mine = g.pieces.filter((p) => p.forYou), checks = g.pieces.filter((p) => !p.forYou), size = bytesOf(g.pieces);
-  // Only pictures: a video or a sound can be finished work that no answer named.
-  const free = checks.filter((p) => p.kind === "image" && mayGo(pick, p)), allOn = free.length > 0 && free.every((p) => pick!.on.has(p.id));
+  // Not what an answer to another message shows. Only pictures: a video or a sound can be finished work that no answer named.
+  const free = checks.filter((p) => p.kind === "image" && mayGo(pick, p) && !shown.has(p.path)), allOn = free.length > 0 && free.every((p) => pick!.on.has(p.id));
   const press = (p: Piece) => { if (!pick) openPieces(g.pieces, p); else if (mayGo(pick, p)) tick([p], !pick.on.has(p.id)); else if (pick.locks) toast(`${p.name} has to stay. ${pick.locks[p.id] ?? ""}`); };
   const over = pick ? (p: Piece) => (mayGo(pick, p) ? <label className="picktick"><input type="checkbox" aria-label={`Select ${p.name}`} checked={pick.on.has(p.id)} onChange={(e) => tick([p], e.target.checked)} /></label> : pick.locks && <span className="picktick" title={pick.locks[p.id]}><Icon name="lock" /></span>) : undefined;
   return <section className="req" data-group={g.id}>

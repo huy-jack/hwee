@@ -17,10 +17,11 @@ export type Look = { key: string; ref: Ref; n: number; hash: string; at: number;
 export type Seen = {
   turns: Turn[]; says: Say[]; looks: Look[]; /** When the conversation began. */ start: number;
   /** Full paths in calls, in outputs and in texts, by the name of the file. */ paths: Map<string, Set<string>>;
-  /** Files that you named or attached: they are yours. */ given: Set<string>;
+  /** Files that you named or attached: they are yours. */ given: Set<string>; /** Your own words that name such files. A path can be written in many ways, and the name of the file is in all of them. */ told: string[];
+  /** Paths in calls that start from the folder of that moment. Only a guess, so they say what is used, never what a name means. */ near: Set<string>;
   calls: Map<string, { tool: string; path: string }>;
 };
-export const emptySeen = (): Seen => ({ turns: [], says: [], looks: [], start: 0, paths: new Map(), given: new Set(), calls: new Map() });
+export const emptySeen = (): Seen => ({ turns: [], says: [], looks: [], start: 0, paths: new Map(), given: new Set(), told: [], near: new Set(), calls: new Map() });
 
 const IMAGE = Buffer.from('"type":"image"'), PROMPT = Buffer.from('"type":"user"'), RESULT = Buffer.from('"tool_result"'), TOOL = Buffer.from('"name":"mcp__');
 /** Most lines say nothing about pictures, and parsing all of them would take seconds. A picture makes a line of 1 MB, so that is asked first. */
@@ -28,17 +29,30 @@ export const matters = (line: Buffer): boolean => line.includes(IMAGE) || (line.
 
 /** A full path in the middle of an output or of a command. */
 const FULL = /(?<![\w.~:/-])(?:~|)\/(?:[^\s"'`<>|\\:*?()[\]{},;=]+\/)*[^\s"'`<>|\\:*?()[\]{},;=/]+\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?![\w/])/gi;
+/** A full path with a space: in quotes, or with "\\ " as a shell writes it. */
+const SPACED = /(["'`])((?:~|)\/[^"'`\n]*? [^"'`\n]*\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac))\1|(?<![\w.~:/-])((?:~|)\/(?:[^\s"'`<>|\\]|\\ )*\\ (?:[^\s"'`<>|\\]|\\ )*\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac))(?![\w/])/gi;
+const RELATIVE = /(?<![^\s"'`=(:,])(?![~/])[^\s"'`<>|\\:*?()[\]{},;=]+\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?![\w/])/gi;
+function nearOf(seen: Seen, value: unknown, cwd: string): void {
+  if (typeof value === "string") { if (NAMES_MEDIA.test(value)) for (const [path] of value.matchAll(RELATIVE)) seen.near.add(resolve(cwd, path)); }
+  else if (value && typeof value === "object") for (const v of Object.values(value)) nearOf(seen, v, cwd);
+}
+/** If you named a file with this name. "data.png" does not name "a.png". */
+export function isTold(seen: Pick<Seen, "told">, path: string): boolean {
+  const name = basename(path);
+  return seen.told.some((text) => { for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) if (!/[\p{L}\p{N}_-]/u.test(text[at - 1] ?? "")) return true; return false; });
+}
+function tell(seen: Seen, text: string): void { if (NAMES_MEDIA.test(text)) seen.told.push(text.split("\n").filter((l) => NAMES_MEDIA.test(l)).join("\n").replaceAll("\\ ", " ")); }
 const home = (path: string) => path.replace(/^~(?=\/)/, HOME);
-const MOST = 50;
 function keep(seen: Seen, path: string): void {
   const full = home(path), name = basename(full), all = seen.paths.get(name) ?? new Set();
-  if (all.size < MOST) seen.paths.set(name, all.add(full));
+  seen.paths.set(name, all.add(full));
 }
 function pathsOf(seen: Seen, value: unknown): void {
   if (typeof value === "string") {
     if (!NAMES_MEDIA.test(value)) return;
     if (/^[~/][^\n]*$/.test(value) && !/\s[~/]/.test(value) && NAMES_MEDIA.test(value.slice(-6))) return keep(seen, value); // the whole of it, also with a space in a name
     for (const [path] of value.matchAll(FULL)) keep(seen, path);
+    if (value.includes(" ")) for (const m of value.matchAll(SPACED)) keep(seen, m[2] ?? m[3].replaceAll("\\ ", " "));
   } else if (Array.isArray(value)) for (const v of value) pathsOf(seen, v);
   else if (value && typeof value === "object") for (const v of Object.values(value)) pathsOf(seen, v);
 }
@@ -55,7 +69,7 @@ export function see(seen: Seen, line: any, ref: Ref): void {
     for (const b of content) {
       if (b?.type === "text") { names.push(...spokenIn(String(b.text))); pathsOf(seen, String(b.text)); }
       if (b?.type !== "tool_use") continue;
-      pathsOf(seen, b.input);
+      pathsOf(seen, b.input); nearOf(seen, b.input, cwd);
       const path = b.name === "Read" ? String(b.input?.file_path ?? "") : "";
       if (path || String(b.name).startsWith("mcp__")) seen.calls.set(b.id, { tool: String(b.name), path: path && resolve(cwd, home(path)) });
     }
@@ -67,9 +81,10 @@ export function see(seen: Seen, line: any, ref: Ref): void {
     if (!i.mid) seen.turns.push({ text: titleOf(i.text), at });
     for (const { path } of spokenIn(i.text)) seen.given.add(resolve(cwd, home(path)));
     for (const [, path] of i.text.matchAll(/@"([^"\n]+)"/g)) seen.given.add(resolve(cwd, home(path)));
-    pathsOf(seen, i.text);
+    pathsOf(seen, i.text); tell(seen, i.text);
   }
   if (line.type !== "user" || !Array.isArray(content)) return;
+  if (line.toolUseResult?.answers) tell(seen, JSON.stringify(line.toolUseResult.answers)); // your answer to a question of Claude
   let n = 0;
   for (const b of content) {
     if (b?.type !== "tool_result") continue;

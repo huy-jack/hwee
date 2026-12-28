@@ -1,6 +1,6 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ const STATE = process.env.DASHBOARD_STATE_DIR!, bin = join(dir, "claude"), homes
 writeFileSync(bin, "#!/bin/sh\necho '[]'\n", { mode: 0o755 }); process.env.DASHBOARD_CLAUDE_BIN = bin;
 writeFileSync(join(STATE, "profiles.json"), JSON.stringify({ profiles: Object.entries(homes).map(([id, home]) => ({ id, name: id, dir: home, colour: "pink" })) }));
 for (const home of Object.values(homes)) mkdirSync(join(home, "projects", "p"), { recursive: true });
-const { allMedia, cleanAll, isTemporary } = await import("../src/allmedia.ts"), { SOCKET } = await import("../src/socket.ts"), { restore } = await import("../src/trash.ts");
+const { allMedia, cleanAll, isTemporary } = await import("../src/allmedia.ts"), { SOCKET } = await import("../src/socket.ts"), { restore, trash } = await import("../src/trash.ts");
 
 /** The session service: only what is open. */
 let open: { id: string; profile: string }[] = [], broken = false;
@@ -73,4 +73,15 @@ test("the list and the delete both keep to that", async () => {
   d.says(`I look at ${temporary} and ${proof}`, "tool_use"); d.says("Done.");
   const r = await look(); assert.deepEqual(files(r, d.id), [1, 1, 1, 0]); assert.ok(existsSync(proof));
   assert.equal((await cleanAll(r.stamp, [{ profile: "acme", id: d.id }], 0)).files, 1); assert.deepEqual([existsSync(temporary), existsSync(proof)], [false, true]);
+});
+
+test("what an answer shows stays: after the look, through a link, by a name that two files have, and when it was in Recently deleted for a while", async () => {
+  const press = async (a: { id: string }) => { const r = await look(); return () => cleanAll(r.stamp, [{ profile: "acme", id: a.id }], 0); };
+  const check = (t: ReturnType<typeof talk>, name: string, d = png(100, 50)) => { const f = t.file(name, d); t.call("Read", { file_path: f }, d); return f; };
+  { const x = saved("acme"); x.you("Go"); const f = check(x, "one.png"), go = await press(x); x.you("Next"); x.says(`![x](${f})`); open = [{ id: x.id, profile: "acme" }]; assert.equal((await go()).files, 0, "its own session shows it in a later answer"); open = []; assert.ok(existsSync(f)); }
+  { const x = saved("acme"), y = saved("private"); x.you("Go"); y.you("Go"); const f = check(x, "two.png"), go = await press(x); y.says(`![x](${f})`); assert.equal((await go()).files, 0, "another session showed it, and is closed again"); assert.ok(existsSync(f)); }
+  { const x = saved("acme"), y = saved("private"); x.you("Go"); const f = check(x, "real/three.png"); symlinkSync(join(x.cwd, "real"), join(x.cwd, "way")); y.you("Go"); y.says(`![x](${join(x.cwd, "way/three.png")})`); assert.equal((await (await press(x))()).files, 0, "through a linked folder"); assert.ok(existsSync(f)); }
+  { const x = saved("acme"); x.you("Go"); const f = check(x, "x1/same.png"), g = check(x, "x2/same.png", png(7, 7)); x.says("The result is same.png"); assert.equal((await (await press(x))()).files, 0, "you choose which one it means"); assert.ok(existsSync(f) && existsSync(g)); }
+  { const x = saved("acme"), y = saved("private"); x.you("Go"); y.you("Go"); const f = check(x, "five.png"), s = statSync(f); y.says(`![x](${f})`); const { batch } = await trash([{ path: f, size: s.size, changed: s.mtimeMs }], ""); await look(); await restore(batch!); x.says("More"); assert.equal((await (await press(x))()).files, 0, "it was away during a look"); assert.ok(existsSync(f)); }
+  { const x = saved("acme"); x.you("Go"); const f = check(x, "six.png"); assert.equal((await (await press(x))()).files, 1, "one that nobody shows goes"); assert.ok(!existsSync(f)); }
 });
