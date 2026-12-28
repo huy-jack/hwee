@@ -26,12 +26,12 @@ export function saveOpen(stopping = false): void {
   writeState(FILE, { starts, sessions } satisfies Saved);
   last = now;
 }
-/** One after the other, so that twenty sessions do not start in the same second. Nothing is sent to Claude. With `on` false they stay closed, and are not kept for the next start. */
-export async function reopenAll(open: (o: Open) => Promise<LiveSession>, on = true): Promise<void> {
+/** One after the other, so that twenty sessions do not start in the same second. Nothing is sent to Claude. With `on` false they stay closed, and are not kept for the next start. `skip`: they went on in another profile, or came from a move that did not work. */
+export async function reopenAll(open: (o: Open) => Promise<LiveSession>, on = true, skip = new Set<string>()): Promise<void> {
   const saved = readState<Saved>(FILE, { starts: [], sessions: [] });
   starts = [...saved.starts, Date.now()].slice(-3);
   if (isLoop(starts, Date.now())) console.error(`Started 3 times in 2 minutes. ${saved.sessions.length} sessions stay closed; continue them from the list.`);
-  else if (on) waiting = saved.sessions;
+  else if (on) waiting = saved.sessions.filter((o) => !skip.has(o.id));
   saveOpen();
   setInterval(() => saveOpen(), 1_000);
   const tries = new Map<string, number>();

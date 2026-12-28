@@ -35,6 +35,8 @@ export function toMcpServer(s: McpServerStatus): McpServer {
   return { name: s.name, status: s.status, error, from: s.source ?? s.scope ?? "", tools: s.tools?.length ?? 0 };
 }
 
+/** How a session that comes from another profile begins. Only an answer of Claude proves that its account works. */
+export type First = { ok: true } | { ok: false; why: string; stop: Stop | null; cancelled?: true };
 /** What a restart cut off: the messages Claude had not read yet. Null when nothing was. */
 export type Halted = { unsent: string[] } | null;
 export type Meter = { model: string; context: number | null; cost: number | null; fiveHour: Limit; sevenDay: Limit };
@@ -54,7 +56,7 @@ export type LiveEvent =
   | { type: "closed" };
 
 /** For 24 GB: 1 heavy session at 6 GB and 19 light ones at 0.3 GB (measured) need 12 of the 16 GB of units/dashboard.slice. With 2 heavy ones it is 17.4 GB, and part of it goes to swap. */
-const MAX_LIVE = 20;
+export const MAX_LIVE = 20;
 /** A message waits this long for a command that runs: most commands end by then, and Claude reads the output first. */
 const SHELL_WAIT_MS = 5_000;
 export const live = new Map<string, LiveSession>();
@@ -160,7 +162,10 @@ export function workStep(work: Work[], m: any): Work[] {
 }
 
 type Start = { profile: Profile; cwd: string; title: string; mode: Mode; model?: string; effort?: EffortLevel; resume?: string; history?: Item[]; answeredAt?: number; halted?: Halted; stop?: Stop | null;
-  /** A new conversation that starts as a copy of another one, up to one answer. */ copy?: { of: string; upTo: string };
+  /** A new conversation that starts as a copy of another one, up to one answer or whole. */ copy?: { of: string; upTo?: string };
+  /** For a new conversation whose id must be known before. */ id?: string; /** The title stays, as with a copy. */ named?: boolean;
+  /** It comes from another profile: `first` says if its account works. */ first?: boolean;
+  /** More folders that it may read. */ reads?: string[]; /** More rules for what it may do without a question. */ allow?: string[];
   /** Claude Code makes a worktree with this name and works in it. */ worktree?: string };
 
 /** As Claude Code itself saves a "!" command. */
@@ -216,6 +221,11 @@ export class LiveSession {
   /** The last news about the limits of the account. */
   #limits: SDKRateLimitInfo | null = null;
   #inWorktree: boolean;
+  /** Only for a session that comes from another profile. */
+  readonly first: Promise<First> | null = null;
+  #settleFirst: ((r: First) => void) | null = null;
+  /** The last refusal, until an answer or the end of the turn. */
+  #refused: { why: string; stop: Stop | null } | null = null;
   /** The name under which Playwright shares the browsers of this session, and of the folder with its logins. */
   readonly browser: string;
   #hold = new Hold();
@@ -232,11 +242,12 @@ export class LiveSession {
 
   constructor(o: Start) {
     if (live.size >= MAX_LIVE) throw new Error(`${MAX_LIVE} sessions are already open here, in all profiles together. Close one first.`);
-    this.id = o.resume ?? randomUUID();
+    this.id = o.resume ?? o.id ?? randomUUID();
+    if (o.first) this.first = new Promise((r) => { this.#settleFirst = r; });
     this.profile = o.profile;
     this.cwd = o.cwd;
     this.title = this.#savedName = o.title;
-    this.#named = o.copy !== undefined;
+    this.#named = o.copy !== undefined || o.named === true;
     this.mode = o.mode;
     this.model = o.model ?? "default";
     this.effort = o.effort ?? "";
@@ -256,7 +267,7 @@ export class LiveSession {
       options: {
         cwd: o.cwd,
         env: { ...sessionEnv(o.profile), PLAYWRIGHT_MCP_BIND: this.browser, PLAYWRIGHT_MCP_IDLE_TIMEOUT: "0" }, // Playwright would close it after an hour, also while you log in. src/tidy.ts closes it.
-        ...(o.copy ? { resume: o.copy.of, forkSession: true, sessionId: this.id, resumeSessionAt: o.copy.upTo, title: o.title } : o.resume ? { resume: o.resume } : { sessionId: this.id }),
+        ...(o.copy ? { resume: o.copy.of, forkSession: true, sessionId: this.id, ...(o.copy.upTo ? { resumeSessionAt: o.copy.upTo } : {}), title: o.title } : o.resume ? { resume: o.resume } : { sessionId: this.id, ...(o.named ? { title: o.title } : {}) }),
         ...(o.model ? { model: o.model } : {}),
         ...(o.effort ? { effort: o.effort } : {}),
         // Echoes each message when Claude Code reads it, which is what ends its "Queued" state.
@@ -265,9 +276,9 @@ export class LiveSession {
         systemPrompt: { type: "preset", preset: "claude_code", append: `${RUN_RULE}\n\n${BROWSER_RULE}\n\n${DRAW_RULE}` },
         tools: { type: "preset", preset: "claude_code" },
         // Without their names here, an SDK session has no task list.
-        allowedTools: ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet"],
+        allowedTools: ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", ...(o.allow ?? [])],
         // The files you attach are here. Without this, Claude asks before it reads one.
-        additionalDirectories: [FILES_DIR],
+        additionalDirectories: [FILES_DIR, ...(o.reads ?? [])],
         includePartialMessages: true,
         promptSuggestions: true,
         hooks: this.#browserHooks(),
@@ -517,9 +528,41 @@ export class LiveSession {
   }
   /** Another session takes over from here. Gives what Claude has not read, then closes. */
   async giveUp(): Promise<{ text: string; photos: Photo[] }[]> {
-    const texts = () => this.saved().unsent.map((text) => ({ text, photos: [] })), back = this.halted ? texts() : this.status === "idle" ? [] : await this.stop().catch(texts);
+    const back = await this.handOver();
     this.close();
     return back;
+  }
+  /** Stops the work and gives what Claude has not read. This session stays open. */
+  async handOver(): Promise<{ text: string; photos: Photo[] }[]> {
+    const texts = () => this.saved().unsent.map((text) => ({ text, photos: [] }));
+    if (!this.halted) return this.status === "idle" ? [] : this.stop().catch(texts);
+    const back = texts();
+    this.halted = { unsent: [] }; // else it would come back twice
+    this.#emitStatus();
+    return back;
+  }
+  /** Waits until the stopped turn is saved. */
+  async quiet(): Promise<void> {
+    if (!this.busy) return;
+    for (const end = Date.now() + 5_000; this.busy; await new Promise((r) => setTimeout(r, 100))) if (Date.now() > end) throw new Error("Claude did not stop within 5 seconds.");
+    await new Promise((r) => setTimeout(r, 300)); // Claude Code writes a moment later
+  }
+  #begun(r: First): void { this.#settleFirst?.(r); this.#settleFirst = null; }
+  /** False: it has begun already, or it did not work. */
+  cancelFirst(): boolean {
+    if (!this.#settleFirst) return false;
+    this.#begun({ ok: false, why: "You cancelled it.", stop: null, cancelled: true });
+    return true;
+  }
+  /** Closes, and waits until its process has ended: until then it can still write. */
+  async end(): Promise<void> {
+    const child = this.#process?.child;
+    this.close();
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    await new Promise<void>((done) => {
+      const force = setTimeout(() => child.kill("SIGKILL"), 8_000);
+      child.once("exit", () => { clearTimeout(force); done(); });
+    });
   }
   async stopWork(id: string): Promise<boolean> {
     if (!this.work.some((w) => w.id === id)) return false;
@@ -602,6 +645,8 @@ export class LiveSession {
           this.#emitStatus();
         } else if (m.type === "system" && m.subtype === "local_command_output") {
           this.#push({ kind: "text", text: m.content });
+        } else if (m.type === "system" && m.subtype === "informational" && this.#settleFirst) {
+          this.#push({ kind: "note", text: m.content }); // what the new account cannot use of the old conversation
         } else if (m.type === "system" && m.subtype === "compact_boundary") {
           toItems(m).forEach((i) => this.#push(i));
         } else if (m.type === "system" && /^(task_|background_tasks_)/.test(m.subtype)) {
@@ -610,7 +655,7 @@ export class LiveSession {
           this.#limits = m.rate_limit_info;
         } else if (m.type === "system" && m.subtype === "api_retry") {
           const waits = stopOfRetry(m);
-          if (waits) this.#setStopped(waits);
+          if (waits) { this.#setStopped(waits); this.#begun({ ok: false, why: "The limit of this account is used up.", stop: waits }); }
         } else if (m.type === "stream_event") {
           // A turn that Claude starts by itself, when background work ends.
           if (m.event.type === "message_start" && !m.parent_tool_use_id) { this.#over = false; this.#setBusy(true); }
@@ -622,8 +667,12 @@ export class LiveSession {
           if (!m.parent_tool_use_id) { this.partial = ""; this.#over = false; this.#turn.said = true; this.#setBusy(true); }
           if (Date.now() - this.#meterAt > 10_000) void this.#readMeter(); // a turn can take an hour
           toItems(m).forEach((i) => this.#push(i));
-          if (isGood(m)) this.#setStopped(null);
-          else { const stop = stopOf(m, this.#limits); if (stop) this.#setStopped(stop); }
+          if (isGood(m)) { this.#setStopped(null); this.#begun({ ok: true }); }
+          else {
+            const stop = stopOf(m, this.#limits), said = m.message.content.map((b) => (b.type === "text" ? b.text : "")).join("\n").trim();
+            if (stop) this.#setStopped(stop);
+            if (!m.parent_tool_use_id && m.error) this.#refused = { why: said.slice(0, 600) || m.error, stop };
+          }
         } else if (m.type === "user") {
           if ("isReplay" in m) this.#over = false;
           if ("isReplay" in m && m.uuid && this.#queued.delete(m.uuid)) {
@@ -638,6 +687,7 @@ export class LiveSession {
           if (this.status === "idle" && !this.#queued.size) this.#suggest(m.suggestion.trim());
         } else if (m.type === "result") {
           this.partial = "";
+          this.#begun({ ok: false, ...(this.#refused ?? { why: m.subtype === "success" ? "Claude gave no answer." : "It stopped before Claude had answered.", stop: null }) });
           this.#hold.endAll();
           if (m.subtype !== "success") this.#push({ kind: "note", text: m.subtype === "error_during_execution" ? "Stopped." : `Stopped: ${m.subtype}` });
           else if (m.is_error) this.#push({ kind: "note", text: m.result });
@@ -656,6 +706,7 @@ export class LiveSession {
       if (!this.#ended && p?.said) console.error(`Session ${this.id.slice(0, 8)} ended with an error: ${p.said.trim()}`);
     } finally {
       this.#ended = true;
+      this.#begun({ ok: false, ...(this.#refused ?? { why: this.#process?.said.trim() || "The new session closed before Claude had answered.", stop: null }) });
       this.#wake?.();
       clearTimeout(this.#heldUntil);
       for (const { child } of this.#shells.values()) killGroup(child);

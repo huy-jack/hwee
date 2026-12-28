@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, rmSync, statSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename } from "node:path";
 import { chosenAfter } from "./src/chosen.ts";
@@ -9,11 +9,14 @@ import { catalog, dropMoves, isUnused, live, LiveSession, moves, whatStops, type
 import { prepareGroups } from "./src/contain.ts";
 import { promptAt } from "./src/earlier.ts";
 import type { Open } from "./src/link.ts";
+import { folderOf, locate } from "./src/locate.ts";
 import { EFFORTS, MODES, type Mode } from "./src/modes.ts";
+import { carried, cancelMove, carry, dropFailed, isArriving, isLeaving, leaveMoves, rights, settleMoves } from "./src/move.ts";
+import { cameFrom, moveOf, onMove } from "./src/moved.ts";
 import { sessionPart } from "./src/part.ts";
-import { FILES_DIR, gitTop, type Profile, wrongFolder } from "./src/profile.ts";
+import { FILES_DIR, gitTop, nameOf, type Profile, wrongFolder } from "./src/profile.ts";
 import { reopenAll, saveOpen, waits } from "./src/reopen.ts";
-import { claude, describe, listRunning, runningToSession, savedNames, savedOf, type Session } from "./src/sessions.ts";
+import { claude, listRunning, savedNames, type Session } from "./src/sessions.ts";
 import { holdSocket, LINK, SOCKET } from "./src/socket.ts";
 import { readState } from "./src/state.ts";
 import { stopIn } from "./src/stop.ts";
@@ -57,24 +60,10 @@ function titleOf(text: string): string {
   return own.split("\n")[0].slice(0, 80) || basename([...text.matchAll(mention)][0]?.[1] ?? "Photo");
 }
 
-/** The folder of a session. A worktree can be removed later; then Claude Code goes on in the main checkout, and so does this. */
-const folderOf = (cwd: string) => parseFolder(existsSync(cwd) ? cwd : cwd.replace(/\/\.claude\/worktrees\/.*$/, ""));
 /** A free name made from the first words. Claude Code would open a worktree that has the same name, or write over its branch. */
 function worktreeName(title: string): string {
   const words = title.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replaceAll("đ", "d").replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 32).replace(/-+$/, "");
   return `${words || "session"}-${randomBytes(3).toString("hex")}`;
-}
-
-/** Fresh look at who holds a session. Every write goes through this, never through a cached list. */
-async function locate(profile: Profile, id: string, maxAge = 0): Promise<{ session: Session; jobId?: string; path: string | null }> {
-  const owned = live.get(id);
-  if (owned) return { session: owned.summary(), path: null };
-  const running = (await listRunning(profile, maxAge)).find((s) => s.sessionId === id);
-  const path = await findTranscript(profile, id);
-  if (running) return { session: runningToSession(profile, running, await savedOf(profile, id)), jobId: running.id, path };
-  if (!path) throw new HttpError(404, "Session not found.");
-  const { name, made, ...saved } = await describe(path);
-  return { session: { ...saved, id, profile, title: saved.title || id.slice(0, 8), control: "resume", status: "stopped", updatedAt: statSync(path).mtimeMs }, path };
 }
 
 const resuming = new Set<string>();
@@ -88,7 +77,7 @@ async function resumeHere(profile: Profile, id: string, mode: Mode, again?: Agai
     if (owned) return owned;
     if (session.control !== "resume" || !path) throw new HttpError(409, "This session is open in another program. Take it over, or close it there.");
     const { items, lines } = await readTail(path);
-    return new LiveSession({ profile, cwd: folderOf(session.cwd), title: session.title, mode, resume: id, history: items, answeredAt: session.answeredAt, stop: stopIn(lines), ...(again ?? chosenAfter(id, lines)) });
+    return new LiveSession({ profile, cwd: folderOf(session.cwd), title: session.title, mode, resume: id, ...rights(cameFrom(id)), history: items, answeredAt: session.answeredAt, stop: stopIn(lines), ...(again ?? chosenAfter(id, lines)) });
   } finally {
     resuming.delete(id);
   }
@@ -99,7 +88,7 @@ async function copyOf(profile: Profile, id: string, upTo: string, mode: Mode): P
   const { session } = await locate(profile, id, 3_000), path = await findTranscript(profile, id);
   const items = path ? (await readTail(path)).items : [], end = items.findIndex((i) => i.kind === "text" && i.uuid === upTo);
   if (end < 0) throw new HttpError(404, "This answer is not saved yet, or it is too far back.");
-  return new LiveSession({ profile, cwd: folderOf(session.cwd), title: `Copy: ${session.title.slice(0, 90)}`, mode, copy: { of: id, upTo }, history: [...items.slice(0, end + 1), { kind: "note", text: "This is a copy. The first conversation stays as it is. Files on the computer are the same for both." }] });
+  return new LiveSession({ profile, cwd: folderOf(session.cwd), title: `Copy: ${session.title.slice(0, 90)}`, mode, copy: { of: id, upTo }, ...rights(cameFrom(id)), history: [...items.slice(0, end + 1), { kind: "note", text: "This is a copy. The first conversation stays as it is. Files on the computer are the same for both." }] });
 }
 
 /**
@@ -116,7 +105,7 @@ async function editOf(profile: Profile, id: string, uuid: string, mode: Mode, { 
   if (!at) throw new HttpError(404, "This message is not in the saved conversation.");
   const title = at.parent ? `Edit: ${session.title.replace(/^((Edit|Copy): )+/, "").slice(0, 90)}` : titleOf(text);
   const next = new LiveSession({
-    profile, cwd: folderOf(session.cwd), title, mode, ...(at.parent ? { copy: { of: id, upTo: at.parent } } : {}), model: owned && owned.model !== "default" ? owned.model : undefined, effort: EFFORTS.find((e) => e === owned?.effort),
+    profile, cwd: folderOf(session.cwd), title, mode, ...(at.parent ? { copy: { of: id, upTo: at.parent } } : {}), ...rights(cameFrom(id)), model: owned && owned.model !== "default" ? owned.model : undefined, effort: EFFORTS.find((e) => e === owned?.effort),
     history: [...at.before, { kind: "note", text: "You edited your message here. The conversation from before is in the list. Files on the computer stay as they are." }],
   });
   try { await next.ready(); } catch (e) { next.close(); throw new HttpError(502, `The new session did not start, so nothing changed here: ${(e as Error).message}`); }
@@ -159,13 +148,15 @@ async function stream(req: IncomingMessage, res: ServerResponse, profile: Profil
   const open = () => res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
   const timers: NodeJS.Timeout[] = [];
   let stopped = false;
-  let unsubscribe = () => {};
-  req.on("close", () => { stopped = true; timers.forEach(clearInterval); unsubscribe(); });
+  let unsubscribe = () => {}, unmove = () => {};
+  req.on("close", () => { stopped = true; timers.forEach(clearInterval); unsubscribe(); unmove(); });
+  const tellMoves = () => { unmove = onMove((m) => { if (m.from.id === id || m.to.id === id) send({ type: "move", move: moveOf(id) }); }); };
 
   const owned = live.get(id);
   if (owned) {
     open();
-    send({ type: "snapshot", edits: true, session: owned.summary(), mode: owned.mode, model: owned.model, effort: owned.effort, halted: owned.halted, items: owned.items.slice(-400), partial: owned.partial, pending: owned.pending, init: owned.init, work: owned.workNow, todos: owned.todos, meter: owned.meter, suggestion: owned.suggestion });
+    tellMoves();
+    send({ type: "snapshot", edits: true, moves: true, move: moveOf(id), session: owned.summary(), mode: owned.mode, model: owned.model, effort: owned.effort, halted: owned.halted, items: owned.items.slice(-400), partial: owned.partial, pending: owned.pending, init: owned.init, work: owned.workNow, todos: owned.todos, meter: owned.meter, suggestion: owned.suggestion });
     unsubscribe = owned.subscribe((e: LiveEvent) => { send(e); if (e.type === "closed") res.end(); });
   } else {
     const { session, path } = await locate(profile, id, 3_000);
@@ -173,7 +164,8 @@ async function stream(req: IncomingMessage, res: ServerResponse, profile: Profil
     let todos = await readTodos(profile, id);
     if (stopped) return;
     open();
-    send({ type: "snapshot", edits: true, session, items: tail.items, partial: "", pending: [], work: [], todos });
+    tellMoves();
+    send({ type: "snapshot", edits: true, moves: true, move: moveOf(id), session, items: tail.items, partial: "", pending: [], work: [], todos });
     let next = tail.next;
     let known = `${session.control}/${session.status}`;
     let working = false;
@@ -224,9 +216,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
   }
   if (req.method !== "POST") throw new HttpError(404, "Not found.");
   if (!req.headers["content-type"]?.startsWith("application/json")) throw new HttpError(415, "Send JSON.");
-  const body = await readBody(req, url.pathname === "/api/sessions" || match?.[2] === "message" || match?.[2] === "edit" ? MAX_PHOTOS * (MAX_PHOTO + 61_000) + 500_000 : undefined);
+  const body = await readBody(req, url.pathname === "/api/sessions" || ["message", "edit", "move"].includes(match?.[2] ?? "") ? MAX_PHOTOS * (MAX_PHOTO + 61_000) + 500_000 : undefined);
 
   if (url.pathname === "/moved") { dropMoves(body.n); return json(res, 200, {}); }
+  if (url.pathname === "/carried") { carried(String(body.id)); return json(res, 200, {}); }
   if (url.pathname === "/hold") {
     const session = [...live.values()].find((s) => s.browser === body.name);
     if (!session) throw new HttpError(409, "This session is not open in the dashboard.");
@@ -239,7 +232,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     session.unshutBrowser(body.gone === true);
     return json(res, 200, {});
   }
-  if (url.pathname === "/close-unused") { for (const s of live.values()) if (isUnused(s, body.hours)) s.close(); return json(res, 200, {}); }
+  if (url.pathname === "/close-unused") { for (const s of live.values()) if (isUnused(s, body.hours) && !isLeaving(s.id) && !isArriving(s.id)) s.close(); return json(res, 200, {}); }
   if (url.pathname === "/api/sessions") {
     const { text, photos } = parseMessage(body);
     const cwd = parseFolder(body.cwd);
@@ -261,7 +254,19 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     return owned;
   };
 
+  const leaves = isLeaving(id), comes = isArriving(id);
+  if (leaves && !["move", "cancelmove"].includes(action)) throw new HttpError(409, `This session continues in ${nameOf(leaves.to.profile)} now. Wait for the first answer there, or cancel the move.`);
+  if (comes && !["answer", "interrupt", "close", "cancelmove"].includes(action)) throw new HttpError(409, `Wait for the first answer in ${nameOf(comes.to.profile)}. Until then this session can still go back.`);
+
   switch (action) {
+    case "move": {
+      const { text, photos } = parseMessage(body);
+      if (body.kind !== "whole" && body.kind !== "brief") throw new HttpError(400, "Say what goes along.");
+      const next = await carry({ id, profile: parseProfile(body.profile), to: parseProfile(body.to), kind: body.kind, brief: body.kind === "brief" ? parseText(body.brief).slice(0, 20_000) : "", text, photos, mode: parseMode(body.mode), model: body.model ? parseModel(body.model) : undefined, effort: body.effort ? parseEffort(body.effort) : undefined });
+      return json(res, 201, next.summary());
+    }
+    case "cancelmove": cancelMove(id); return json(res, 200, {});
+    case "dropmove": return json(res, 200, dropFailed(id));
     case "message": {
       const { text, photos } = parseMessage(body);
       const session = owned ?? (await resumeHere(parseProfile(body.profile), id, parseMode(body.mode)));
@@ -356,9 +361,10 @@ export const listen = (): Promise<void> => holdSocket(server, SOCKET, "session",
 /** Opens the sessions of the last run again. */
 export function begin(): void {
   setInterval(() => { for (const s of live.values()) s.tellEnded(); }, 3_000);
-  void reopenAll((o) => resumeHere(o.profile, o.id, o.mode, { model: o.model === "default" ? undefined : o.model, effort: o.effort || undefined, halted: o.busy || o.unsent.length ? { unsent: o.unsent } : null }), readState("settings.json", { reopen: true }).reopen !== false).catch(console.error);
+  void settleMoves().then((skip) => reopenAll((o) => resumeHere(o.profile, o.id, o.mode, { model: o.model === "default" ? undefined : o.model, effort: o.effort || undefined, halted: o.busy || o.unsent.length ? { unsent: o.unsent } : null }), readState("settings.json", { reopen: true }).reopen !== false, skip)).catch(console.error);
 }
 export function stop(): void {
+  leaveMoves();
   saveOpen(true);
   for (const s of live.values()) s.close(true);
   rmSync(SOCKET, { force: true });
