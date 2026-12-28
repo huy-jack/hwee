@@ -262,7 +262,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     case "move": {
       const { text, photos } = parseMessage(body);
       if (body.kind !== "whole" && body.kind !== "brief") throw new HttpError(400, "Say what goes along.");
-      const next = await carry({ id, profile: parseProfile(body.profile), to: parseProfile(body.to), kind: body.kind, brief: body.kind === "brief" ? parseText(body.brief).slice(0, 20_000) : "", text, photos, mode: parseMode(body.mode), model: body.model ? parseModel(body.model) : undefined, effort: body.effort ? parseEffort(body.effort) : undefined });
+      const next = await carry({ id, profile: parseProfile(body.profile), to: parseProfile(body.to), kind: body.kind, brief: body.kind === "brief" ? parseText(body.brief).slice(0, 20_000) : "", text, photos, mode: body.own === true && owned ? owned.mode : parseMode(body.mode), model: body.model ? parseModel(body.model) : undefined, effort: body.effort ? parseEffort(body.effort) : undefined });
       return json(res, 201, next.summary());
     }
     case "cancelmove": cancelMove(id); return json(res, 200, {});

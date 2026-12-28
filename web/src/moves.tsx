@@ -3,6 +3,7 @@ import { isReset, stopSays } from "../../src/stopsays.ts";
 import { answeredIn, attempt, call, copyText } from "./api.ts";
 import { canMove, carryPanel, GO_ON, takeBack } from "./carry.tsx";
 import { store } from "./lib.ts";
+import { severalPanel, stoppedBy } from "./several.tsx";
 import { openPick } from "./shortcuts.tsx";
 import { get, listed, nameOf, toast, useApp, useView } from "./state.ts";
 import type { Detail, Moves, Session, ShownMove, Stop } from "./types.ts";
@@ -28,13 +29,14 @@ export function StopCard() {
   return <Card stop={stop} now={now} />;
 }
 function Card({ stop, now }: { stop: Stop; now: number }) {
-  const s = useView((v) => v.session)!, { title, text } = stopSays(stop, now), over = isReset(stop, now), again = useRef<HTMLButtonElement>(null), mine = s.control === "full" || s.control === "resume", moves = useApp(() => canMove(s)) && !over && stop.why !== "login", ownModel = stop.why === "model" && !over && s.control === "full";
+  const s = useView((v) => v.session)!, { title, text } = stopSays(stop, now), over = isReset(stop, now), again = useRef<HTMLButtonElement>(null), mine = s.control === "full" || s.control === "resume", moves = useApp(() => canMove(s)) && !over && stop.why !== "login", ownModel = stop.why === "model" && !over && s.control === "full", many = useApp((x) => (moves ? stoppedBy(x, stop).length : 0));
   const goOn = () => attempt(again.current, async () => { await call(`/api/sessions/${s.id}/message`, { profile: s.profile, mode: store.get("mode", "default"), text: GO_ON }); answeredIn(s.id); });
-  return <section className="ask stopped" data-why={stop.why}><h3>{title}</h3>{text && <p>{text}</p>}
+  return <section className="ask stopped" data-why={stop.why}><h3>{title}</h3>{text && <p>{text}</p>}{many > 1 && <p>{`${many} sessions stopped by this ${stop.why === "plan" ? "refusal" : "limit"}.`}</p>}
     {stop.why === "login" && <Login profile={s.profile} />}
     {mine && !stop.waits && <div className="actions">
       {/* The best choice comes last, as everywhere. */}
       {(over || stop.why === "plan" || stop.why === "login" || stop.resets === null) && <button ref={again} className="btn" type="button" onClick={goOn}>{over ? "Go on" : "Try again"}</button>}
+      {many > 1 && <button className="btn" type="button" onClick={() => severalPanel(s.profile, stoppedBy(get(), stop))}>Continue several…</button>}
       {moves && <button className={ownModel ? "btn" : "btn primary"} type="button" onClick={(e) => void attempt(e.currentTarget, () => carryPanel(s))}>Continue in another profile</button>}
       {ownModel && <button className="btn primary" type="button" onClick={() => openPick("Model")}>Choose another model</button>}
     </div>}

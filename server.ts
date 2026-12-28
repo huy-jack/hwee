@@ -24,7 +24,7 @@ import { cookieOf, deviceName, endLogins, isApp, logins, noCookie, startLogin, w
 import { clearedIn, pins, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
 import { askLink, closeLink, endLink, lastCame, newLink, shownLink, useLink } from "./src/phone-link.ts";
 import { addPasskey, askLogin, askNew, hasPasskey, passkeys, removePasskey, siteOf, usePasskey } from "./src/passkeys.ts";
-import { findProfile, gitTop, HOME, profileIds, profiles, wrongFolder } from "./src/profile.ts";
+import { findProfile, gitTop, HOME, profileIds, profiles, wrongFolder, type Profile } from "./src/profile.ts";
 import { checkProfile, details, removeProfile, saveProfile, shown } from "./src/profiles.ts";
 import { prLink } from "./src/prlinks.ts";
 import { addPrompt, removePrompt, savedPrompts } from "./src/prompts.ts";
@@ -33,7 +33,8 @@ import { briefOf } from "./src/brief.ts";
 import { allMoves, moveOf, type Moves } from "./src/moved.ts";
 import { rooms } from "./src/room.ts";
 import { separate } from "./src/separate.ts";
-import { targetsOf } from "./src/targets.ts";
+import { severalOf, startSeveral, stopSeveral } from "./src/several.ts";
+import { onceFor, targetsOf } from "./src/targets.ts";
 import { addDevice, deviceOf, ENDS_SOON, findDevice, hearing, keepDevicesOf, parseDevice, publicKey, removeDevice, removeDevicesOf, send, tellAdded, tellEnds, tellInvited, watch } from "./src/push.ts";
 import { describe } from "./src/sessions.ts";
 import { change, settings } from "./src/settings.ts";
@@ -154,6 +155,23 @@ function withMoves<T extends { id: string; control: string }>(sessions: T[]): { 
   return { sessions: here, moves: Object.fromEntries(here.map((s) => [s.id, moveOf(s.id)] as const).filter(([, m]) => m.went || m.came)) };
 }
 
+const MANY = 20;
+function parseIds(value: unknown): string[] {
+  const ids = Array.isArray(value) ? [...new Set(value)] : [];
+  if (!ids.length || ids.length > MANY || !ids.every((id) => typeof id === "string" && /^[0-9a-f-]{36}$/.test(id))) throw new HttpError(400, `Choose 1 to ${MANY} sessions.`);
+  return ids as string[];
+}
+/** One of several. What the window showed can be old by the time it is its turn, so this looks again. */
+async function moveOne({ profile, to, kind, text, mode }: { profile: Profile; to: Profile; kind: "whole" | "brief"; text: string; mode: unknown }, id: string): Promise<string> {
+  const target = (await targetsOf(profile, id, {})).targets.find((t) => t.profile === to);
+  if (!target || target.block) throw new HttpError(409, target?.why ?? "This session is in that profile already.");
+  if (!target.model && target.models.length) throw new HttpError(409, `${target.name} cannot use the model of this session now. Continue it alone, then you can choose another one.`);
+  await admit(new URL("http://x/"));
+  const { status, body } = await relay(`/api/sessions/${id}/move`, Buffer.from(JSON.stringify({ profile, to, kind, text, mode, own: true, ...(kind === "brief" && { brief: await briefOf(profile, id) }) }))), answer = JSON.parse(String(body));
+  if (status !== 201) throw new HttpError(status, answer.error);
+  return answer.id;
+}
+
 /** These can start a new Claude Code process. */
 const STARTS = new Set(["message", "run", "copy", "edit", "move"]);
 /** 428 asks you first, and "anyway" is your yes. 503 is a no: with almost no memory left, one more process can end the others. */
@@ -201,6 +219,11 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
   if (req.method === "GET" && url.pathname === "/api/folders") return json(res, 200, await lookFolder(parseProfile(url.searchParams.get("profile")), (url.searchParams.get("path") ?? "").slice(0, 1_000)));
   if (req.method === "GET" && url.pathname === "/api/profiles") return json(res, 200, details());
   if (req.method === "GET" && url.pathname === "/api/profiles/room") return json(res, 200, { rooms: await rooms(url.searchParams.has("fresh")) });
+  if (req.method === "GET" && url.pathname === "/api/moves") return json(res, 200, { group: severalOf(parseProfile(url.searchParams.get("profile"))) });
+  if (req.method === "GET" && url.pathname === "/api/moves/look") {
+    const profile = parseProfile(url.searchParams.get("profile")), ask = onceFor();
+    return json(res, 200, { sessions: await Promise.all(parseIds(url.searchParams.get("ids")?.split(",")).map((id) => targetsOf(profile, id, {}, ask).then((t) => ({ id, ...t }), (e: Error) => ({ id, error: e.message })))) });
+  }
   if (req.method === "GET" && url.pathname === "/api/profiles/check") return json(res, 200, await checkProfile(parseProfile(url.searchParams.get("profile"))));
   if (req.method === "GET" && url.pathname === "/api/tickets/links") { const p = parseProfile(url.searchParams.get("profile")); return json(res, 200, { links: url.searchParams.has("fresh") ? await lookAgain(p) : linksOf(p) }); }
   if (req.method === "GET" && url.pathname === "/api/version") return json(res, 200, { ...VERSION, started: STARTED });
@@ -381,6 +404,12 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       return;
     }
     case "/api/profiles/save": { const id = saveProfile(body); return json(res, 200, { id, profile: id, profiles: shown() }); }
+    case "/api/moves/stop": stopSeveral(parseProfile(body.profile)); return json(res, 200, {});
+    case "/api/moves": {
+      const profile = parseProfile(body.profile), to = parseProfile(body.to), text = parseText(body.text), kind = body.kind === "brief" ? "brief" : "whole", { mode } = body;
+      const rows = await Promise.all(parseIds(body.ids).map(async (id) => { const path = await findTranscript(profile, id); return { id, title: (path && (await describe(path)).title) || id.slice(0, 8) }; }));
+      return json(res, 200, { group: startSeveral({ profile, to, kind, rows }, { look: (id) => allMoves().find((m) => m.to.id === id), go: (id) => moveOne({ profile, to, kind, text, mode }, id) }) });
+    }
     case "/api/profiles/separate": return json(res, 200, await separate(parseProfile(body.profile), parseFolder(body.cwd)));
     case "/api/profiles/remove": {
       // When the open sessions are not known, this fails: one of them could be in that profile.

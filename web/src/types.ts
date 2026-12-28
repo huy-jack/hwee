@@ -26,6 +26,7 @@ export type { Cleared } from "../../src/marks.ts";
 export type { Stops } from "../../src/live.ts";
 export type { Stop } from "../../src/stop.ts";
 export type { Moves, ShownMove } from "../../src/moved.ts";
+export type { Several as Moving } from "../../src/several.ts";
 export type { Target, Targets } from "../../src/targets.ts";
 export type { Room, Window as Limit } from "../../src/room.ts";
 export type { Detail, LoginCheck, ShownProfile } from "../../src/profiles.ts";

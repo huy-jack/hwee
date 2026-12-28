@@ -45,6 +45,11 @@ async function one(from: Profile, to: Profile, cwd: string, path: string, wanted
   return { ...base, block: "", warn, paid: Boolean(out), windows, known, models, model: found && (!spent || extra) ? found.value : "" };
 }
 
+/** For several sessions at once: each account is asked one time. */
+export function onceFor(): Look {
+  const logins = new Map<Profile, Promise<LoginCheck>>();
+  return { room: roomOf, login: (p) => { let is = logins.get(p); if (!is) logins.set(p, (is = checkProfile(p))); return is; } };
+}
 /** `model`: what you chose for the open session. Else the one of its last answer counts. */
 export async function targetsOf(profile: Profile, id: string, { model }: { model?: string }, look: Look = { room: roomOf, login: checkProfile }): Promise<Targets> {
   const path = await findTranscript(profile, id);
