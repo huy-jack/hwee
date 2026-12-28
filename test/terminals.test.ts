@@ -70,7 +70,7 @@ test("a shell that you type in, and the same screen on a second device", async (
   const b = await see(t.id, { query: "" }), first = await b.said("screen");
   assert.deepEqual([first.cols, first.rows], [100, 30], "one that says no size changes none"); assert.match(first.data, /42-xterm-256color/);
   b.type("echo from-$((1+1))\r"); await a.has("from-2"); await b.has("from-2");
-  a.type("sleep 30\r"); await until(async () => (await list())[0]?.busy, "it works"); assert.equal((await a.said("name")).name, "sleep"); a.type("\x03");
+  a.type("sleep 30\r"); await until(async () => (await list())[0]?.busy, "it works"); await until(async () => (await a.said("name")).name === "sleep", "its name: the list and the screen have a connection each, so this can come later"); a.type("\x03");
   await until(async () => !(await list())[0].busy, "it waits again");
   a.type("exit 3\r"); assert.equal((await a.said("exit")).code, 3); assert.equal((await b.said("exit")).code, 3); await until(() => a.closed === 1000 && b.closed === 1000, "closed"); assert.deepEqual(await list(), []);
 });
