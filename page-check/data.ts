@@ -13,6 +13,9 @@ const REPO = "/home/me/dev/shop", TREE = `${REPO}/.claude/worktrees/checkout-fix
 
 const session = (n: number, title: string, more: Partial<Session>): Session => ({ id: id(n), profile: "acme", title, cwd: REPO, control: "full", status: "idle", updatedAt: NOW - n * 7 * MIN, answeredAt: 0, line: "", prs: [], ...more }) as Session;
 export const ID = { bash: id(1), plan: id(2), question: id(3), terminal: id(4), halted: id(5), waits: id(6), busy: id(10), background: id(11), idle: id(20), pinned: id(21), prs: id(22), seen: id(23), stopped: id(30), old: id(31), other: id(50) };
+export const rooms = { rooms: [
+  { profile: "acme", name: "Acme", room: { known: true, extra: false, models: [], windows: [{ name: "5-hour", used: 100, resets: new Date(NOW + 4 * 3_600_000).toISOString() }, { name: "Weekly", used: 84.4, resets: new Date(NOW + 50 * 3_600_000).toISOString() }, { name: "Weekly Fable", used: 12, resets: null, model: "Fable" }] } },
+  { profile: "private", name: "Private", room: { known: false, extra: false, models: [], windows: [] } }] };
 /** Where a session can go on: one that can, and one that is not turned on. */
 export const targets = (over: object = {}) => ({ title: "Copy the settings page", cwd: "/home/me/dev/shop", tokens: { whole: 152_340, brief: 1_240 }, targets: [{ profile: "private", name: "Private", block: "", why: "", warn: "", paid: false, known: true, windows: [{ name: "5-hour", used: 12, resets: null }, { name: "Weekly", used: 40, resets: null }], model: "opus", models: [{ value: "opus", displayName: "Opus" }, { value: "sonnet", displayName: "Sonnet" }], ...over }] });
 export const sessions = (): Session[] => [

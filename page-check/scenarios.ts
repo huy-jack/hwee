@@ -725,7 +725,9 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
   },
   async usage(t) {
     const pick = (name: string) => t.page.locator(`.setbody label:has(span:text-is("${name}"))`).click();
-    await t.go(); t.fx.hold = /usage/; await t.go("#/settings/usage"); await t.snap("counting"); t.fx.release(); await t.snap("sessions"); await t.page.evaluate(() => { for (const x of document.querySelectorAll(".setbody, .settings")) x.scrollTop = 9999; }); await t.snap("end");
+    await t.go(); t.fx.hold = /usage|room/; await t.go("#/settings/usage"); await t.snap("counting"); t.fx.release(); await t.snap("sessions");
+    const plans = t.page.locator(".plans"); t.check(/Acme[\s\S]*5-hour[\s\S]*100%[\s\S]*resets[\s\S]*Weekly[\s\S]*84%[\s\S]*Weekly Fable[\s\S]*Private[\s\S]*Not known/.test(await plans.innerText()), `the limits of each profile: ${await plans.innerText()}`);
+    await plans.locator("button").click(); await t.settle(200); t.check(t.fx.log.some((l) => l.includes("/api/profiles/room?fresh")), "asks again"); t.fx.fail("GET /api/profiles/room", "Hwee does not answer.", 500); await plans.locator("button").click(); await t.settle(200); await t.snap("limits-fail"); t.check((await plans.innerText()).includes("Acme"), "the last numbers stay"); t.fx.on.clear(); await t.page.evaluate(() => { for (const x of document.querySelectorAll(".setbody, .settings")) x.scrollTop = 9999; }); await t.snap("end");
     t.fx.on.set("GET /api/usage", { ...data.uses, sessions: [], more: 0 }); await pick("Today"); await t.settle(200); await t.snap("nothing"); t.fx.on.clear();
     t.fx.fail("GET /api/usage", "The disk broke", 500); await pick("Private"); await t.settle(200); await t.snap("fails"); t.fx.on.clear();
     await pick("30 days"); await t.settle(200); const asked = t.fx.log.filter((l) => l.includes("/api/usage")).at(-1)!, days = (data.NOW - Number(/from=(\d+)/.exec(asked)![1])) / 86_400_000; t.check(asked.includes("profile=private") && days > 29 && days <= 30.05, `it asks for 30 days of Private: ${asked}`);

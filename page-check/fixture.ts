@@ -186,6 +186,7 @@ export class Fixture {
       case "GET /api/server": return { health: this.health, ...this.users };
       case "GET /api/server/history": return { points: data.points(q.get("range")!) };
       case "GET /api/usage": return data.uses;
+      case "GET /api/profiles/room": return data.rooms;
       case "GET /api/server/disk": case "POST /api/server/clean": return { places: data.places };
       case "GET /api/version": return { id: "abc1234", date: "2026-12-20", started: data.NOW - 60 * 60_000 };
       case "GET /api/update": case "POST /api/update/check": case "POST /api/update/start": return this.updates;

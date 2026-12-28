@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
+import { when } from "../../src/stopsays.ts";
 import { call, message } from "./api.ts";
 import { ago, joined, plural, short } from "./lib.ts";
 import { Chips } from "./settings.tsx";
 import { get, place, set, useApp } from "./state.ts";
-import type { Profile, Tokens, TokenUse, Use } from "./types.ts";
-import { ErrorLine, Soft } from "./ui.tsx";
+import type { Limit, Profile, Room, Tokens, TokenUse, Use } from "./types.ts";
+import { ErrorLine, Small, Soft } from "./ui.tsx";
 
 const SPANS = [[1, "Today"], [7, "7 days"], [30, "30 days"]] as const;
 /** Midnight, so "7 days" is today and the six days before it. */
@@ -22,10 +23,30 @@ export function Usage() {
   }, [p, days]);
   const use = got?.p === p ? got.use : null;
   return <>
+    <Plans />
+    <h3 className="part">Tokens</h3>
     <Chips label="Profile" of={all.map((x) => [x.id, x.name] as const)} value={p} pick={(v: Profile) => set({ setPage: { ...get().setPage!, profile: v } })} />
     <Chips label="Time" of={SPANS} value={days} pick={setDays} />
     {error ? <ErrorLine>{error}</ErrorLine> : !use ? <Soft>Counting tokens… The first time takes about 10 seconds.</Soft> : <div className="tokens" aria-busy={got!.days !== days}><Counted use={use} p={p} /></div>}
   </>;
+}
+type Rooms = { rooms: { profile: Profile; name: string; room: Room }[] };
+/** What each account has left. Claude Code is asked only while you look, and that uses no tokens. */
+function Plans() {
+  const [got, setGot] = useState<Rooms["rooms"] | null>(null), [error, setError] = useState(""), [asks, setAsks] = useState(true);
+  const look = (fresh: boolean) => { setAsks(true); void call<Rooms>(`/api/profiles/room${fresh ? "?fresh=1" : ""}`).then((r) => { setGot(r.rooms); setError(""); }, (e) => setError(message(e))).finally(() => setAsks(false)); };
+  useEffect(() => look(false), []);
+  return <section className="plans" aria-label="Limits of each profile" aria-busy={asks}>
+    <h3 className="part">Limits <Small label={asks ? "Asking…" : "Ask again"} sign="reload" disabled={asks} onClick={() => look(true)} /></h3>
+    {error && <ErrorLine>{error}</ErrorLine>}
+    {!got ? !error && <Soft>Asking each account. This can take some seconds.</Soft> : <ul>{got.map((r) => <li key={r.profile}><b>{r.name}</b>
+      {r.room.known ? r.room.windows.map((w) => <Bar key={w.name} w={w} />) : <small>Not known. An API key has no such limits, and an account that is not logged in does not say them.</small>}
+      {r.room.known && r.room.extra && <small>Extra usage is on: this account goes on after a limit, for money.</small>}</li>)}</ul>}
+  </section>;
+}
+function Bar({ w }: { w: Limit }) {
+  const n = Math.round(w.used), at = w.resets ? Date.parse(w.resets) : NaN;
+  return <div className={n >= 95 ? "bad" : n >= 80 ? "warn" : undefined}><span>{w.name}</span><span className="gauge" aria-hidden="true"><i style={{ width: `${Math.min(100, n)}%` }} /></span><b>{`${n}%`}</b><small>{at > Date.now() ? `resets ${when(at)}` : ""}</small></div>;
 }
 function Counted({ use: { total, helpers, sessions, more, rest }, p }: { use: TokenUse; p: Profile }) {
   if (!sessions.length) return <Soft>No session used tokens in this time.</Soft>;
