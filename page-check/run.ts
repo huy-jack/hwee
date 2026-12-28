@@ -200,10 +200,11 @@ function compare(where: string, a: Shot[], b: Shot[]): string[] {
 
 rmSync(OUT, { recursive: true, force: true }); mkdirSync(OUT, { recursive: true });
 const before = oldFiles(), after = arg("fault") ? oldFiles((path, text) => (path === "/app.css" ? `${text}\n.row { padding-left: 1px; }` : path === "/app.js" ? text.replace('"Queue" : "Send"', '"Queue" : "Sends"').replace("setInterval(refreshList, 5000)", "setInterval(refreshList, 4000)") : text)) : arg("self") ? before : await newFiles();
-const browser = await chromium.launch({ args: ["--no-sandbox", "--disable-lcd-text", "--font-render-hinting=none"] });
 const jobs = SIZES.filter((s) => !arg("size") || s.name === arg("size")).flatMap((size) => Object.keys(scenarios).filter((n) => arg("new") || (n !== "server" && n !== "voice" && n !== "hold" && n !== "media")).filter((n) => !arg("only") || n.includes(arg("only"))).map((name) => ({ size, name })));
 let shots = 0; const bad: string[] = [];
 await Promise.all(Array.from({ length: Number(arg("jobs") || 5) }, async () => {
+  // Its own browser: all pages of one browser share one clipboard, so a check could read what another one copied.
+  const browser = await chromium.launch({ args: ["--no-sandbox", "--disable-lcd-text", "--font-render-hinting=none"] });
   for (let job; (job = jobs.shift()); ) {
     const where = `${job.name}-${job.size.name}`;
     const [a, b] = await Promise.all([arg("new") ? null : play(browser, before, job.name, job.size), play(browser, after, job.name, job.size)]);
@@ -211,8 +212,8 @@ await Promise.all(Array.from({ length: Number(arg("jobs") || 5) }, async () => {
     bad.push(...(a?.problems ?? []).map((p) => `${where} OLD PAGE ${p}`), ...b.problems.map((p) => `${where} ${p}`), ...(a ? compare(where, a.shots, b.shots) : []));
     if (arg("keep") && !a) b.shots.forEach((s, i) => writeFileSync(join(OUT, `${where}-${String(i).padStart(2, "0")}-${s.name}.png`.replace(/[^\w/.-]+/g, "_")), s.png));
   }
+  await browser.close();
 }));
-await browser.close();
 console.log(bad.length ? bad.sort().join("\n") : "No difference.");
 if (known.size) console.log(`Known differences:\n${[...known].sort().map((k) => `  ${k}`).join("\n")}`);
 console.log(`${shots} moments, ${bad.length} problems, ${known.size} known differences. Details in ${OUT}`);
