@@ -687,6 +687,8 @@ export class LiveSession {
           if (this.status === "idle" && !this.#queued.size) this.#suggest(m.suggestion.trim());
         } else if (m.type === "result") {
           this.partial = "";
+          // Only here is the number of the error: 403 is an account that may not, and its login is good.
+          if ("api_error_status" in m && m.api_error_status === 403 && this.stopped?.why === "login") { const stop: Stop = { ...this.stopped, why: "plan" }; this.#setStopped(stop); if (this.#refused) this.#refused.stop = stop; }
           this.#begun({ ok: false, ...(this.#refused ?? { why: m.subtype === "success" ? "Claude gave no answer." : "It stopped before Claude had answered.", stop: null }) });
           this.#hold.endAll();
           if (m.subtype !== "success") this.#push({ kind: "note", text: m.subtype === "error_during_execution" ? "Stopped." : `Stopped: ${m.subtype}` });

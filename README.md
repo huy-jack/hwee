@@ -55,6 +55,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **See diagrams** | A diagram in an answer is a picture. Zoom in, copy it or save it |
 | **Watch the browser** | See the page that Claude has open, and take over for a login |
 | **Keep work and private apart** | A profile for each Claude login, with its own folders |
+| **Go on when a limit stops you** | Hwee says which limit it is and when it resets. A session can continue in another profile, with its whole conversation or a short brief |
 | **Choose the look** | Six themes, one of them in the colours of Dracula, and your own main colour, fonts and sizes. Each device keeps its own |
 | **Hear when it is done** | A notification when a session needs you, or when one that you chose is finished |
 
@@ -306,6 +307,18 @@ A profile is one Claude Code login with its own folder, for example one for work
 - **Project folders**: sessions in these folders start in that profile only, so work never runs on your private account by mistake.
 - **API key or cloud provider**: put the variables in `~/.config/hwee/env`, one `NAME=value` on each line, and turn the switch on for that profile. Then restart Hwee: on a Mac, stop `hwee start` and run it again; on Linux, `systemctl --user restart hwee-sessions hwee`. This stops the open sessions for a moment.
 - Remove only takes a profile off the page. The folder, the login and the conversations stay.
+
+**Continue a session in another profile**, for example when an account is out of its limit:
+
+1. In **Settings, Profiles**, edit the profile that it leaves. Under **Its sessions may continue in**, turn on the other profile. Each direction is off until you turn it on: the conversation goes to the organization of the other account, with code and command output, and that cannot be undone.
+2. In the session, press **Continue in another profile**. The button is on the card that says why the session stopped, and in the menu of every session.
+3. Choose what goes along. **The whole conversation**: the other account reads all of it again, so a long one uses many tokens. **A short brief**: a new conversation that starts with the title, the changed files, the open tasks and the last messages. You can read and change it before.
+
+- The first session closes only after Claude has answered in the other profile. When that account refuses, everything goes back, and your message is there again.
+- It stays in the first profile as it was. Hwee asks before you write in it again, because two sessions on the same files can undo each other's work.
+- Hwee never does this by itself. When one limit stops several sessions, **Continue several…** on the card moves the ones you choose, one after the other.
+- If you made the project folder of one profile a link to the other one, Hwee offers to separate them, and only the memory of the project stays shared.
+- **Settings, Usage** shows what each account has left.
 </details>
 
 <details>

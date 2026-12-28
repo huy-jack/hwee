@@ -53,7 +53,7 @@ describe("a session goes on in another profile", { concurrency: 4 }, () => {
   for (const how of ["403", "429", "long", "busy"] as const) test(`the other account answers ${how}: the first session stays, and nothing is left`, async () => {
     const p = await place(), one = await p.session("a", "The word is KIWI."); p.api.set("b", how);
     const watching = await p.watch("a", one), { status, body } = await p.move(one, { text: "Please go on" }); assert.equal(status, 201, body.error);
-    const m = await p.note(one, "failed"); assert.equal(m.text, "Please go on"); assert.ok(m.why, "it says why");
+    const m = await p.note(one, "failed"); assert.equal(m.text, "Please go on"); assert.ok(m.why, "it says why"); assert.equal(m.stop?.why, { 403: "plan", 429: "limit", long: undefined, busy: undefined }[how]);
     p.clean(body.id);
     assert.deepEqual((await p.list()).map((s) => s.id), [one]);
     await until("the page to hear it", () => watching.events.some((e) => e.type === "move" && e.move.went.state === "failed" && e.move.went.text === "Please go on"));

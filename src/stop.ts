@@ -23,7 +23,8 @@ const partsOf = (m: any): any[] => (Array.isArray(m.message?.content) ? m.messag
 export function stopOf(m: any, last?: SDKRateLimitInfo | null): Stop | null {
   if (!isMain(m) || typeof m.error !== "string") return null;
   const text = partsOf(m).map((b) => (b?.type === "text" ? b.text : "")).join("\n").trim().slice(0, 600);
-  if (PLAN.has(m.error)) return { why: "plan", resets: null, text };
+  // With 403 the login is good, but this account may not.
+  if (PLAN.has(m.error) || (m.error === "authentication_failed" && m.apiErrorStatus === 403)) return { why: "plan", resets: null, text };
   if (m.error === "authentication_failed") return { why: "login", resets: null, text };
   if (m.error !== "rate_limit") return null;
   const info = m.quotaLimits ?? (last?.status === "rejected" ? last : null), named = m.apiErrorParams?.limit_kind === "model" && typeof m.apiErrorParams.limit_model === "string" ? { why: "model" as const, model: m.apiErrorParams.limit_model.slice(0, 40) } : null;

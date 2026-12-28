@@ -26,7 +26,7 @@ test("each limit has its own reason, from the fields and not from the words", ()
 });
 test("a refused plan, an ended login, and what is no stop", () => {
   for (const e of ["oauth_org_not_allowed", "billing_error", "account_on_hold", "verification_required"]) assert.deepEqual(stopOf(refused(e)), { why: "plan", resets: null, text: "You are out." });
-  assert.equal(stopOf(refused("authentication_failed"))!.why, "login");
+  assert.equal(stopOf(refused("authentication_failed"))!.why, "login"); assert.equal(stopOf({ ...refused("authentication_failed"), apiErrorStatus: 403 })!.why, "plan", "the login is good, and the account may not");
   for (const m of [refused("overloaded"), refused("server_error"), good, { type: "user" }, null, refused("rate_limit", { parent_tool_use_id: "t1" }), saved("five_hour", { isSidechain: true })]) assert.equal(stopOf(m), null);
   assert.deepEqual(stopOfRetry({ usage_limit: { rate_limit_type: "seven_day", resets_at: AT } }), { why: "week", resets: AT * 1000, text: "", waits: true });
   assert.equal(stopOfRetry({ error: "overloaded" }), null);
