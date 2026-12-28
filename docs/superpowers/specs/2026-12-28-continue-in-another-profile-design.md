@@ -95,7 +95,7 @@ It opens from the card, from the menu of a session and from the command palette.
 Continue "Fix export bug" in
 
   (•) Private      5-hour 12%    weekly 40%
-  ( ) Private    not turned on                    Settings
+  ( ) Team       not turned on                    Settings
 
   (•) Whole conversation     reads about 150,000 tokens again
   ( ) Short brief            about 3,000 tokens
@@ -116,6 +116,7 @@ Continue "Fix export bug" in
 - **Blocked** means: the direction is off, the folder belongs to another profile, the project folder is shared by a link, no login, or a limit that is used up. A blocked target cannot be chosen, and says why.
 - **Warning only:** usage not known, 90% or more used, or a used-up limit in an account with paid extra usage. That last one says "This uses paid extra usage" and is never preselected.
 - **Model.** The new session gets the model and effort of the original. When the target does not have that model, or its own limit for that model is used up, the dialog says so and offers the models of the target.
+- **Numbers.** The tokens are those of the conversation alone. The instructions, skills and plugins of the target come on top, and the dialog says so. In a real move of a short conversation they were about as many again.
 - **Preselected:** the only target that is not blocked, and the whole conversation. Claude Code does not say how long a conversation a model can take. So with a model other than the one of the original, and more than 180,000 tokens, the dialog warns that it can be too long. When it is, the target refuses, and the failed path runs.
 - **Stops** names what ends in the original, with the words that the close question uses today. Without such work the line is not there.
 - It obeys the memory guard for new sessions, and the maximum of 20 open sessions. The original counts too, until it closes.

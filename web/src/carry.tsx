@@ -34,6 +34,8 @@ export async function carryPanel(s: Which): Promise<void> {
 /** About 150,000: nobody needs the last digits. */
 export const about = (n: number) => (n < 1000 ? n : Math.round(n / (n < 10_000 ? 100 : 1000)) * (n < 10_000 ? 100 : 1000)).toLocaleString("en");
 export const usageOf = (t: Pick<Target, "known" | "windows">) => (t.known ? t.windows.map((w) => `${w.name} ${Math.round(w.used)}%`).join(", ") : "Usage not known");
+/** The numbers are those of the conversation alone. In a short one this part can be as large. */
+export const OnTop = ({ name }: { name?: string }) => <Soft>{`The instructions, skills and plugins of ${name ?? "that profile"} come on top of these numbers.`}</Soft>;
 /** The model that starts there can be one with less room than the one before. */
 const LONG = 180_000;
 
@@ -71,6 +73,7 @@ function Carry({ s }: { s: Which }) {
     <fieldset><legend>What goes along</legend>
       <label className="choice"><input type="radio" name="kind" checked={kind === "whole"} onChange={() => setKind("whole")} /><span>The whole conversation<small>{whole === null ? "The other account reads all of it again" : `The other account reads about ${about(whole)} tokens again`}</small></span></label>
       <label className="choice"><input type="radio" name="kind" checked={kind === "brief"} onChange={() => setKind("brief")} /><span>A short brief<small>{`A new conversation that starts with about ${about(all.tokens.brief)} tokens. Claude can search in the old one`}</small></span></label>
+      <OnTop name={target?.name} />
       {kind === "whole" && chooses && whole !== null && whole > LONG && <p className="warn">This conversation is long. Another model can refuse it. Then this session opens again.</p>}
       {kind === "brief" && (brief === null ? <Soft>Loading the brief…</Soft> : <details><summary>Show the brief</summary><textarea rows={12} value={brief} onChange={(e) => setBrief(e.target.value)} required aria-label="Brief" /></details>)}
     </fieldset>

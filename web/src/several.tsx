@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { isReset } from "../../src/stopsays.ts";
 import { attempt, call, message, refreshList } from "./api.ts";
-import { about, canMove, GO_ON, Place } from "./carry.tsx";
+import { about, canMove, GO_ON, OnTop, Place } from "./carry.tsx";
 import { plural, store } from "./lib.ts";
 import { get, nameOf, toast, type State } from "./state.ts";
 import type { Moving, Session, Stop, Target, Targets } from "./types.ts";
@@ -46,7 +46,8 @@ function Choose({ all, names, profile, again, started }: { all: Found[]; names: 
       {names.size > all.length && <Soft>{`Only the first ${all.length} of ${names.size} are here. Do the others after these.`}</Soft>}</fieldset>
     <fieldset><legend>What goes along</legend>
       <label className="choice"><input type="radio" name="kind" checked={kind === "whole"} onChange={() => setKind("whole")} /><span>The whole conversations<small>{cost("whole")}</small></span></label>
-      <label className="choice"><input type="radio" name="kind" checked={kind === "brief"} onChange={() => setKind("brief")} /><span>A short brief for each<small>{cost("brief")}</small></span></label></fieldset>
+      <label className="choice"><input type="radio" name="kind" checked={kind === "brief"} onChange={() => setKind("brief")} /><span>A short brief for each<small>{cost("brief")}</small></span></label>
+      <OnTop name={to ? nameOf(to) : undefined} /></fieldset>
     <label className="field">First message for each<textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} required aria-label="First message" /></label>
     <dl><dt>Goes to</dt><dd>{`The organization of ${to ? nameOf(to) : "that account"}, with code and command output. This cannot be undone.`}</dd><dt>Order</dt><dd>One after the other. When the account refuses one, the others stay here.</dd></dl>
     <div className="actions"><button className="btn" type="button" onClick={closeDialog}>Cancel</button><button ref={send} className="btn primary" type="submit" disabled={!to || !chosen.length}>{chosen.length ? `Continue ${plural(chosen.length, "session")}` : "Continue"}</button></div>
