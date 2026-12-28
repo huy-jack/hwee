@@ -5,6 +5,7 @@ import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 import { holderOf, type Holder } from "./holder.ts";
 import { claudeEnv, dirOf, HOME, nameOf, profileIds, type Profile } from "./profile.ts";
+import { stopIn, type Stop } from "./stop.ts";
 import { FILLER, findTranscript, parseLines, statusLine } from "./transcript.ts";
 
 const run = promisify(execFile);
@@ -43,6 +44,8 @@ export type Session = {
   held?: Holder;
   /** It is open here and in this program too, so two processes write to one conversation. */
   also?: Holder;
+  /** Why it cannot go on: its account refused the last answer. */
+  stop?: Stop;
   /** A restart of the dashboard stopped its work. */
   halted?: true;
   /** The name under which its browsers are shared. Only between the two services: the page gets `browsing`. */
@@ -120,11 +123,12 @@ export function runningToSession(profile: Profile, r: Running, saved?: Saved): S
     answeredAt: saved?.answeredAt ?? 0,
     line: r.status === "waiting" && r.waitingFor ? r.waitingFor : (saved?.line ?? ""),
     prs: saved?.prs ?? [],
+    ...(saved?.stop && r.status !== "busy" ? { stop: saved.stop } : {}),
     ...(r.held ? { held: r.held } : {}),
   };
 }
 
-type Described = { title: string; /** Given with /rename. */ name: string; /** The name that Claude made. The title is the first of: `name`, `made`, your last message. */ made: string; cwd: string; answeredAt: number; line: string; prs: number[] };
+type Described = { title: string; /** Given with /rename. */ name: string; /** The name that Claude made. The title is the first of: `name`, `made`, your last message. */ made: string; cwd: string; answeredAt: number; line: string; prs: number[]; stop?: Stop };
 export type Saved = Described & { mtime: number };
 
 export async function describe(path: string): Promise<Described> {
@@ -136,7 +140,8 @@ export async function describe(path: string): Promise<Described> {
     await file.read(buffer, 0, span, size - span);
     let custom = "", auto = "", prompt = "", cwd = "", answeredAt = 0, line = "";
     const prs = new Set<number>();
-    for (const l of parseLines(buffer.toString("utf8"))) {
+    const lines = parseLines(buffer.toString("utf8")), stop = stopIn(lines);
+    for (const l of lines) {
       if (l.type === "custom-title") custom = l.customTitle ?? custom;
       if (l.type === "ai-title") auto = l.aiTitle ?? auto;
       if (l.type === "last-prompt") prompt = l.lastPrompt ?? prompt;
@@ -150,7 +155,7 @@ export async function describe(path: string): Promise<Described> {
       const { bytesRead } = await file.read(head, 0, head.length, 0);
       cwd = parseLines(head.toString("utf8", 0, bytesRead)).find((l) => typeof l.cwd === "string")?.cwd ?? "";
     }
-    return { title: (custom || auto || prompt).slice(0, 120), name: custom.slice(0, 120), made: auto.slice(0, 120), cwd, answeredAt, line, prs: [...prs] };
+    return { title: (custom || auto || prompt).slice(0, 120), name: custom.slice(0, 120), made: auto.slice(0, 120), cwd, answeredAt, line, prs: [...prs], ...(stop && { stop }) };
   } finally {
     await file.close();
   }

@@ -16,6 +16,7 @@ import { reopenAll, saveOpen, waits } from "./src/reopen.ts";
 import { claude, describe, listRunning, runningToSession, savedNames, savedOf, type Session } from "./src/sessions.ts";
 import { holdSocket, LINK, SOCKET } from "./src/socket.ts";
 import { readState } from "./src/state.ts";
+import { stopIn } from "./src/stop.ts";
 import { findTranscript, parseLines, readFrom, readTail, readTodos, toItems } from "./src/transcript.ts";
 
 /**
@@ -87,7 +88,7 @@ async function resumeHere(profile: Profile, id: string, mode: Mode, again?: Agai
     if (owned) return owned;
     if (session.control !== "resume" || !path) throw new HttpError(409, "This session is open in another program. Take it over, or close it there.");
     const { items, lines } = await readTail(path);
-    return new LiveSession({ profile, cwd: folderOf(session.cwd), title: session.title, mode, resume: id, history: items, answeredAt: session.answeredAt, ...(again ?? chosenAfter(id, lines)) });
+    return new LiveSession({ profile, cwd: folderOf(session.cwd), title: session.title, mode, resume: id, history: items, answeredAt: session.answeredAt, stop: stopIn(lines), ...(again ?? chosenAfter(id, lines)) });
   } finally {
     resuming.delete(id);
   }

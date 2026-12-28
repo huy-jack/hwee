@@ -23,6 +23,7 @@ export type { Shown as Update, UpdateNow } from "../../src/update.ts";
 export type { Profile, ProfileInfo } from "../../src/profile.ts";
 export type { Cleared } from "../../src/marks.ts";
 export type { Stops } from "../../src/live.ts";
+export type { Stop } from "../../src/stop.ts";
 export type { Detail, LoginCheck, ShownProfile } from "../../src/profiles.ts";
 export type { Settings, StartWith } from "../../src/settings.ts";
 

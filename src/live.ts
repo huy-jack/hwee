@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerStatus, type ModelInfo, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
+import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerStatus, type ModelInfo, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKRateLimitInfo, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import { BROWSER_TOOL, Hold } from "./hold.ts";
 import { chosenFor, rememberChosen, renewChosen, typedEffort } from "./chosen.ts";
 import { freshName, knownBrowser, ownServers, PROFILES, rememberBrowser, STARTED } from "./own.ts";
@@ -11,6 +11,7 @@ import { EFFORTS, type Mode } from "./modes.ts";
 import { claudeEnv, FILES_DIR, sessionEnv, type Profile } from "./profile.ts";
 import type { Open } from "./reopen.ts";
 import type { Ask, Names, Option, Session } from "./sessions.ts";
+import { isGood, stopOf, stopOfRetry, type Stop } from "./stop.ts";
 import { killGroup, runShell, type Shell } from "./shell.ts";
 import { readTodos, RUNS_ON, statusLine, toItems, toolDiff, type Item, type Todo } from "./transcript.ts";
 
@@ -41,7 +42,7 @@ export type LiveEvent =
   | { type: "item"; item: Item }
   | { type: "delta"; text: string }
   | { type: "pending"; pending: Pending[] }
-  | { type: "status"; status: Session["status"]; mode: Mode; model: string; effort: string; title: string; cwd: string; halted: Halted }
+  | { type: "status"; status: Session["status"]; mode: Mode; model: string; effort: string; title: string; cwd: string; halted: Halted; /** Not there from an older session service. */ stop: Stop | null }
   | { type: "delivered"; uuid: string; mid?: boolean } | { type: "takenback"; uuid: string }
   | { type: "work"; work: Work[] }
   | { type: "todos"; todos: Todo[] }
@@ -158,7 +159,7 @@ export function workStep(work: Work[], m: any): Work[] {
   }
 }
 
-type Start = { profile: Profile; cwd: string; title: string; mode: Mode; model?: string; effort?: EffortLevel; resume?: string; history?: Item[]; answeredAt?: number; halted?: Halted;
+type Start = { profile: Profile; cwd: string; title: string; mode: Mode; model?: string; effort?: EffortLevel; resume?: string; history?: Item[]; answeredAt?: number; halted?: Halted; stop?: Stop | null;
   /** A new conversation that starts as a copy of another one, up to one answer. */ copy?: { of: string; upTo: string };
   /** Claude Code makes a worktree with this name and works in it. */ worktree?: string };
 
@@ -210,6 +211,10 @@ export class LiveSession {
   #wake: (() => void) | null = null;
   #ended = false;
   halted: Halted;
+  /** Why it cannot go on. The next good answer ends it. */
+  stopped: Stop | null;
+  /** The last news about the limits of the account. */
+  #limits: SDKRateLimitInfo | null = null;
   #inWorktree: boolean;
   /** The name under which Playwright shares the browsers of this session, and of the folder with its logins. */
   readonly browser: string;
@@ -237,6 +242,7 @@ export class LiveSession {
     this.effort = o.effort ?? "";
     this.items = o.history ?? [];
     this.halted = o.halted ?? null;
+    this.stopped = o.stop ?? null;
     this.#inWorktree = o.worktree !== undefined;
     this.answeredAt = o.answeredAt ?? 0;
     // After /clear the old conversation has the same browser. Open at the same time, the second one gets another.
@@ -284,7 +290,7 @@ export class LiveSession {
   get pending(): Pending[] { return [...this.#waiting.values()].map((w) => w.pending); }
   get status(): Session["status"] { return this.#waiting.size || this.halted ? "needs-you" : this.busy || this.#shells.size ? "busy" : "idle"; }
   summary(): Session {
-    return { id: this.id, profile: this.profile, title: this.title, cwd: this.cwd, control: "full", status: this.status, updatedAt: this.updatedAt, answeredAt: this.answeredAt, ask: listAsk(this.pending), line: this.#line, prs: [], ...(this.halted ? { halted: true } : {}), ...(this.#lost ? { lost: STARTED } : {}) };
+    return { id: this.id, profile: this.profile, title: this.title, cwd: this.cwd, control: "full", status: this.status, updatedAt: this.updatedAt, answeredAt: this.answeredAt, ask: listAsk(this.pending), line: this.#line, prs: [], ...(this.stopped ? { stop: this.stopped } : {}), ...(this.halted ? { halted: true } : {}), ...(this.#lost ? { lost: STARTED } : {}) };
   }
   /** For the next start of the dashboard. */
   saved(): Open {
@@ -600,6 +606,11 @@ export class LiveSession {
           toItems(m).forEach((i) => this.#push(i));
         } else if (m.type === "system" && /^(task_|background_tasks_)/.test(m.subtype)) {
           this.#setWork(workStep(this.work, m));
+        } else if (m.type === "rate_limit_event") {
+          this.#limits = m.rate_limit_info;
+        } else if (m.type === "system" && m.subtype === "api_retry") {
+          const waits = stopOfRetry(m);
+          if (waits) this.#setStopped(waits);
         } else if (m.type === "stream_event") {
           // A turn that Claude starts by itself, when background work ends.
           if (m.event.type === "message_start" && !m.parent_tool_use_id) { this.#over = false; this.#setBusy(true); }
@@ -611,6 +622,8 @@ export class LiveSession {
           if (!m.parent_tool_use_id) { this.partial = ""; this.#over = false; this.#turn.said = true; this.#setBusy(true); }
           if (Date.now() - this.#meterAt > 10_000) void this.#readMeter(); // a turn can take an hour
           toItems(m).forEach((i) => this.#push(i));
+          if (isGood(m)) this.#setStopped(null);
+          else { const stop = stopOf(m, this.#limits); if (stop) this.#setStopped(stop); }
         } else if (m.type === "user") {
           if ("isReplay" in m) this.#over = false;
           if ("isReplay" in m && m.uuid && this.#queued.delete(m.uuid)) {
@@ -630,6 +643,7 @@ export class LiveSession {
           else if (m.is_error) this.#push({ kind: "note", text: m.result });
           this.#setWork(this.work.filter((w) => w.background));
           this.#over = true;
+          if (this.stopped?.waits) { const { waits, ...stop } = this.stopped; this.#setStopped(stop); } // you stopped it while it waited
           renewChosen(this.id);
           this.#turn = { uuid: "", said: false };
           this.#setBusy(this.#queued.size > 0);
@@ -675,6 +689,7 @@ export class LiveSession {
     this.items = [{ kind: "note", text: "New conversation. The earlier one is saved in the list." }];
     this.todos = [];
     this.answeredAt = 0;
+    this.stopped = null;
     this.#line = "";
     this.#suggest("");
     this.#emit({ type: "moved", id });
@@ -708,7 +723,8 @@ export class LiveSession {
   #push(item: Item): void { if (item.kind === "text" || item.kind === "user") item.at ??= Date.now(); if (item.kind === "text") { this.answeredAt = Date.now(); this.#line = statusLine(item.text) || this.#line; } this.items.push(item); this.#emit({ type: "item", item }); }
   #suggest(text: string): void { if (this.suggestion !== text) { this.suggestion = text; this.#emit({ type: "suggestion", text }); } }
   #setBusy(busy: boolean): void { if (busy) this.#suggest(""); if (this.busy !== busy) { this.busy = busy; this.#emitStatus(); } }
+  #setStopped(stop: Stop | null): void { if (JSON.stringify(stop) !== JSON.stringify(this.stopped)) { this.stopped = stop; this.#emitStatus(); } }
   #emitPending(): void { this.#emit({ type: "pending", pending: this.pending }); this.#emitStatus(); }
-  #emitStatus(): void { this.#emit({ type: "status", status: this.status, mode: this.mode, model: this.model, effort: this.effort, title: this.title, cwd: this.cwd, halted: this.halted }); }
+  #emitStatus(): void { this.#emit({ type: "status", status: this.status, mode: this.mode, model: this.model, effort: this.effort, title: this.title, cwd: this.cwd, halted: this.halted, stop: this.stopped }); }
   #emit(e: LiveEvent): void { for (const fn of this.#listeners) fn(e); }
 }

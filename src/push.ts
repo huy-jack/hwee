@@ -8,6 +8,7 @@ import { nameOf, profileIds, type Profile } from "./profile.ts";
 import { runningToSession, savedOf, type Session } from "./sessions.ts";
 import { isQuiet, settings } from "./settings.ts";
 import { DIR, readState, writeState } from "./state.ts";
+import { stopLine } from "./stopsays.ts";
 import { listYours } from "./yours.ts";
 
 /** Holds a private key and the addresses of your devices, so only you can read it. */
@@ -99,11 +100,18 @@ export async function tellEnds(ends: number | null, now = Date.now(), quiet = is
 }
 
 const ASKS: Record<string, string> = { Bash: "Asks to run a command", Edit: "Asks to edit a file", Write: "Asks to write a file", ExitPlanMode: "Has a plan for you to approve", AskUserQuestion: "Has a question" };
-export type News = { kind: "need" | "done"; note: Note };
+/** `stop` names the limit: all sessions that it stops have the same one. */
+export type News = { kind: "need" | "done" | "stop"; note: Note; stop?: string };
 /** What a device hears of one profile. `asked`: you turned on "Tell me when Claude finishes" in that session, so it also counts in a profile that is off. */
-export function wants(d: Pick<Device, "done" | "usage" | "mute">, kind: News["kind"] | "usage", profile: Profile, asked = false): boolean {
+export function wants(d: Pick<Device, "done" | "usage" | "mute">, kind: "need" | "done" | "usage", profile: Profile, asked = false): boolean {
   if (kind === "done" && asked) return true;
   return !d.mute?.includes(profile) && (kind === "need" || (kind === "done" ? d.done : d.usage !== false));
+}
+/** The news to tell for each limit: the first session that it stopped. One without a reset time is told again after 6 hours. */
+export function newStops(told: Record<string, number>, stops: News[], now: number): { first: Set<News>; told: Record<string, number> } {
+  const next = Object.fromEntries(Object.entries(told).filter(([key, at]) => now - at < (key.endsWith(" null") ? 6 * 3_600_000 : 8 * DAY))), first = new Set<News>();
+  for (const n of stops) if (n.stop && !Object.hasOwn(next, n.stop)) { next[n.stop] = now; first.add(n); }
+  return { first, told: next };
 }
 export type Known = Map<string, { state: string; told: boolean }>;
 
@@ -117,19 +125,19 @@ export function news(before: Known | null, sessions: Session[], quiet = false): 
   const known: Known = new Map();
   const out: News[] = [];
   for (const s of sessions) {
-    const state = s.status === "needs-you" ? `need ${s.ask?.requestId ?? ""}` : s.status;
+    const state = s.status === "needs-you" ? `need ${s.ask?.requestId ?? ""}` : s.stop?.waits ? `waits ${s.stop.resets}` : s.status, waits = state.startsWith("waits");
     const was = before?.get(s.id);
     if (was?.state !== state) {
       const finished = s.status === "idle" && was !== undefined && was.state !== "stopped" && s.control !== "view";
-      known.set(s.id, { state, told: (before === null && !s.halted) || !(s.status === "needs-you" || finished) });
+      known.set(s.id, { state, told: (before === null && !s.halted) || !(s.status === "needs-you" || finished || waits) });
       continue;
     }
     const need = s.status === "needs-you";
     known.set(s.id, { state, told: was.told || !(quiet && need) });
     if (was.told || quiet) continue;
     // The request itself stays off the lock screen: only its kind.
-    const what = !need ? "Claude finished" : s.halted ? "Stopped by a restart" : !s.ask ? "Waits for your answer" : (ASKS[s.ask.tool] ?? "Asks to use a tool");
-    out.push({ kind: need ? "need" : "done", note: { title: s.title, body: `${what} · ${nameOf(s.profile)}`, tag: s.id, url: `/#/s/${s.profile}/${s.id}` } });
+    const stop = need ? undefined : s.stop, what = stop ? stopLine(stop) : !need ? "Claude finished" : s.halted ? "Stopped by a restart" : !s.ask ? "Waits for your answer" : (ASKS[s.ask.tool] ?? "Asks to use a tool");
+    out.push({ kind: need ? "need" : stop ? "stop" : "done", ...(stop && { stop: `${s.profile} ${stop.why}${stop.model ? ` ${stop.model}` : ""} ${stop.resets}` }), note: { title: s.title, body: `${what} · ${nameOf(s.profile)}`, tag: s.id, url: `/#/s/${s.profile}/${s.id}` } });
   }
   return { known, news: out };
 }
@@ -162,7 +170,7 @@ async function warnServer(): Promise<void> {
 }
 
 /** What you were told already. Kept in a file, so a restart of this service rings nothing twice and misses nothing. */
-const TOLD = "told.json";
+const TOLD = "told.json", STOPS = "told-stops.json";
 const known = new Map<Profile, Known>(Object.entries(readState<Partial<Record<Profile, [string, { state: string; told: boolean }][]>>>(TOLD, {})).map(([p, list]) => [p as Profile, new Map(list)]));
 let written = "";
 function keepKnown(): void {
@@ -180,7 +188,12 @@ async function look(profile: Profile, open: Open): Promise<void> {
   const now = news(before, [...owned, ...(others ?? [])], isQuiet(settings().quiet));
   known.set(profile, others ? now.known : new Map([...before!, ...now.known]));
   keepKnown();
-  for (const n of now.news) await Promise.all((saved?.devices ?? []).filter((d) => wants(d, n.kind, profile, tells().includes(n.note.tag))).map((d) => send(d, n.note)));
+  const stops = newStops(readState<Record<string, number>>(STOPS, {}), now.news.filter((n) => n.kind === "stop"), Date.now());
+  if (stops.first.size) writeState(STOPS, stops.told);
+  for (const n of now.news) {
+    const asked = tells().includes(n.note.tag), hears = (d: Device) => (n.kind === "stop" ? asked || (stops.first.has(n) && wants(d, "usage", profile)) : wants(d, n.kind, profile, asked));
+    await Promise.all((saved?.devices ?? []).filter(hears).map((d) => send(d, n.note)));
+  }
 }
 
 /** Looks only while a device wants notifications. The next look waits for this one to end. */

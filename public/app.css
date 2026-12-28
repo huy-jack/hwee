@@ -222,6 +222,8 @@ body.terminal { display: block; height: 100%; overflow: hidden; background: var(
 #foot > * { max-width: var(--col); margin-inline: auto; }
 .ask { margin-bottom: 10px; padding: 14px 16px; border: 1px solid var(--line2); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 24px -12px rgb(0 0 0 / .18); max-height: 55dvh; overflow-y: auto; }
 .ask > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: var(--f15); font-weight: 600; } .ask > h3::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); } .ask p { margin: 0 0 8px; }
+/* It cannot go on. Not a question of Claude, so it is flat and quiet. */
+.ask.stopped { box-shadow: none; background: var(--sunk); } .ask.stopped > p { margin: 0; color: var(--soft); overflow-wrap: anywhere; } .ask.stopped .actions { position: static; margin: 12px 0 0; padding: 0; background: none; box-shadow: none; } .ask.stopped .actions:empty { display: none; } .ask.stopped .btn { flex: none; } .ask.stopped .how { padding: 0; line-height: 1.5; } .ask.stopped .how p { margin: 8px 0 4px; } .ask.stopped .how code { display: block; margin-bottom: 8px; overflow-wrap: anywhere; }
 .ask > pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: min(200px, 24dvh); }
 .ask .actions { margin-top: 12px; }
 .ask fieldset { border: 0; margin: 0 0 16px; padding: 0; } .ask legend { font-weight: 600; margin-bottom: 8px; padding: 0; }

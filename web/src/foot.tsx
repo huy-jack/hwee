@@ -10,6 +10,7 @@ import { Icon } from "./icons.tsx";
 import { isNear, toBottom } from "./layout.tsx";
 import { filesOf } from "./kept.ts";
 import { modelName, store } from "./lib.ts";
+import { StopCard } from "./moves.tsx";
 import { contextPanel } from "./panels.tsx";
 import { giveBack } from "./prompt.tsx";
 import { sendOnce, wentOut } from "./send.ts";
@@ -23,6 +24,7 @@ export function Foot() {
   const place = (yes: boolean) => { if (yes === open) return; const near = isNear(); flushSync(() => setOpen(yes)); if (near) toBottom(); };
   return <div id="foot" className={open ? "open" : undefined}>
     {halted && <HaltedCard of={halted} id={v.id} />}
+    <StopCard />
     {pending.map((p) => <AskCard key={p.requestId} p={p} id={v.id} />)}
     {also && <div className="box locked also"><p>{`This conversation is open in ${appOf(also)} too. Two programs that write to it can mix it up.`}</p><button className="btn" type="button" onClick={() => endThere({ ...get().view!.session!, also }, also)}>Close it there</button></div>}
     {control === "view" || control === "background" ? <TakeOver /> : control && <Message place={place} full={control === "full"} />}

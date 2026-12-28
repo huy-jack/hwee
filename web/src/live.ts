@@ -85,7 +85,7 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
     case "pending": return follow({ pending: e.pending }); // the end of the answer stays above the question
     case "status": {
       if (e.status === "idle" && v.session!.status === "busy") void loadSums();
-      const session = { ...v.session!, status: e.status, title: e.title || v.session!.title, cwd: e.cwd || v.session!.cwd };
+      const session = { ...v.session!, status: e.status, title: e.title || v.session!.title, cwd: e.cwd || v.session!.cwd, ...("stop" in e ? { stop: e.stop ?? undefined } : {}) };
       const next = settle(log, e.status);
       setView({ session, halted: e.halted ?? null, log: next, ...(e.mode ? { mode: e.mode, model: e.model, effort: e.effort } : {}) });
       if (e.status === "idle" && v.session!.status === "busy") speakNewest(v, next);

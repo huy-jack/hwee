@@ -601,6 +601,21 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.go(session(ID.halted)); await t.snap("halted"); await t.click('#foot .ask button:text-is("Continue")');
     t.fx.send(ID.halted, { type: "status", status: "busy", mode: "default", model: "default", effort: "", title: "Cut off by a restart", cwd: "/home/me/dev/shop", halted: null }); await t.snap("goes-on");
   },
+  /** Why a session cannot go on: the card, the row in the list, and what you can do. */
+  async stopped(t) {
+    const HOUR = 3_600_000, card = "#foot .stopped", says = () => t.page.locator(card).innerText(), five = { why: "fiveHour", resets: data.NOW + 4 * HOUR, text: "You are out." }, put = (stop: object | null, status = "idle") => t.fx.send(ID.idle, { type: "status", status, mode: "default", model: "default", effort: "", title: "Copy the settings page", cwd: "/home/me/dev/shop", halted: null, stop });
+    Object.assign(t.fx.get(ID.idle), { stop: five }); Object.assign(t.fx.get(ID.stopped), { stop: { why: "week", resets: data.NOW + 50 * HOUR, text: "" } }); await t.go("#/"); await unfold(t); await t.snap("list");
+    t.check((t.phone ? /Limit until/ : /Stopped: 5-hour limit, resets/).test(await t.page.locator(row(ID.idle)).innerText()) && (t.phone ? /Limit until/ : /Stopped: weekly limit, resets/).test(await t.page.locator(row(ID.stopped)).innerText()), "the list says why");
+    await t.go(session(ID.idle)); await t.snap("five-hour"); t.check(/The 5-hour limit is used up[\s\S]*It resets at/.test(await says()), `the card: ${await says()}`);
+    put({ ...five, waits: true }, "busy"); await t.snap("waits"); t.check((await says()).includes("tries again by itself"), "it waits by itself");
+    put({ why: "model", model: "Fable", resets: data.NOW + 4 * HOUR, text: "" }); await t.snap("model"); t.check(await t.page.locator(`${card} button:text-is("Choose another model")`).isVisible(), "another model comes first");
+    put({ why: "plan", resets: null, text: "Your organization has turned off Claude Code for your seat." }); await t.snap("plan"); await t.click(`${card} button:text-is("Try again")`); await t.settle(); t.check(t.fx.log.some((l) => l.includes(`/${ID.idle}/message`) && l.includes("Go on from where you stopped.")), "Try again sends a message");
+    put({ why: "login", resets: null, text: "Please log in again." }); await t.settle(200); await t.snap("login"); t.check((await says()).includes("claude auth login"), "the way to log in");
+    put({ why: "limit", resets: null, text: "" }); await t.settle(); t.check((await says()).includes("The reset time is not known."), "no made-up time");
+    put({ ...five, resets: data.NOW - 1 }); await t.snap("reset"); t.check(/The limit has reset[\s\S]*Go on/.test(await says()), "after the reset");
+    put(five, "busy"); await t.settle(); t.check(!(await t.page.locator(card).count()), "it goes while Claude works"); put(null); await t.settle(); t.check(!(await t.page.locator(card).count()), "and after a good answer");
+    await t.go(session(ID.stopped)); await t.snap("saved"); t.check((await says()).includes("The weekly limit is used up"), "also for a session that is closed");
+  },
   async locked(t) {
     await t.go(session(ID.background)); await t.snap("background");
     await t.click('#foot button:text-is("Take over")'); await t.snap("take-over-ask");
