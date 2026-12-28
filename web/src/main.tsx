@@ -11,6 +11,7 @@ import { List } from "./list.tsx";
 import { Login, PasskeyOffer } from "./login.tsx";
 import { NextStep, PhoneOffer, PhonePage } from "./phone.tsx";
 import { keepPush, pushPanel } from "./push.tsx";
+import { RecallCard } from "./recall.tsx";
 import { go, openNew, route, start } from "./route.ts";
 import { Meter, MeterButton } from "./server.tsx";
 import { UpdateRow } from "./update.tsx";
@@ -28,7 +29,7 @@ function App() {
   // The server chose another profile: this device is new, or the profile was removed on another one.
   useEffect(() => { const { home, view, setPage } = get(); if (home && home.profile !== profile && !view && !setPage) route(); }, [profile]);
   useEffect(() => { document.title = waiting ? `(${waiting}) Hwee` : "Hwee"; }, [waiting]);
-  return <><Side /><main id="main"><Main /></main><Review /><Dialog /><Viewer /><Toast /></>;
+  return <><Side /><main id="main"><Main /></main><Review /><Dialog /><Viewer /><RecallCard /><Toast /></>;
 }
 function Main() {
   const login = useApp((s) => s.login), invite = useApp((s) => s.invite), own = useApp((s) => s.own), setup = useApp((s) => s.setup), setPage = useApp((s) => s.setPage), view = useApp((s) => s.view?.key);
@@ -84,7 +85,7 @@ function toggleSearch() {
 const FindButton = () => <button id="find" className="ico" type="button" aria-label="Search sessions" title="Search" aria-expanded={useApp((s) => s.searchOpen)} aria-controls="search" onClick={toggleSearch}><Icon name="search" /></button>;
 function SearchBox() {
   const open = useApp((s) => s.searchOpen), text = useApp((s) => s.search);
-  return <input id="search" type="search" placeholder="Search by name or folder" aria-label="Search sessions" hidden={!open} value={text} onChange={(e) => set({ search: e.target.value })} onKeyDown={(e) => { if (e.key === "Escape") { toggleSearch(); $("#find")!.focus(); } }} />;
+  return <input id="search" type="search" placeholder="Search by name, folder or label" aria-label="Search sessions" hidden={!open} value={text} onChange={(e) => set({ search: e.target.value })} onKeyDown={(e) => { if (e.key === "Escape") { toggleSearch(); $("#find")!.focus(); } }} />;
 }
 
 /* ---------- install as an app ---------- */

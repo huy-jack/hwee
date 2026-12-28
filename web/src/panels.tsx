@@ -7,6 +7,7 @@ import { canMove, carryPanel } from "./carry.tsx";
 import { changesPanel } from "./changes.tsx";
 import { docsPanel } from "./files.tsx";
 import { Icon } from "./icons.tsx";
+import { LabelChoice } from "./label.tsx";
 import { isFocused, leaveReview, toggleFocus } from "./layout.tsx";
 import { $, ago, FOCUS_KEY, joined, plural, shortPath, slim } from "./lib.ts";
 import { say } from "./live.ts";
@@ -15,7 +16,7 @@ import { checksOf, Mark, prsPanel } from "./prs.tsx";
 import { sidePanel, toggleSide } from "./side.tsx";
 import { terminalPanel } from "./terminal.tsx";
 import { nameOf, get, isCurrent, listed, place, pullsOf, sawUntil, toast, useApp, useView } from "./state.ts";
-import type { Match, McpServer, Todo, Work } from "./types.ts";
+import type { Match, McpServer, Session, Todo, Work } from "./types.ts";
 import { Choice, closeDialog, confirmDialog, ErrorLine, openDialog, panel, Soft } from "./ui.tsx";
 
 /* ---------- the views used most ---------- */
@@ -64,8 +65,8 @@ function Menu() {
       {went?.state === "done" && <Choice sign="out" label={`Continued in ${nameOf(went.to.profile)}`} note="Open that session" fn={() => { location.hash = `#/s/${went.to.profile}/${went.to.id}`; }} />}
       <Choice name="docs" sign="read" label="Markdown files" fn={() => docsPanel()} />
       <hr />
-      <PinChoice s={s} /><TellChoice s={s} />
-      {full && <Choice sign="pencil" label="Rename" fn={renameDialog} />}
+      <LabelChoice s={s} /><PinChoice s={s} /><TellChoice s={s} />
+      {full && <Choice sign="pencil" label="Rename" fn={() => renameDialog(s)} />}
       {canEnd(s) && <hr />}
       {s.control === "background" && <Choice sign="stop" label="Stop session" fn={askStop} bad />}
       {s.held && <Choice sign="close" label="Close it there" note={holderOf(s)} fn={() => endThere(s, s.held!)} bad />}
@@ -75,10 +76,9 @@ function Menu() {
 }
 const askStop = () => confirmDialog("Stop this background session?", "Claude stops working on it. The conversation is saved.", "Stop session", () => attempt(null, () => call(`/api/sessions/${get().view!.id}/stop`, { profile: get().profile })));
 export const closeThis = () => { void closeSession(get().view!.session!); };
-export function renameDialog() {
-  const v = get().view!;
-  openDialog(<form onSubmit={(e) => { e.preventDefault(); const title = e.currentTarget.querySelector("input")!.value; closeDialog(); void attempt(null, () => call(`/api/sessions/${v.id}/rename`, { title })); }}>
-    <h3>Rename session</h3><input defaultValue={v.session!.title} maxLength={100} required aria-label="Session name" />
+export function renameDialog(s: Session) {
+  openDialog(<form onSubmit={(e) => { e.preventDefault(); const title = e.currentTarget.querySelector("input")!.value; closeDialog(); void attempt(null, async () => { await call(`/api/sessions/${s.id}/rename`, { title }); await refreshList(); }); }}>
+    <h3>Rename session</h3><input defaultValue={s.title} maxLength={100} required aria-label="Session name" />
     <div className="actions"><button className="btn" type="button" onClick={closeDialog}>Cancel</button><button className="btn primary" type="submit">Save name</button></div></form>);
   $<HTMLInputElement>("#dialog input")!.select();
 }

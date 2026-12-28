@@ -18,11 +18,12 @@ import { serverPanel } from "./server.tsx";
 import { keysPanel, openPick, pickOf } from "./shortcuts.tsx";
 import { toggleSide } from "./side.tsx";
 import { get, isOldPart, isOpen, isPinned, nextNeed, place, pullsIn, pullsOf } from "./state.ts";
+import { labelDialog, TagOf } from "./label.tsx";
 import { hasTicket, openTicket } from "./ticket.tsx";
 import { closeDialog, openDialog, Soft } from "./ui.tsx";
 
 /* ⌘K: find a session or an action. */
-type Entry = { group: string; sign: ReactNode; label: string; note: string; /** More words to find it with. */ more: string; run: () => void };
+type Entry = { group: string; sign: ReactNode; tag?: ReactNode; label: string; note: string; /** More words to find it with. */ more: string; run: () => void };
 export function togglePalette() {
   if (dialog().open && $("#dialog .palette")) return closeDialog();
   viewer().close(); dialog().close(); openDialog(<Palette />);
@@ -31,14 +32,14 @@ export function togglePalette() {
 const act = (group: string, sign: string, label: string, run: () => void, more = ""): Entry => ({ group, sign: <Icon name={sign} />, label, note: "", more, run });
 const ORDER = { "needs-you": 0, busy: 1, idle: 2, stopped: 3 };
 const sessionEntries = (): Entry[] => get().sessions.filter((s) => !isOpen(s)).sort((a, b) => Number(isOldPart(a)) - Number(isOldPart(b)) || ORDER[a.status] - ORDER[b.status] || Number(isPinned(b.id)) - Number(isPinned(a.id)) || b.updatedAt - a.updatedAt)
-  .map((s) => ({ group: "Sessions", sign: <Dot kind={s.status === "needs-you" ? "need" : dotOf(s)} />, label: s.title, note: place(s.cwd), more: `${s.cwd} ${pullsIn(s).map((p) => `#${p.number}`).join(" ")}`, run: () => go(`#/s/${s.profile}/${s.id}`) }));
+  .map((s) => ({ group: "Sessions", sign: <Dot kind={s.status === "needs-you" ? "need" : dotOf(s)} />, tag: <TagOf id={s.id} />, label: s.title, note: place(s.cwd), more: `${s.cwd} ${get().labels[s.id]?.text ?? ""} ${pullsIn(s).map((p) => `#${p.number}`).join(" ")}`, run: () => go(`#/s/${s.profile}/${s.id}`) }));
 function hereEntries(): Entry[] {
   const v = get().view, s = v?.session, here = (sign: string, label: string, run: () => void, more = "") => act("This session", sign, label, run, more);
   if (!v || !s) return [];
   const full = s.control === "full";
   return [s.status === "busy" && full && here("stop", "Stop what Claude does now", () => $("#act .stop")?.click(), "interrupt cancel"), here("diff", "Changes", () => changesPanel(), "diff files review"), pullsOf(v).length > 0 && here("pull", "Pull requests", prsPanel, "pr github bitbucket checks"), hasTicket(v.ticket) && here("ticket", v.ticket.main ? `Ticket ${v.ticket.main.id}` : "Choose a ticket", openTicket, "linear issue status"), here("read", "Markdown files", () => docsPanel(), "docs"),
     here("panel", get().review?.kind === "side" ? "Hide the details" : "Show the details", toggleSide, "right sidebar panel finished screenshots links videos sound results"), !slim() && here("focus", isFocused() ? "Leave focus mode" : "Focus mode", toggleFocus, "zen simple quiet hide panels only conversation"), here("tasks", "Tasks", tasksPanel), full && here("gauge", "Context", contextPanel, "tokens compact clear"), full && here("plug", "MCP servers", mcpPanel), here("search", "Search this conversation", searchPanel, "find"), boxes.session && here("history", "Earlier prompts", promptsPanel),
-    here("copy", "Copy conversation", copyPanel, "fork branch"), canMove(s) && here("move", "Continue in another profile", () => void attempt(null, () => carryPanel(s)), "account limit move"), here("pin", isPinned(s.id) ? "Unpin" : "Pin to the top", () => void setPin(s, !isPinned(s.id))), full && here("pencil", "Rename", renameDialog), full && here("close", "Close session", closeThis, "done finish end exit")].filter((x) => x !== undefined && x !== false && x !== null);
+    here("copy", "Copy conversation", copyPanel, "fork branch"), canMove(s) && here("move", "Continue in another profile", () => void attempt(null, () => carryPanel(s)), "account limit move"), here("pin", isPinned(s.id) ? "Unpin" : "Pin to the top", () => void setPin(s, !isPinned(s.id))), here("tag", get().labels[s.id] ? "Change label" : "Add a label", () => labelDialog(s), "mark emoji colour recognize"), full && here("pencil", "Rename", () => renameDialog(s)), full && here("close", "Close session", closeThis, "done finish end exit")].filter((x) => x !== undefined && x !== false && x !== null);
 }
 /** The choices under the message box on the screen. */
 const pickEntries = (): Entry[] => ([["model", "Model"], ["default", "Permission mode"], ["effort", "Effort level"]] as const).filter(([, label]) => !get().setPage && pickOf(label))
@@ -68,7 +69,7 @@ function Palette() {
     <div className="find"><Icon name="search" /><input type="text" value={text} onChange={(e) => { setText(e.target.value); setActive(0); }} onKeyDown={onKeyDown} placeholder="Find a session or an action" aria-label="Find a session or an action" autoComplete="off" spellCheck={false} role="combobox" aria-controls="found" aria-expanded aria-autocomplete="list" aria-activedescendant={rows.length ? `found-${active}` : undefined} /></div>
     <div id="found" ref={list} role="listbox" aria-label="Results">
       {rows.flatMap((r, i) => [r.group !== rows[i - 1]?.group && <h4 key={r.group} role="presentation">{r.group}</h4>,
-        <div key={i} id={`found-${i}`} role="option" aria-selected={i === active} onClick={() => run(r)} onPointerMove={() => setActive(i)}>{r.sign}<b>{r.label}</b>{r.note && <small>{r.note}</small>}</div>])}
+        <div key={i} id={`found-${i}`} role="option" aria-selected={i === active} onClick={() => run(r)} onPointerMove={() => setActive(i)}>{r.sign}{r.tag}<b>{r.label}</b>{r.note && <small>{r.note}</small>}</div>])}
       {!rows.length && <Soft>Nothing found.</Soft>}
     </div>
     <p className="keys">{[["↑ ↓", "choose"], ["Enter", "open"], ["Esc", "close"]].map(([k, what]) => <span key={k}><kbd>{k}</kbd>{what}</span>)}</p>

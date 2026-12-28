@@ -5,7 +5,7 @@ import { fileName, store } from "./lib.ts";
 import type { Log } from "./log.ts";
 import type { Remark } from "./remarks.tsx";
 import type { Speaking } from "./speak.tsx";
-import type { Cleared, Gallery, Halted, Health, Item, Meter, Moves, Pending, Platform, Pr, Profile, Results, Session, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
+import type { Cleared, Gallery, Halted, Health, Item, Label, Meter, Moves, Pending, Platform, Pr, Profile, Results, Session, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
 
 /** A file you added to a message. `data` is a photo inside the message, `path` is a file that was sent before it. */
 export type Attached = { id: number; name: string; busy: boolean; photo: boolean; data?: string; thumb?: string; path?: string };
@@ -35,7 +35,7 @@ export type View = {
 export type Past = { before: string; head: Item[] };
 type Shown = { key: number; body: ReactNode };
 export type State = {
-  /** "" until the first answer of the server. */ profile: Profile; profiles: ShownProfile[]; sessions: Session[]; pins: string[]; /** By the id from before a /clear. */ cleared: Record<string, Cleared>; /** The ones that go to another profile, or came from one. */ moves: Record<string, Moves>; /** The session service can do that. An older one goes on through an update. */ carries: boolean; tells: string[]; listErrors: string[]; listLoaded: boolean; settings: Settings;
+  /** "" until the first answer of the server. */ profile: Profile; profiles: ShownProfile[]; sessions: Session[]; pins: string[]; /** Your label on a session, by its id. */ labels: Record<string, Label>; /** The row whose card is open. */ recall: string; /** By the id from before a /clear. */ cleared: Record<string, Cleared>; /** The ones that go to another profile, or came from one. */ moves: Record<string, Moves>; /** The session service can do that. An older one goes on through an update. */ carries: boolean; tells: string[]; listErrors: string[]; listLoaded: boolean; settings: Settings;
   /** When this device last read each session. */ seen: Record<string, number>;
   /** The row chosen with the arrow keys. */ picked: string;
   search: string; searchOpen: boolean;
@@ -56,7 +56,7 @@ const NO_START: StartWith = { folder: "", model: "", effort: "", mode: "", workt
 let seen = {};
 try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
-  profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], cleared: {}, moves: {}, carries: false, tells: [], listErrors: [], listLoaded: false,
+  profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], labels: {}, recall: "", cleared: {}, moves: {}, carries: false, tells: [], listErrors: [], listLoaded: false,
   settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", updates: "tell" },
   seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, viewer: null, toast: { text: "", shown: false }, speaking: null, saved: {}, installed: true, health: null, update: null, measures: true, limits: true,
 };

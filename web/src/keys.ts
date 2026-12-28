@@ -3,6 +3,7 @@ import { connect } from "./live.ts";
 import { refreshList } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { canEnd, endSession } from "./actions.tsx";
+import { hideRecall } from "./recall.tsx";
 import { cancelEdit } from "./edit.tsx";
 import { isFocused, isListHidden, leaveReview, showList, toggleFocus } from "./layout.tsx";
 import { $, command, isCovered, isFocusKey, isLogin } from "./lib.ts";
@@ -44,7 +45,7 @@ addEventListener("keydown", (e) => {
   }
   if (e.altKey) return;
   if (e.key === "Escape" && !e.ctrlKey) {
-    if ([boxes.session, boxes.reply, boxes.home].some((box) => box?.hush())) return done();
+    if ([boxes.session, boxes.reply, boxes.home].some((box) => box?.hush()) || hideRecall()) return done();
     if ($(".menu:not([hidden])") || search || at.closest(".remark")) return;
     if (hushSpeech() || stepBack()) return done();
     if (reply) { done(); closeReply(); }

@@ -8,9 +8,11 @@ import { MessageBox } from "./compose.tsx";
 import { Icon } from "./icons.tsx";
 import { canMove, carryPanel } from "./carry.tsx";
 import { filesOf } from "./kept.ts";
+import { AddTag, LabelChoice, TagOf } from "./label.tsx";
 import { $, ago, joined, shortPath, store } from "./lib.ts";
 import { askFirst, moveLine } from "./moves.tsx";
-import { allPanel } from "./panels.tsx";
+import { allPanel, renameDialog } from "./panels.tsx";
+import { RecallLines, recalls } from "./recall.tsx";
 import { focusHome, pickables } from "./route.ts";
 import { sendOnce, wentOut } from "./send.ts";
 import { useSwipe } from "./swipe.ts";
@@ -42,8 +44,10 @@ function Heading({ name, folded, flip, hidden, count, phone }: { name: string; f
 export function List() {
   const sessions = useApp((s) => s.sessions), errors = useApp((s) => s.listErrors), loaded = useApp((s) => s.listLoaded), pins = useApp((s) => s.pins), picked = useApp((s) => s.picked);
   const profile = useApp((s) => s.profile), reply = useApp((s) => s.reply), search = useApp((s) => s.search).trim(), q = search.toLowerCase(), [folded, setFolded] = useState(foldedNow), phone = useMedia("(max-width: 800px)");
+  /** With the first label, every row gets a place for one, so all names start at the same place. */
+  const labels = useApp((s) => s.labels), tagged = sessions.some((x) => labels[x.id]);
   useApp((s) => s.cleared); useApp((s) => s.view?.id); useApp((s) => s.seen); // for `isOldPart`, `isOpen` and `isNew`
-  const shown = sessions.filter((x) => !q || `${x.title} ${x.cwd}`.toLowerCase().includes(q)), by = (status: Session["status"]) => shown.filter((x) => x.status === status), old = shown.filter(isOldPart), away = new Set(old), rest = (status: Session["status"]) => by(status).filter((x) => !isPinned(x.id) && !away.has(x));
+  const shown = sessions.filter((x) => !q || `${x.title} ${x.cwd} ${labels[x.id]?.text ?? ""}`.toLowerCase().includes(q)), by = (status: Session["status"]) => shown.filter((x) => x.status === status), old = shown.filter(isOldPart), away = new Set(old), rest = (status: Session["status"]) => by(status).filter((x) => !isPinned(x.id) && !away.has(x));
   // Working rows are in order of name: their time changes every second, and a row must not move under a finger.
   const need = needing(shown), pinned = pins.flatMap((id) => shown.filter((x) => x.id === id && x.status !== "needs-you" && !away.has(x))), work = rest("busy").sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   const order = JSON.stringify(need.map((x) => [x.id, x.ask?.requestId]));
@@ -63,9 +67,9 @@ export function List() {
   if (!shown.length && !errors.length) kids.push({ node: <p key="empty" className="empty">{!loaded ? "Loading sessions…" : q ? "No session matches this search." : "No sessions yet. Start one in the box below."}</p> });
   if (q.length > 2) kids.push({ node: <button key="all" className="all" type="button" onClick={() => allPanel(search)}><b>{`Search all conversations for “${search}”`}</b><small>In the text of every saved session</small></button> });
   const at = reply ? kids.findIndex((k) => k.id === reply!.id) + 1 : kids.length;
-  return <Steady picked={picked} id={reply?.id} before={kids.slice(0, at).map((k) => k.node)} reply={reply && <Reply key={`${profile} ${reply.id}`} first={reply} />} after={kids.slice(at).map((k) => k.node)} />;
+  return <Steady tagged={tagged} picked={picked} id={reply?.id} before={kids.slice(0, at).map((k) => k.node)} reply={reply && <Reply key={`${profile} ${reply.id}`} first={reply} />} after={kids.slice(at).map((k) => k.node)} />;
 }
-type SteadyProps = { picked: string; /** The session of the open reply box. */ id?: string; before: ReactNode[]; reply: ReactNode; after: ReactNode[] };
+type SteadyProps = { /** Some row has a label. */ tagged: boolean; picked: string; /** The session of the open reply box. */ id?: string; before: ReactNode[]; reply: ReactNode; after: ReactNode[] };
 type Held = { was: number; id?: string; nth: number; /** Where the open reply box is on the screen. */ top?: number };
 const replyTop = () => $("#list > .reply")?.getBoundingClientRect().top;
 /** Keeps your place when rows move or go: the focus stays on its button, and the chosen row stays chosen. The reply box keeps its place on the screen. It also never moves in the page, because that would close the phone's keyboard. */
@@ -86,29 +90,31 @@ class Steady extends Component<SteadyProps> {
     const ids = pickables().map((n) => n.dataset.id!), { picked } = get(), next = ids.includes(picked) ? picked : ids[Math.min(Math.max(was, 0), ids.length - 1)] ?? "";
     if (next !== picked) set({ picked: next });
   }
-  override render() { const { before, reply, after } = this.props; return <div id="list"><>{before}</>{reply}<>{after}</></div>; }
+  override render() { const { before, reply, after, tagged } = this.props; return <div id="list" className={tagged ? "tagged" : undefined}><>{before}</>{reply}<>{after}</></div>; }
 }
 
 /* ---------- a row ---------- */
 const numbers = (pulls: Pull[]) => pulls.map((p) => `#${p.number}`).join(", ");
 function Row({ s, on, phone }: { s: Session; on: boolean; phone: boolean }) {
-  const where = place(s.cwd), kind = rowDot(s, phone), move = moveLine(s, useApp((x) => x.moves[s.id])), pulls = pullsIn(s), end = s.control === "background" ? "Stop" : "Close", swipe = useSwipe(canEnd(s) ? () => endSession(s) : null);
+  const where = place(s.cwd), kind = rowDot(s, phone), move = moveLine(s, useApp((x) => x.moves[s.id])), pulls = pullsIn(s), end = s.control === "background" ? "Stop" : "Close", labelled = useApp((x) => Boolean(x.labels[s.id])), swipe = useSwipe(canEnd(s) ? () => endSession(s) : null);
   return <div className={["row", s.status === "stopped" && kind !== "new" && "old", on && "picked"].filter(Boolean).join(" ")} id={`s-${s.id}`} data-id={s.id} data-swipe={canEnd(s) ? end : undefined} {...swipe}>
-    <a href={hrefOf(s)} aria-current={isOpen(s) ? "page" : undefined}><Dot kind={kind} /><span className="t">{s.title}</span><span className="l">{move ? move[0] : s.stop ? stopLine(s.stop) : s.line}</span>{phone && (move || s.stop) && <small className="held">{move ? move[1] : stopSign(s.stop!)}</small>}{s.control === "view" ? <small className="held" title={holderOf(s)}>{holderSign(s.held)}</small> : s.also && <small className="held also" title={`Open here and in ${appOf(s.also)}`}>{`Also ${holderSign(s.also).replace("In", "in")}`}</small>}{where && <span className="p">{where}</span>}
+    <a href={hrefOf(s)} aria-current={isOpen(s) ? "page" : undefined} {...recalls(s.id)}><Dot kind={kind} /><TagOf id={s.id} /><span className="t">{s.title}</span><span className="l">{move ? move[0] : s.stop ? stopLine(s.stop) : s.line}</span>{phone && (move || s.stop) && <small className="held">{move ? move[1] : stopSign(s.stop!)}</small>}{s.control === "view" ? <small className="held" title={holderOf(s)}>{holderSign(s.held)}</small> : s.also && <small className="held also" title={`Open here and in ${appOf(s.also)}`}>{`Also ${holderSign(s.also).replace("In", "in")}`}</small>}{where && <span className="p">{where}</span>}
       {pulls.length > 0 && <span className="pr" title={numbers(pulls)}>{pulls.length === 1 ? numbers(pulls) : `${pulls.length} PRs`}</span>}{kind !== "busy" && <time>{ago(s.updatedAt)}</time>}</a>
     <span className="do"><button className="ico more" type="button" aria-label={`More: ${s.title}`} title="More" onClick={() => rowPanel(s)}><Icon name="dots" /></button>{/* on a phone, instead of the buttons */}
       {s.control !== "view" ? <Mini s={s} sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Mini s={s} sign="take" label="Take over" fn={() => takeOver(s)} />}{canEnd(s) && <Mini s={s} sign={s.control === "background" ? "stop" : "close"} label={end} fn={() => endSession(s)} />}</span>
+    {!labelled && <AddTag s={s} />}
   </div>;
 }
 const Mini = ({ s, sign, label, fn }: { s: Session; sign: string; label: string; fn: () => void }) => <button className="mini" type="button" aria-label={`${label}: ${s.title}`} title={label} onClick={fn}><Icon name={sign} /><span>{label}</span></button>;
 function rowPanel(s: Session) {
   const stop = s.control === "background", move = moveLine(s, get().moves[s.id]);
   panel(s.title, <><Soft>{joined(holderOf(s), place(s.cwd), numbers(pullsIn(s)))}</Soft>{move ? <p>{move[0]}</p> : s.stop ? <p>{stopLine(s.stop)}</p> : s.line && <p>{s.line}</p>}
+    <RecallLines s={s} />
     <div className="choices">
       {s.control !== "view" ? <Choice sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Choice sign="take" label="Take over" note="Close it there and open it here" fn={() => takeOver(s)} />}
       <Choice sign="out" label="Open" fn={() => { location.hash = hrefOf(s); }} />
       {canMove(s) && <Choice sign="move" label="Continue in another profile" fn={(b) => void attempt(b, () => carryPanel(s))} />}
-      <hr /><PinChoice s={s} /><TellChoice s={s} />{canEnd(s) && <hr />}
+      <hr /><LabelChoice s={s} />{s.control === "full" && <Choice sign="pencil" label="Rename" fn={() => renameDialog(s)} />}<PinChoice s={s} /><TellChoice s={s} />{canEnd(s) && <hr />}
       {canEnd(s) && <Choice sign={stop ? "stop" : "close"} label={stop ? "Stop session" : s.held ? "Close it there" : "Close session"} fn={() => endSession(s)} bad />}
     </div></>);
 }
@@ -118,7 +124,7 @@ function rowPanel(s: Session) {
 function Card({ s, on }: { s: Session; on: boolean }) {
   const { ask } = s, where = place(s.cwd), open = isOpen(s), plain = !ask && !s.halted && s.control !== "view" && s.line; // the heading says "Needs you" already
   return <div className={["card", plain && "plain", open && "on", on && "picked"].filter(Boolean).join(" ")} id={`s-${s.id}`} data-id={s.id}>
-    <a href={hrefOf(s)}><b>{s.title}</b>{where && <span className="p">{where}</span>}<time>{ago(s.updatedAt)}</time></a>
+    <a href={hrefOf(s)}><TagOf id={s.id} /><b>{s.title}</b>{where && <span className="p">{where}</span>}<time>{ago(s.updatedAt)}</time></a>
     <p>{s.halted ? "Stopped by a restart" : ask ? askLine(ask) : s.control === "view" ? `Waits for you in ${appOf(s.held)}` : "Waits for your answer"}</p>
     {ask?.text ? <Request ask={ask} /> : s.line && <span className="part">{s.line}</span>}
     {!open && s.ask?.options && !s.browsing && !s.halted && <Options s={s} ask={s.ask} options={s.ask.options} />}{!open && <CardActions s={s} />}{/* else the full request is already on the screen */}

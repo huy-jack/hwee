@@ -2034,4 +2034,36 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.get(ID.plan).status = "busy"; await t.settle(5100); t.check(!(await there()), "nobody waits: no button"); await t.snap("nobody");
     t.fx.get(ID.plan).status = "needs-you"; await t.settle(5100); if (!t.phone) { await t.key("Control+k"); await type(t, "#dialog .find input", "next session"); await t.snap("palette"); await t.key("Enter"); await t.settle(300); t.check(at().includes(ID.plan), "also in the window of Ctrl K"); }
   },
+  /** Your labels: without one the list is as it always was. With one, every row has a place for it. */
+  async labels(t) {
+    const tile = (id: string) => t.page.locator(`${row(id)} .tag`), dialog = "#dialog form.label", posts = () => t.fx.log.filter((l) => l.includes("/label")), left = (id: string) => t.page.locator(`${row(id)} .t`).evaluate((n) => { const r = document.createRange(); r.selectNodeContents(n); return Math.round(r.getBoundingClientRect().left); });
+    await t.go("#/"); t.check(await t.page.locator(".tag, #list.tagged").count() === 0, "no label: nothing in the list says so"); if (!t.phone) { await t.page.hover(row(ID.idle)); t.check(!(await t.page.locator(`${row(ID.idle)} .addtag`).isVisible()), "and no empty tile"); }
+    // The header of the open session. On a phone its menu.
+    await t.go(session(ID.idle)); if (t.phone) { t.check(!(await t.page.locator(".toptag").isVisible()), "a phone has no room for an empty one"); await menu(t, "Add a label"); } else await t.click(".toptag");
+    await t.page.locator(dialog).waitFor(); await t.click(`${dialog} [aria-label="Blue"]`); await t.snap("window"); await t.click(`${dialog} [aria-label="🚀"]`); await t.settle(300);
+    t.check(posts().length === 1 && posts()[0].includes('{"text":"🚀","colour":"blue"}'), `one press saves both: ${posts()}`); t.check(!(await t.page.locator(dialog).isVisible()), "the window closes"); t.check(await t.page.locator(".toptag .tag").innerText() === "🚀", "the header has it"); await t.snap("header");
+    // Your own text, and what does not fit.
+    t.fx.labels[ID.prs] = { text: "PR", colour: "green" }; t.fx.labels[ID.bash] = { text: "782", colour: "orange" }; t.fx.labels[ID.busy] = { text: "Ẩn", colour: "" };
+    await t.go("#/"); await t.settle(5100); t.check(await tile(ID.idle).innerText() === "🚀", "the row has it"); t.check(await left(ID.idle) === await left(ID.seen), `names start at the same place: ${await left(ID.idle)} ${await left(ID.seen)}`); t.check(await t.page.locator(`${row(ID.bash)} > a .tag`).innerText() === "782", "a card has it"); await t.snap("list");
+    if (t.phone) { await t.click(`${row(ID.seen)} .more`); await t.settle(300); t.check((await t.page.locator("#dialog .recall").innerText()).includes("SHOP-41"), "More says what it was about"); await t.snap("more"); await t.click('#dialog .choices button:has(b:text-is("Add a label"))'); }
+    else { await t.page.hover(row(ID.seen)); await t.click(`${row(ID.seen)} .addtag`); }
+    const own = t.page.locator(`${dialog} input[autocomplete]`), save = t.page.locator(`${dialog} button[type=submit]`);
+    await own.fill("LONG"); t.check(await save.isDisabled(), "four letters do not fit"); await own.fill("PR"); await t.settle(); t.check((await t.page.locator(`${dialog} .note`).innerText()).startsWith("Already on: "), "it says who has it"); await t.snap("own"); t.check(await save.isEnabled(), "the same one twice is allowed"); await save.click(); await t.settle(300); t.check(await tile(ID.seen).innerText() === "PR", "saved");
+    // It fails: the old one comes back, and the window stays.
+    await t.go(session(ID.idle)); t.fx.fail(`POST /api/sessions/${ID.idle}/label`, "Not saved.", 500); await t.click(".toptag"); await t.click(`${dialog} .bad`); await t.settle(300); t.check(await t.page.locator(".toptag .tag").innerText() === "🚀" && await t.page.locator(dialog).isVisible(), "not saved: it is still there"); t.fx.on.clear(); await t.settle(5100);
+    await t.click(`${dialog} .bad`); await t.settle(300); t.check(await t.page.locator(".toptag .tag").count() === 0, "removed");
+    // The widest letters fit in the tile too.
+    t.fx.labels[ID.prs] = { text: "WWW", colour: "green" }; t.fx.labels[ID.busy] = { text: "WM", colour: "" }; await t.go("#/"); await t.settle(5100);
+    const cut = await t.page.locator(".tag").evaluateAll((all) => all.flatMap((n) => { const r = document.createRange(); r.selectNodeContents(n); const text = r.getBoundingClientRect(), box = n.getBoundingClientRect(); return text.left < box.left + 1 || text.right > box.right - 1 ? [`${n.textContent} ${text.width} in ${box.width}`] : []; }));
+    t.check(!cut.length, `cut off: ${cut}`);
+    if (!t.phone) { await t.key("Control+k"); await type(t, "#dialog .find input", "782"); t.check((await t.page.locator("#found [aria-selected=true]").innerText()).includes("782"), "found by its label"); await t.snap("palette"); await t.key("Escape"); }
+  },
+  /** What a session was about, beside its row. */
+  async recall(t) {
+    if (t.phone) return; // there it is in "More": see labels
+    const card = t.page.locator(".recallcard"), box = (s: string) => t.page.locator(s).boundingBox().then((b) => b!), apart = async () => { const a = await box(".recallcard"), b = await box(row(ID.idle)); return a.x >= b.x + b.width || a.y >= b.y + b.height || a.y + a.height <= b.y; }, away = async () => { await t.page.mouse.move(640, 5); await t.settle(100); };
+    await t.go("#/"); await t.page.hover(`${row(ID.idle)} .t`); await t.settle(200); t.check(await card.count() === 0, "not at once"); await t.settle(500); t.check((await card.innerText()).includes("You began with"), "after a moment"); t.check(await apart(), "it is not on its row"); await t.snap("start"); await away(); t.check(await card.count() === 0, "gone with the mouse");
+    await t.go(session(ID.prs)); await t.page.hover(`${row(ID.idle)} .t`); await t.settle(700); t.check(await apart(), "beside the list"); await t.snap("beside"); await t.key("Escape"); t.check(await card.count() === 0 && new URL(t.page.url()).hash.includes(ID.prs), "Esc closes only the card"); await away();
+    t.fx.fail(`GET /api/sessions/${ID.seen}/recall`, "No.", 500); await t.page.hover(`${row(ID.seen)} .t`); await t.settle(700); t.check((await card.innerText()).includes("Where"), "without an answer it says what the list knows"); await t.page.locator("#foot textarea[name=text]").focus(); await t.page.keyboard.type("a"); await t.settle(100); t.check(await card.count() === 0, "you write: it goes");
+  },
 };

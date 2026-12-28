@@ -4,6 +4,7 @@ import { Asked, isSteady, move, useAsks, type Asks } from "./ask.tsx";
 import { attempt, call, message, refreshList } from "./api.ts";
 import { MediaRow, TrashRow } from "./clean.tsx";
 import { Icon } from "./icons.tsx";
+import { Tag } from "./label.tsx";
 import { ago, joined, plural, shortPath } from "./lib.ts";
 import { sawUntil, useApp } from "./state.ts";
 import type { Health, Leftover, Point, Stops, Used, User, Users } from "./types.ts";
@@ -222,7 +223,7 @@ function SessionRow({ row, ticks, most, asks, busy, tick, press }: SessionRowPro
   const now = step === "closing" ? "Closing…" : step === "closed" ? `${isStop(u) ? "Stopped" : "Closed"}, about ${gb(u.mb)} back` : step === "ended" ? "It ended" : null;
   return <li className={step} tabIndex={-1}>
     {canTick(row) ? <label className="tick"><input type="checkbox" aria-label={`Select ${name}`} checked={row.tick} disabled={busy} onChange={(e) => tick(e.target.checked)} /></label> : ticks && <span className="tick" />}
-    <div>{s ? <b><a href={hrefOf(s)} onClick={closeDialog}>{name}</a></b> : <b>{name}</b>}
+    <div>{s ? <b><Tag label={s.label} /><a href={hrefOf(s)} onClick={closeDialog}>{name}</a></b> : <b>{name}</b>}
       <small role="status">{now ?? joined(shortPath(u.where), s?.control === "view" && `in ${appOf(s.held)}`, s?.status === "busy" && "working", s?.status === "needs-you" && "waits for you", s?.status === "idle" && u.idle && u.idle > 600 && `idle ${span(u.idle)}`)}</small>
       {note && !step && <small className="error">{note}</small>}{!step && <div className="track"><i style={{ width: `${(100 * u.mb) / most}%` }} /></div>}</div>
     {!step && <span className="size">{gb(u.mb)}{u.limitGb > 0 && <small>{`of ${u.limitGb} GB`}</small>}</span>}

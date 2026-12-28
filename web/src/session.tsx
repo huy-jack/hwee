@@ -6,6 +6,7 @@ import { Dot } from "./list.tsx";
 import { openFile } from "./files.tsx";
 import { Foot } from "./foot.tsx";
 import { Icon } from "./icons.tsx";
+import { TagOf, TopTag } from "./label.tsx";
 import { isNear, showList, toBottom, toggleFocus } from "./layout.tsx";
 import { $, FOCUS_KEY, KEY, toolName } from "./lib.ts";
 import { QuoteButton } from "./quote.tsx";
@@ -48,6 +49,7 @@ function Top() {
   return <div className="top">
     <button className="ico show" type="button" aria-label={says} title={`${says} (${KEY}B)`} onClick={() => showList(true)}><Icon name="side" />{waiting > 0 && <small>{waiting}</small>}</button>
     <a className="ico back" href="#/" aria-label="Back to all sessions" title="Back to all sessions (← or Esc)"><Icon name="back" /></a>
+    <TopTag />
     <div className="name"><b>{s?.title ?? "Loading…"}</b><small>{lost ? "Connection lost. Trying again…" : s && <><span className="where">{where && state ? `${where} · ` : where}</span>{state}</>}</small></div>
     <span className="dot busy" hidden={s?.status !== "busy"} />
     <nav id="views" aria-label="Tools of this session">{s && <ViewButtons place="top" />}</nav>
@@ -73,7 +75,7 @@ function OnwardLink({ s }: { s: Session }) {
   useLayoutEffect(() => { const stay = () => { if ($("#log") && isNear()) toBottom(); }; stay(); return stay; }, []);
   /** It comes where a button was, so the second tap of two is not for it. */
   const steady = (e: React.MouseEvent) => { if (Date.now() - since.current < 700) e.preventDefault(); };
-  return <a className="onward" href={hrefOf(s)} title={`The next session that needs you: ${s.title}`} onClick={steady}><Dot kind="need" /><span>Next: <b>{s.title}</b></span><Icon name="right" /></a>;
+  return <a className="onward" href={hrefOf(s)} title={`The next session that needs you: ${s.title}`} onClick={steady}><Dot kind="need" /><TagOf id={s.id} /><span>Next: <b>{s.title}</b></span><Icon name="right" /></a>;
 }
 function Earlier() {
   const past = useView((v) => v.past), [waits, setWaits] = useState(false);

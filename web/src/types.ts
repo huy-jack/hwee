@@ -27,6 +27,8 @@ export type { User, Users } from "../../src/usage.ts";
 export type { Shown as Update, UpdateNow } from "../../src/update.ts";
 export type { Profile, ProfileInfo } from "../../src/profile.ts";
 export type { Cleared } from "../../src/marks.ts";
+export type { Label } from "../../src/label.ts";
+export type { Recall } from "../../src/recall.ts";
 export type { Stops } from "../../src/live.ts";
 export type { Stop } from "../../src/stop.ts";
 export type { Moves, ShownMove } from "../../src/moved.ts";

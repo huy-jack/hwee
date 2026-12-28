@@ -49,7 +49,8 @@ export function weak(limit = (n: number, _look: Record<string, string>) => n) {
       const c = contrast(colour(all[`--${t}`], all, dark), colour(all[`--${b}`], all, dark));
       if (c < limit(min, { theme })) out.push(`${theme} ${accent} ${lines} ${dark ? "dark" : "light"}: ${t} on ${b} ${c.toFixed(2)}`);
     }
-    for (const t of ["cmd", "skill", "file"]) for (const b of ["panel", "sunk"]) {
+    const words = ["cmd", "skill", "file"].flatMap((t) => [[t, "panel"], [t, "sunk"]]), labels = ["soft", ...["pink", "teal", "blue", "orange", "purple", "green"].map((h) => `hue-${h}`)].map((t) => [t, "panel"]);
+    for (const [t, b] of [...words, ...labels]) {
       const x = colour(all[`--${t}`], all, dark), y = colour(all[`--${b}`], all, dark), c = contrast(x, x.map((n, i) => n * .12 + y[i] * .88) as Rgb);
       if (c < limit(4.5, { theme })) out.push(`${theme} ${accent} ${lines} ${dark ? "dark" : "light"}: ${t} on its tint on ${b} ${c.toFixed(2)}`);
     }

@@ -2,7 +2,7 @@ import { dialog, isLogin, store, viewer } from "./lib.ts";
 import { showLogin } from "./route.ts";
 import { askAnyway, tellFull } from "./server.tsx";
 import { get, isPinned, markSeen, set, setView, toast, type Attached, type State, type View } from "./state.ts";
-import type { Catalog, Folder, Profile, Session, Settings } from "./types.ts";
+import type { Catalog, Folder, Label, Profile, Session, Settings } from "./types.ts";
 
 /** You said no to a question, so nothing is wrong and your text stays. */
 class Kept extends Error {}
@@ -39,11 +39,11 @@ export async function refreshList() {
   looked = Date.now();
   const asked = get().profile;
   try {
-    const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "cleared" | "tells" | "settings" | "health" | "update" | "measures" | "limits"> & Partial<Pick<State, "moves" | "carries">> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
+    const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "cleared" | "tells" | "settings" | "health" | "update" | "measures" | "limits"> & Partial<Pick<State, "moves" | "carries" | "labels">> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
     if (asked !== get().profile) return; // switched while this was loading
     if (data.profile !== asked) store.set("profile", data.profile); // a new device, or this profile was removed
     const { settings, profiles, setPage, update } = get(), next = data.settings && !saving && JSON.stringify(data.settings) !== JSON.stringify(settings) ? data.settings : settings;
-    set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, cleared: data.cleared, moves: data.moves ?? {}, carries: data.carries === true, tells: data.tells, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, update: JSON.stringify(data.update) === JSON.stringify(update) ? update : data.update ?? null, measures: data.measures, limits: data.limits });
+    set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, labels: data.labels ?? {}, cleared: data.cleared, moves: data.moves ?? {}, carries: data.carries === true, tells: data.tells, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, update: JSON.stringify(data.update) === JSON.stringify(update) ? update : data.update ?? null, measures: data.measures, limits: data.limits });
     if (setPage && !data.profiles.some((p) => p.id === setPage.profile)) set({ setPage: { ...setPage, profile: data.profile } });
     markSeen();
   } catch (e) { if (asked === get().profile && !isLogin()) set({ listErrors: [`No connection to the computer: ${message(e)}`] }); }
@@ -52,7 +52,7 @@ export async function refreshList() {
 export function switchProfile(p: Profile) {
   if (p === get().profile) return;
   store.set("profile", p);
-  set({ profile: p, sessions: [], pins: [], cleared: {}, moves: {}, listErrors: [], listLoaded: false });
+  set({ profile: p, sessions: [], pins: [], labels: {}, cleared: {}, moves: {}, listErrors: [], listLoaded: false });
   void refreshList();
 }
 /** Shows at once, and goes back when the server did not save it. */
@@ -60,6 +60,12 @@ export async function setPin(s: Session, on: boolean) {
   const was = get().pins;
   set({ pins: on ? [...was, s.id] : was.filter((x) => x !== s.id) });
   try { await call(`/api/sessions/${s.id}/pin`, { profile: s.profile, on }); toast(on ? "Pinned. It stays at the top of the list." : "No longer pinned."); } catch (e) { set({ pins: was }); toast(message(e)); }
+}
+/** Shows at once, and goes back when the server did not save it. Null takes it away. */
+export async function setLabel(s: { id: string }, label: Label | null) {
+  const put = (to: Label | null | undefined) => { const { [s.id]: _, ...others } = get().labels; set({ labels: to ? { ...others, [s.id]: to } : others }); }, was = get().labels[s.id];
+  put(label);
+  try { await call(`/api/sessions/${s.id}/label`, label ?? { text: "" }); } catch (e) { put(was); throw e; }
 }
 /** Claude has your answer. The list must know it at once: the way to the next session comes from it. */
 export function answeredIn(id: string) { if (get().view?.id === id) setView({ answered: Date.now() }); void refreshList(); }

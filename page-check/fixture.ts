@@ -53,6 +53,8 @@ export class Fixture {
   /** `limits` is false on a Mac. `measures` is false on a Linux without python3. */ measures = true; limits = true;
   /** New versions of Hwee. Null: this server knows nothing about them. The first is what each look at the list brings, the second is for the settings. */
   update: any = null; updates: any = null;
+  /** Your labels, by session. */
+  labels: Record<string, { text: string; colour: string }> = {};
   /** What a session says when its page opens. */
   snapshot: Record<string, object> = {};
   /** What a session made. Most made nothing. */
@@ -157,7 +159,7 @@ export class Fixture {
     switch (what) {
       case "GET /api/sessions": { // a new device has no profile yet, and one can be removed: then it is the first one
         const at = this.profiles.some((p) => p.id === profile) ? profile : this.profiles[0].id, own = at === "acme";
-        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], cleared: this.cleared, moves: this.moves, carries: this.carries, tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits };
+        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], cleared: this.cleared, labels: this.labels, moves: this.moves, carries: this.carries, tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits };
       }
       case "GET /api/login": return this.ways;
       case "GET /api/logins": return this.access;
@@ -235,11 +237,12 @@ export class Fixture {
       if (files.length) this.batches = [{ id: "b1", at: data.NOW, title: "Two pull requests", files }, ...this.batches];
       return { batch: files.length ? "b1" : null, files: files.length, bytes: files.length * 184_000, kept: body.pieces.filter((w: any) => this.locks[w.id]).map((w: any) => ({ name: all.find((p) => p.id === w.id)!.name, why: this.locks[w.id] })) };
     }
-    if (m?.[1] === "GET") return { locks: { locks: this.locks }, ticket: this.#ticket(what.split("/")[3], q.has("peek")), tickets: this.named, gallery: this.galleries[what.split("/")[3]] ?? { groups: [], named: {} }, results: this.results[what.split("/")[3]] ?? { done: [], shots: [], links: [], files: [], media: [] }, pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: this.#pulls(what.split("/")[3]), search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
+    if (m?.[1] === "GET") return { recall: { first: "The total at the checkout is one cent too low for some baskets. Find out why, and fix it.", last: "Now the same for the invoice, please.", branch: "fix-rounding", ticket: "SHOP-41" }, locks: { locks: this.locks }, ticket: this.#ticket(what.split("/")[3], q.has("peek")), tickets: this.named, gallery: this.galleries[what.split("/")[3]] ?? { groups: [], named: {} }, results: this.results[what.split("/")[3]] ?? { done: [], shots: [], links: [], files: [], media: [] }, pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: this.#pulls(what.split("/")[3]), search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
     if (m && (m[2] === "ticketstatus" || m[2] === "ticketcomment")) {
       const look = this.tickets[what.split("/")[3]], t = look.ticket!, to = t.statuses.find((s) => s.id === body.status);
       return (this.tickets[what.split("/")[3]] = { ...look, at: data.NOW, ticket: to ? { ...t, statusId: to.id, status: { name: to.name, group: to.group } } : { ...t, talk: [...t.talk, { id: `c${t.talk.length + 1}`, who: "dev-one", at: data.NOW, text: body.text }] } });
     }
+    if (m?.[2] === "label") { const id = what.split("/")[3]; if (body.text) this.labels[id] = body; else delete this.labels[id]; return { label: body.text ? body : null }; }
     if (m?.[2] === "stop" || m?.[2] === "end") { const id = what.split("/")[3]; this.users.users = this.users.users.filter((u: any) => u.session?.id !== id); return {}; }
     if (m?.[2] === "closeidle" || m?.[2] === "close") {
       const id = what.split("/")[3], s = this.get(id), stops = m[2] === "closeidle" ? this.stops[id] ?? null : null;

@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import type { Label } from "./label.ts";
 import type { Profile } from "./profile.ts";
 import { readState, writeState } from "./state.ts";
 
@@ -15,12 +16,14 @@ type Marks = {
   tickets: Record<string, TicketChoice>;
   /** The session from before a /clear: where its work goes on, and since when. */
   cleared: Record<string, Cleared>;
+  /** What you put on a session to know it without its title. */
+  labels: Record<string, Label>;
 };
 export type Cleared = { to: string; at: number };
 /** `space` is the workspace in the address of the ticket. Empty: not known. */
 export type TicketChoice = { id: string; space: string };
-const FILE = "marks.json", MAX = 200, MAX_CLEARED = 1_000, MAX_VIEWED = 2_000;
-let marks = readState<Marks>(FILE, { pins: {}, tell: [], viewed: {}, warned: {}, tickets: {}, cleared: {} });
+const FILE = "marks.json", MAX = 200, MAX_CLEARED = 1_000, MAX_VIEWED = 2_000, MAX_LABELS = 1_000;
+let marks = readState<Marks>(FILE, { pins: {}, tell: [], viewed: {}, warned: {}, tickets: {}, cleared: {}, labels: {} });
 const save = (part: Partial<Marks>) => { marks = { ...marks, ...part }; writeState(FILE, marks); };
 const put = (list: string[], id: string, on: boolean) => [...list.filter((x) => x !== id), ...(on ? [id] : [])].slice(-MAX);
 
@@ -41,6 +44,7 @@ export function moveMarks(from: string, to: string): void {
   const swap = (list: string[]) => [...new Set(list.map((x) => (x === from ? to : x)))];
   if ([...Object.values(marks.pins).flat(), ...marks.tell].includes(from)) save({ pins: Object.fromEntries(Object.entries(marks.pins).map(([p, list]) => [p, swap(list)])), tell: swap(marks.tell) });
   if (Object.hasOwn(marks.tickets, from)) save({ tickets: { ...marks.tickets, [to]: marks.tickets[from] } });
+  if (Object.hasOwn(marks.labels, from)) setLabel(to, marks.labels[from]);
 }
 
 /** The work goes on in another profile, so your marks go there too. */
@@ -48,6 +52,14 @@ export function takeAlong(from: { profile: Profile; id: string }, to: { profile:
   if (pins(from.profile).includes(from.id)) { setPin(from.profile, from.id, false); setPin(to.profile, to.id, true); }
   if (marks.tell.includes(from.id)) save({ tell: marks.tell.map((x) => (x === from.id ? to.id : x)) });
   if (Object.hasOwn(marks.tickets, from.id)) setTicket(to.id, marks.tickets[from.id]);
+  if (Object.hasOwn(marks.labels, from.id)) setLabel(to.id, marks.labels[from.id]);
+}
+
+export const labelOf = (id: string): Label | null => (Object.hasOwn(marks.labels, id) ? marks.labels[id] : null);
+/** The labels of these sessions. */
+export const labelsIn = (sessions: { id: string }[]): Record<string, Label> => Object.fromEntries(sessions.flatMap(({ id }) => { const label = labelOf(id); return label ? [[id, label]] : []; }));
+export function setLabel(id: string, label: Label | null): void {
+  save({ labels: label ? last(marks.labels, id, label, MAX_LABELS) : Object.fromEntries(Object.entries(marks.labels).filter(([x]) => x !== id)) });
 }
 
 export const viewedIn = (folder: string): Map<string, string> => new Map(Object.hasOwn(marks.viewed, folder) ? marks.viewed[folder] : []);

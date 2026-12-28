@@ -25,15 +25,17 @@ import { withAsking } from "./src/asking.ts";
 import { listAll, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
 import { cookieOf, deviceName, endLogins, isApp, logins, noCookie, startLogin, whoIs, type Login } from "./src/logins.ts";
-import { clearedIn, pins, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
+import { clearedIn, labelsIn, pins, setLabel, setPin, setTell, setViewed, setWarned, tells } from "./src/marks.ts";
 import { askLink, closeLink, endLink, lastCame, newLink, shownLink, useLink } from "./src/phone-link.ts";
 import { addPasskey, askLogin, askNew, hasPasskey, passkeys, removePasskey, siteOf, usePasskey } from "./src/passkeys.ts";
 import { findProfile, gitTop, HOME, profileIds, profiles, wrongFolder, type Profile } from "./src/profile.ts";
 import { checkProfile, details, removeProfile, saveProfile, shown } from "./src/profiles.ts";
+import { isLabelColour, labelText } from "./src/label.ts";
 import { prLink } from "./src/prlinks.ts";
 import { addPrompt, removePrompt, savedPrompts } from "./src/prompts.ts";
 import { readPullFiles, readPulls, withPulls } from "./src/pulls.ts";
 import { briefOf } from "./src/brief.ts";
+import { recall } from "./src/recall.ts";
 import { allMoves, moveOf, type Moves } from "./src/moved.ts";
 import { rooms } from "./src/room.ts";
 import { separate } from "./src/separate.ts";
@@ -215,7 +217,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     const profile = (findProfile(url.searchParams.get("profile")) ?? profiles()[0]).id;
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, carries: o.carries === true, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, carries: false, problem: e.message }));
     const all = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem), { errors } = all, { sessions, moves } = withMoves(all.sessions);
-    return json(res, 200, { profile, profiles: shown(), sessions: await withPulls(await withAsking(await withBrowsers(sessions))), errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
+    return json(res, 200, { profile, profiles: shown(), sessions: await withPulls(await withAsking(await withBrowsers(sessions))), errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
   }
   if (url.pathname.startsWith("/api/terminals")) await admitTerminal(req);
   if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: (await openTerminals()).terminals });
@@ -329,6 +331,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     }
     if (what === "prs") return json(res, 200, await readPulls(profile, id, path, url.searchParams.has("fresh")));
     if (what === "ticket") return json(res, 200, await lookTicket(profile, id, path, { fresh: url.searchParams.has("fresh"), peek: url.searchParams.has("peek") }));
+    if (what === "recall") return json(res, 200, await recall(profile, id, path));
     if (what === "tickets") return json(res, 200, await listTickets(profile, path));
     if (what === "earlier") { // "peek" asks only if there is more than that many items
       const before = url.searchParams.get("before") ?? "", peek = Number(url.searchParams.get("peek") ?? NaN);
@@ -539,6 +542,13 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     }
     case "ticketstatus": { const profile = parseProfile(body.profile); return json(res, 200, await setStatus(profile, id, await findTranscript(profile, id), body.ticket, body.status)); }
     case "ticketcomment": { const profile = parseProfile(body.profile); return json(res, 200, await addComment(profile, id, await findTranscript(profile, id), body.ticket, body.text, body.tried)); }
+    case "label": {
+      if (body.text === "") { setLabel(id, null); return json(res, 200, { label: null }); }
+      const text = labelText(body.text), { colour } = body;
+      if (text === null || !isLabelColour(colour)) throw new HttpError(400, "A label is one emoji, or 1 to 3 letters or digits.");
+      setLabel(id, { text, colour });
+      return json(res, 200, { label: { text, colour } });
+    }
     case "tell": setTell(id, body.on === true); return json(res, 200, {});
     default: throw new HttpError(404, "Not found.");
   }
