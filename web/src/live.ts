@@ -2,7 +2,7 @@ import { call, readChanges, refreshList } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { goOnEditing, savedEdit } from "./edit.tsx";
 import { isNear, keepPlace, toBottom, toFirstNew } from "./layout.tsx";
-import { dialog, fine, isLogin, store } from "./lib.ts";
+import { fine, isCovered, isLogin, store } from "./lib.ts";
 import { addItem, delivered, emptyLog, endSteps, joinEarlier, shellEnded, shellSays, without } from "./log.ts";
 import { isOpen, savedRemarks } from "./remarks.tsx";
 import { get, isCurrent, lastSeen, newKey, sawUntil, setNow, setView, toast, withView, type View } from "./state.ts";
@@ -10,7 +10,7 @@ import { offerSide } from "./side.tsx";
 import { speakNewest } from "./speak.tsx";
 import { firstNew } from "./text.ts";
 import { loadTicket } from "./ticket.tsx";
-import type { Item, StreamEvent, Pr, Results } from "./types.ts";
+import type { Gallery, Item, StreamEvent, Pr, Results } from "./types.ts";
 
 /** The connection of the session on the screen: the server sends everything that happens in it. */
 let source: EventSource | null = null, retry: ReturnType<typeof setTimeout>;
@@ -86,7 +86,13 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
       if (v.session?.status === "busy" && e.session.status === "idle") speakNewest(v, next); // it finished while the connection was away
       void loadSums(); warnUsage(); return;
     }
-    case "item": known.push(e.item); saw([e.item]); return follow({ log: addItem(log, e.item), ...(e.item.kind === "user" ? { firstNew: 0 } : {}), ...(e.item.kind === "text" ? { partial: "" } : {}) });
+    case "item": {
+      known.push(e.item); saw([e.item]);
+      const next = addItem(log, e.item), last = next.blocks.at(-1);
+      follow({ log: next, ...(e.item.kind === "user" ? { firstNew: 0 } : {}), ...(e.item.kind === "text" ? { partial: "" } : {}) });
+      if (e.item.kind === "text" && last?.kind === "text" && last.page.sets.length) { clearTimeout(looks); looks = setTimeout(() => { if (isCurrent(v)) void loadGallery(); }, 600); }
+      return;
+    }
     case "output": return follow({ log: shellSays(log, e.id, e.text) });
     case "shell": return follow({ log: shellEnded(log, e.id, e.output, e.failed) });
     case "work": lookFor(v, v.work.filter((w) => !e.work.some((x) => x.id === w.id)).map((w) => w.id)); return follow({ work: e.work });
@@ -118,7 +124,7 @@ function saw(items: Item[]) {
 /** The session just opened, so you can type at once. Not on a phone: there it would open the keyboard. Not when you are at work in another place. */
 function focusBox() {
   const at = document.activeElement;
-  if (fine() && !dialog().open && (!at || at === document.body || at.closest("#list, #compose"))) boxes.session?.text.focus({ preventScroll: true });
+  if (fine() && !isCovered() && (!at || at === document.body || at.closest("#list, #compose"))) boxes.session?.text.focus({ preventScroll: true });
 }
 /** Claude does nothing now. The next tool call still joins the last steps. */
 const settle = (log: View["log"], status: string) => (status === "idle" || status === "stopped" ? endSteps(log) : log);
@@ -178,9 +184,21 @@ function lookFor(v: View, ended: string[], again = true) {
 }
 /** What this session made. It comes from the saved conversation. */
 export async function loadResults() {
-  const v = get().view!, results = await call<Results>(`/api/sessions/${v.id}/results?profile=${v.session!.profile}`).catch(() => null);
+  const v = get().view!; void loadGallery();
+  const results = await call<Results>(`/api/sessions/${v.id}/results?profile=${v.session!.profile}`).catch(() => null);
   if (!isCurrent(v)) return;
   setView({ results: results ?? get().view!.results ?? null }); offerSide(v);
+}
+/** Its pictures. Claude Code saves an answer a moment after it is on the page, so there is one more look when the last one is not known yet. */
+let looks: ReturnType<typeof setTimeout>;
+export async function loadGallery(again = true) {
+  clearTimeout(looks);
+  const v = get().view!, found = await call<Gallery>(`/api/sessions/${v.id}/gallery?profile=${v.session!.profile}`).catch(() => null);
+  if (!isCurrent(v)) return;
+  const was = get().view!.gallery;
+  if (found && JSON.stringify(found) !== JSON.stringify(was)) setView({ gallery: found }); else if (!found && !was) setView({ gallery: null });
+  const last = get().view!.log.blocks.findLast((b) => b.kind === "text" && b.page.sets.length > 0);
+  if (again && last?.kind === "text" && last.uuid && !found?.named[last.uuid]) looks = setTimeout(() => { if (isCurrent(v)) void loadGallery(false); }, 1500);
 }
 /** Once for each 5-hour window on this device. Two answers about one window can differ by a moment. */
 function warnUsage() {
@@ -191,5 +209,5 @@ function warnUsage() {
 }
 export const say = (text: string) => { const { view, profile } = get(); return call(`/api/sessions/${view!.id}/message`, { profile, mode: view!.mode, text }); };
 export function openView(id: string): Partial<ReturnType<typeof get>> {
-  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, answered: 0, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, branch: "", prs: null, ticket: undefined, results: undefined, remarks: savedRemarks(id), edit: savedEdit(id), edits: false, move: {} } };
+  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, answered: 0, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, branch: "", prs: null, ticket: undefined, results: undefined, gallery: undefined, remarks: savedRemarks(id), edit: savedEdit(id), edits: false, move: {} } };
 }

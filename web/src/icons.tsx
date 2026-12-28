@@ -1,11 +1,11 @@
 import {
   ArrowDown, ArrowRightLeft, ArrowUp, ArrowUpLeft, Ban, Bell, Bookmark, BookOpen, Bot, ChartNoAxesColumnIncreasing, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleDot, CircleQuestionMark, CircleX, Clock, Copy, Download, Ellipsis, ExternalLink, Eye,
   FileDiff, Film, FileText, Focus, Folder, Gauge, GitBranch, GitMerge, GitPullRequestArrow, Globe, History, House, Image, Keyboard, List, ChartColumn, ListChecks, Lock, LogIn, Maximize, MessageSquare, Mic, Minimize2, PanelLeft, PanelRight, Pencil, Trash2, Pin, Play, Plug, Plus, Reply, RotateCw, Search, Settings, Share, Shield, Smartphone, Sparkle,
-  Square, SquareArrowRight, SquareDot, SquareMinus, SquarePlus, Terminal, Ticket, TriangleAlert, Volume2, Wrench, X, Zap, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
+  Square, SquareArrowRight, SquareDot, SquareMinus, SquarePlus, Terminal, Ticket, TriangleAlert, Undo2, Volume2, Wrench, X, Zap, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
 
 /** Every icon comes from Lucide (lucide.dev), so all have one grid. The size and the line are set in `public/app.css`. A new icon: add its Lucide name here, never a drawing of your own. */
 const ICONS: Record<string, LucideIcon> = {
-  diff: FileDiff, page: FileText, read: BookOpen, folder: Folder, image: Image, video: Film, sound: Volume2, fileadd: SquarePlus, filedel: SquareMinus, filemove: SquareArrowRight, fileedit: SquareDot,
+  undo: Undo2, diff: FileDiff, page: FileText, read: BookOpen, folder: Folder, image: Image, video: Film, sound: Volume2, fileadd: SquarePlus, filedel: SquareMinus, filemove: SquareArrowRight, fileedit: SquareDot,
   model: Sparkle, effort: ChartNoAxesColumnIncreasing, default: Shield, acceptEdits: Pencil, plan: List, auto: Zap,
   pull: GitPullRequestArrow, merge: GitMerge, branch: GitBranch, yes: CircleCheck, no: CircleX, wait: Clock, skip: Ban, eye: Eye,
   todo: Circle, doing: CircleDot, check: Check, tasks: ListChecks,
@@ -14,6 +14,6 @@ const ICONS: Record<string, LucideIcon> = {
   mic: Mic, speak: Volume2, keyboard: Keyboard, up: ArrowUp, use: ArrowUpLeft, godown: ArrowDown, down: ChevronDown, right: ChevronRight, back: ChevronLeft,
 };
 /** Lucide has only outlines. These are filled in `public/app.css`: a result must be clear at 16 px, and a stop sign is a solid square. */
-const FILLED: Record<string, string> = { yes: "disc", no: "disc", stop: "solid small", dots: "solid" };
+const FILLED: Record<string, string> = { yes: "disc", no: "disc", stop: "solid small", play: "solid", dots: "solid" };
 /** A name without a drawing keeps its place empty. */
 export const Icon = ({ name }: { name: string }) => { const Drawing = ICONS[name]; return Drawing ? <Drawing className={FILLED[name]} aria-hidden="true" /> : <svg aria-hidden="true" />; };

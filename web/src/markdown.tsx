@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { colourBlock } from "./colour.tsx";
 import { Drawing } from "./drawing.tsx";
 import { openFile } from "./files.tsx";
+import { Sets } from "./media.tsx";
 import { get } from "./state.ts";
 import { CopyButton } from "./ui.tsx";
 
@@ -14,7 +15,21 @@ export const IMAGE = new RegExp(`\\.(${PICTURES})$`, "i"), MEDIA = new RegExp(`\
 const ANY = new RegExp(`\\.(${ALL})`, "i"), FILE_PATH = new RegExp(`(?<![\\p{L}\\p{N}_/:.~@-])(?:~\\/|\\/|(?:\\.{1,2}\\/)+)?(?:[\\p{L}\\p{N}_@.+-]+\\/)*[\\p{L}\\p{N}_@.+-]+\\.(?:${ALL})(?![\\p{L}\\p{N}_/-])`, "giu");
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]>, ...kids: (Node | string)[]) => { const node = Object.assign(document.createElement(tag), props); node.append(...kids); return node; };
 type From = () => void;
-const docLink = (label: string, path: string, base: string, from?: From) => element("a", { className: "doclink", href: "#", title: `Preview ${path}`, onclick: (e) => { e.preventDefault(); openFile(path, base, from); } }, label);
+const docLink = (label: string, path: string, base: string, from?: From) => { const a = element("a", { className: "doclink", href: "#", title: `Preview ${path}`, onclick: (e) => { e.preventDefault(); openFile(path, base, from); } }, label); a.dataset.path = path; return a; };
+/** Never inside a cell or a sentence: a set goes below the whole paragraph, list or table. Images that follow each other become one set. */
+function spotsIn(node: HTMLElement): SetSpot[] {
+  const out: SetSpot[] = [];
+  let before: SetSpot | null = null; // the part right above has only images
+  for (const part of [...node.children] as HTMLElement[]) {
+    const names = [...part.querySelectorAll<HTMLAnchorElement>("a.doclink")].flatMap((link) => { const as = link.dataset.path!; return IMAGE.test(as) || MEDIA.test(as) ? [{ as, link, shown: "image" in link.dataset }] : []; });
+    if (!names.length) { before = null; continue; }
+    const alone = part.localName === "p" && names.every((n) => n.shown) && !part.textContent.replaceAll(/\[Image: [^\]]*\]/g, "").trim();
+    if (alone && before) { before.names.push(...names); before.alone.push(part); part.after(before.spot); continue; }
+    const set: SetSpot = { spot: element("div", { className: "setspot", hidden: true }), names, alone: alone ? [part] : [] };
+    part.after(set.spot); out.push(set); before = alone ? set : null;
+  }
+  return out;
+}
 /** The path of each file that the page can show opens a preview. */
 function linkDocs(node: HTMLElement, base: string, from?: From) {
   if (!ANY.test(node.innerHTML)) return;
@@ -22,7 +37,9 @@ function linkDocs(node: HTMLElement, base: string, from?: From) {
     const path = a.getAttribute("href")!.replace(/#.*$/, "");
     if (/^[a-z][\w+.-]*:|^\/\//i.test(path) || !SHOWN.test(path)) continue;
     let plain = path; try { plain = decodeURIComponent(path); } catch { /* a real % in the name */ }
-    a.replaceWith(docLink(a.textContent, plain, base, from));
+    const link = docLink(a.textContent, plain, base, from);
+    if (a.classList.contains("image")) link.dataset.image = "";
+    a.replaceWith(link);
   }
   const texts: Text[] = [], walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) if (!walk.currentNode.parentElement!.closest("a, pre, button")) texts.push(walk.currentNode as Text);
@@ -35,15 +52,17 @@ function linkDocs(node: HTMLElement, base: string, from?: From) {
 
 /** A code block: React puts its buttons in `head`. */
 export type Code = { head: HTMLElement; pre: HTMLElement; language: string; text: string; /** Claude still writes it. */ open: boolean; /** A diagram: React draws the whole block here. */ spot?: HTMLElement };
-export type Rendered = { nodes: ChildNode[]; codes: Code[] };
-type RenderOptions = { /** The folder that short file paths start from. Null: no previews. */ base?: string | null; /** A file keeps its own line breaks, a message shows each one. */ breaks?: boolean; /** Where "Back" in a preview goes. */ from?: From; /** Claude still writes this text. */ live?: boolean };
+/** Where the pictures of a part of the text go: below it. `shown`: written as an image. `alone`: paragraphs with nothing but images. */
+export type SetSpot = { spot: HTMLElement; names: { as: string; link: HTMLAnchorElement; shown: boolean }[]; alone: HTMLElement[] };
+export type Rendered = { nodes: ChildNode[]; codes: Code[]; sets: SetSpot[] };
+type RenderOptions = { /** The folder that short file paths start from. Null: no previews. */ base?: string | null; /** A file keeps its own line breaks, a message shows each one. */ breaks?: boolean; /** Where "Back" in a preview goes. */ from?: From; /** Claude still writes this text. */ live?: boolean; /** Pictures show below the part that names them. */ sets?: boolean };
 /** Safe HTML elements from Markdown. React does not know them: `Page` puts them in the page. */
-export function render(text: string, { base = get().view?.session?.cwd ?? "", breaks = true, from, live = false }: RenderOptions = {}): Rendered {
+export function render(text: string, { base = get().view?.session?.cwd ?? "", breaks = true, from, live = false, sets = false }: RenderOptions = {}): Rendered {
   const node = document.createElement("div");
   // Check boxes and images are not allowed below, so they become text first.
   const html = (marked.parse(text, { gfm: true, breaks, async: false }) as string).replace(/<input\b[^>]*type="checkbox"[^>]*>/g, (box) => (/\schecked/.test(box) ? "☑" : "☐")).replace(/<img\b[^>]*>/g, (img) => {
     const name = `[Image: ${img.match(/\salt="([^"]*)"/)?.[1] || "no name"}]`, src = img.match(/\ssrc="([^"]*)"/)?.[1] ?? "";
-    return (IMAGE.test(src) || MEDIA.test(src)) && !/^[a-z][\w+.-]*:|^\/\//i.test(src) ? `<a href="${src}">${name}</a>` : `<em>${name}</em>`; // a file on the server opens in the preview
+    return (IMAGE.test(src) || MEDIA.test(src)) && !/^[a-z][\w+.-]*:|^\/\//i.test(src) ? `<a href="${src}" class="image">${name}</a>` : `<em>${name}</em>`; // a file on the server opens in the preview
   });
   node.innerHTML = DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form", "input", "img"], FORBID_ATTR: ["style"] });
   node.querySelectorAll("a").forEach((a) => { a.target = "_blank"; a.rel = "noopener noreferrer"; });
@@ -61,7 +80,7 @@ export function render(text: string, { base = get().view?.session?.cwd ?? "", br
     return { head, pre, language, text: source, open };
   });
   if (base !== null) linkDocs(node, base, from); // a file links its own paths
-  return { nodes: [...node.childNodes], codes };
+  return { sets: sets ? spotsIn(node) : [], nodes: [...node.childNodes], codes };
 }
 type Click = { onClick?: React.MouseEventHandler<HTMLDivElement> };
 /** On its own and before the diagrams: React runs the effects in this order, so a diagram is in the page when it asks for its width. */
@@ -75,8 +94,9 @@ function Nodes({ of, onClick }: { of: Rendered } & Click) {
   return <div className="md" ref={ref} onClick={onClick} />;
 }
 /** `buttons` come before "Copy" in the head of a code block. */
-export function Page({ of, buttons, onClick }: { of: Rendered; buttons?: (code: Code) => ReactNode } & Click) {
-  return <><Nodes of={of} onClick={onClick} />{of.codes.map((code, n) => (code.spot ? createPortal(<Drawing text={code.text} open={code.open} />, code.spot, String(n))
+/** `uuid`: the text of Claude that this is, so its pictures can show. */
+export function Page({ of, buttons, onClick, uuid }: { of: Rendered; buttons?: (code: Code) => ReactNode; uuid?: string } & Click) {
+  return <><Nodes of={of} onClick={onClick} />{of.sets.length > 0 && <Sets spots={of.sets} uuid={uuid} />}{of.codes.map((code, n) => (code.spot ? createPortal(<Drawing text={code.text} open={code.open} />, code.spot, String(n))
     : createPortal(<>{buttons?.(code)}<CopyButton text={() => code.text} /></>, code.head, String(n))))}</>;
 }
 export function Markdown({ text, base, breaks, live }: { text: string } & Omit<RenderOptions, "from">) {

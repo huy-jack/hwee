@@ -9,6 +9,10 @@ import { clearLogins, closeBrowser, closeQuiet, sweepUnused } from "./src/tidy.t
 import { endHelpers } from "./src/connect.ts";
 import { earlier, promptAt } from "./src/earlier.ts";
 import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
+import { allMedia, cleanAll, othersThan } from "./src/allmedia.ts";
+import { clean, locksIn } from "./src/clean.ts";
+import { galleryOf } from "./src/gallery.ts";
+import { emptyTrash, restore, sweepTrash, trashed } from "./src/trash.ts";
 import { lookFolder } from "./src/folders.ts";
 import { isHttps, isPublic, sourceOf } from "./src/gate.ts";
 import { isKnown, ownNames, refusal } from "./src/hosts.ts";
@@ -233,6 +237,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
   if (req.method === "GET" && url.pathname === "/api/server") return json(res, 200, { health: health(), ...(await whoUses()) });
   if (req.method === "GET" && url.pathname === "/api/server/history") return json(res, 200, { points: await history(url.searchParams.get("range") === "weeks" ? "weeks" : "day") });
   if (req.method === "GET" && url.pathname === "/api/server/disk") return json(res, 200, { places: await diskUse(url.searchParams.has("fresh")) });
+  if (req.method === "GET" && url.pathname === "/api/allmedia") return json(res, 200, allMedia(url.searchParams.has("fresh")));
+  if (req.method === "GET" && url.pathname === "/api/trash") return json(res, 200, { batches: await trashed() });
   if (req.method === "GET" && url.pathname === "/api/push") return json(res, 200, { key: publicKey() });
   if (req.method === "GET" && url.pathname === "/api/exists") { // for the name after an "@"; outside your home folder it says nothing
     const path = resolve(parseFolder(url.searchParams.get("cwd")), String(url.searchParams.get("name") ?? "").replace(/^~(?=\/|$)/, HOME));
@@ -336,10 +342,12 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
       return json(res, 200, { matches: path && q ? await searchConversation(path, q) : [] });
     }
-    if (what === "results") return json(res, 200, path ? await readResults(path) : { done: [], shots: [], links: [], files: [], media: [] });
+    if (what === "results") return json(res, 200, path ? await readResults(path) : { done: [], links: [], files: [], shots: [], media: [] });
+    if (what === "locks") return json(res, 200, { locks: path ? await locksIn(path, await othersThan(id)) : {} });
+    if (what === "gallery") return json(res, 200, path ? await galleryOf(path) : { groups: [], named: {} });
     if (what === "shot") {
       const shot = path ? await readShot(path, url.searchParams.get("key") ?? "") : null;
-      if (!shot) throw new HttpError(404, "This screenshot is not in the conversation any more.");
+      if (!shot) throw new HttpError(404, "This picture is not in the conversation any more.");
       res.writeHead(200, { "content-type": shot.type, "content-length": shot.data.length, "cache-control": "private, max-age=86400" }).end(shot.data); // a conversation only grows, so one place keeps its picture
       return;
     }
@@ -429,6 +437,16 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       await endLeftovers(pids);
       return json(res, 200, {});
     }
+    case "/api/trash/restore": {
+      const paths = body.paths === undefined ? undefined : Array.isArray(body.paths) ? body.paths.map(String) : [];
+      return json(res, 200, await restore(String(body.batch), paths).catch((e: Error) => { throw new HttpError(409, e.message); }));
+    }
+    case "/api/trash/empty": await emptyTrash(); return json(res, 200, { batches: [] });
+    case "/api/allmedia/clean": {
+      const days = Number(body.days), talks: any[] = Array.isArray(body.talks) ? body.talks : [];
+      if (![0, 7, 30].includes(days) || !talks.length || talks.length > 5_000) throw new HttpError(400, "Choose what to delete first.");
+      return json(res, 200, await cleanAll(String(body.stamp), talks.map((t) => ({ profile: String(t?.profile), id: String(t?.id) })), days).catch((e: Error) => { throw new HttpError(409, e.message); }));
+    }
     case "/api/server/clean": {
       if (!(await cleanPlace(String(body.id)))) throw new HttpError(400, "This cannot be emptied from here.");
       return json(res, 200, { places: await diskUse() });
@@ -507,6 +525,11 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       if (body.do !== "close" && body.do !== "clear") throw new HttpError(400, "Choose close or clear.");
       await (body.do === "close" ? closeBrowser(name) : clearLogins(name));
       return json(res, 200, {});
+    }
+    case "clean": {
+      const path = await findTranscript(parseProfile(body.profile), id), pieces: any[] = Array.isArray(body.pieces) ? body.pieces : [];
+      if (!path || !pieces.length || pieces.length > 5_000) throw new HttpError(400, "Choose what to delete first.");
+      return json(res, 200, await clean(path, pieces.map((p) => ({ id: String(p?.id), size: Number(p?.size), changed: Number(p?.changed) })), (await describe(path)).title || id.slice(0, 8), await othersThan(id)));
     }
     case "touch": return json(res, 200, await touchScreen(id, body));
     case "ticket": {
@@ -633,6 +656,8 @@ rmSync(join(DIR, "linear.json"), { force: true }); // the key of an older versio
 // The session service may still start. Then the first look is in a day.
 const sweep = () => void sweepUnused().catch((e: Error) => console.error(`Browser profiles: ${e.message}`));
 setTimeout(sweep, 60_000); setInterval(sweep, 86_400_000);
+const sweepDeleted = () => void sweepTrash().catch((e: Error) => console.error(`Recently deleted: ${e.message}`));
+sweepDeleted(); setInterval(sweepDeleted, 3_600_000);
 setInterval(() => { const good = new Set(logins().map((l) => l.id)); endAsked([...asked.values()].filter((id) => !good.has(id))); }, 60_000); // a page that stays open asks for its login only once
 setInterval(() => void closeQuiet().catch(() => {}), 60_000);
 await startHealth(); // before the first message can ask for a new session

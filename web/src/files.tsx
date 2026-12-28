@@ -3,18 +3,19 @@ import { call, message } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { Code, Coloured, useColours, type Whole } from "./colour.tsx";
 import { Icon } from "./icons.tsx";
-import { $, changedAgo, fileName, fine, joined, shortPath, store } from "./lib.ts";
+import { $, changedAgo, fileName, fine, shortPath, store } from "./lib.ts";
 import { IMAGE, MEDIA, Page, render } from "./markdown.tsx";
-import { Player } from "./player.tsx";
+import { openMedia } from "./media.tsx";
 import { keyOf, openRemark, RemarkBox, type Place, type Remark } from "./remarks.tsx";
 import { get, useApp } from "./state.ts";
 import { languageOf, linesOf } from "./syntax.ts";
 import type { Doc, FileDiff } from "./types.ts";
 import { CopyButton, ErrorLine, panel, Small, Soft } from "./ui.tsx";
 
-export type Shown = { path: string; /** The folder that a short path starts from. */ base: string; /** Where "Back" goes. */ from?: () => void };
-export const openFile = (path: string, base: string, from?: () => void) => void panel(fileName(path), IMAGE.test(path) ? <Picture path={path} base={base} from={from} /> : MEDIA.test(path) ? <Player path={path} base={base} from={from} /> : <Document path={path} base={base} from={from} />, { kind: "page", doc: true });
-export const Back = ({ from }: { from?: () => void }) => from && <Small label="Back" sign="back" onClick={from} />;
+type Shown = { path: string; /** The folder that a short path starts from. */ base: string; /** Where "Back" goes. */ from?: () => void };
+/** Images, sound and video open in the large view, on top of what is there. */
+export const openFile = (path: string, base: string, from?: () => void) => void (IMAGE.test(path) || MEDIA.test(path) ? openMedia(path, base) : panel(fileName(path), <Document path={path} base={base} from={from} />, { kind: "page", doc: true }));
+const Back = ({ from }: { from?: () => void }) => from && <Small label="Back" sign="back" onClick={from} />;
 const scroller = (node: HTMLElement | null) => node?.closest(".panel");
 const inSession = (path: string) => shortPath(get().view?.session ? path.replaceAll(`${get().view!.session!.cwd}/`, "") : path);
 
@@ -48,25 +49,6 @@ function Preview({ doc, back }: { doc: Doc; back: () => void }) {
   const front = doc.text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
   const page = useMemo(() => render(doc.text.slice(front?.[0].length ?? 0), { base: doc.path.replace(/\/[^/]*$/, "") || "/", breaks: false, from: back }), [doc]);
   return <>{front && <pre className="source front">{front[1]}</pre>}<Page of={page} onClick={toHeading} /></>;
-}
-
-/* ---------- an image ---------- */
-type Info = { path: string; size: number; changed: number; names: string[] };
-export const sizeText = (n: number) => (n < 1_000_000 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1_000_000).toFixed(1)} MB`);
-/** One image, and the others in its folder with Previous and Next. A tap shows it in its full size. */
-function Picture({ path, base, from }: Shown) {
-  const [i, setInfo] = useState<Info | null>(null), [error, setError] = useState(""), [full, setFull] = useState(false), [pixels, setPixels] = useState(""), [broken, setBroken] = useState(false);
-  useEffect(() => { call<Info>(`/api/image/info?cwd=${encodeURIComponent(base)}&path=${encodeURIComponent(path)}`).then(setInfo, (e) => setError(message(e))); }, []);
-  if (error) return <><ErrorLine>{error}</ErrorLine><Soft>{path}</Soft>{from && <div className="actions"><Back from={from} /></div>}</>;
-  if (!i) return <Soft>Loading…</Soft>;
-  const name = fileName(i.path), at = i.names.indexOf(name), tip = full ? "Fit the screen" : "Full size";
-  const go = (n: number) => () => openFile(`${i.path.slice(0, -name.length)}${i.names[n]}`, base, from);
-  return <>
-    <div className="dochead"><small title={i.path}>{joined(pixels, sizeText(i.size), changedAgo(i.changed))}</small><span><Back from={from} />
-      {i.names.length > 1 && <><Small label="Previous" onClick={go(at - 1)} disabled={at < 1} /><small>{`${at + 1} of ${i.names.length}`}</small><Small label="Next" onClick={go(at + 1)} disabled={at === i.names.length - 1} /></>}</span></div>
-    {broken ? <ErrorLine>The browser cannot show this image.</ErrorLine> : <button className={full ? "picture full" : "picture"} type="button" aria-label={tip} title={tip} onClick={() => setFull(!full)}>
-      <img src={`/api/image?path=${encodeURIComponent(i.path)}&v=${Math.round(i.changed)}`} alt={name} onLoad={(e) => setPixels(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)} onError={() => setBroken(true)} /></button>}
-  </>;
 }
 
 /* ---------- find a Markdown file ---------- */

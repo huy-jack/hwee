@@ -1,4 +1,4 @@
-import { dialog, isLogin, store } from "./lib.ts";
+import { dialog, isLogin, store, viewer } from "./lib.ts";
 import { showLogin } from "./route.ts";
 import { askAnyway, tellFull } from "./server.tsx";
 import { get, isPinned, markSeen, set, setView, toast, type Attached, type State, type View } from "./state.ts";
@@ -145,7 +145,7 @@ export function outgoing(text: string, files: Attached[]) {
 export async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* not on the http address: use the old way */ }
   const t = Object.assign(document.createElement("textarea"), { value: text, readOnly: true, className: "offscreen" }), was = document.activeElement as HTMLElement | null;
-  (dialog().open ? dialog() : document.body).append(t); // an open dialog blocks everything outside it
+  (viewer().open ? viewer() : dialog().open ? dialog() : document.body).append(t); // an open window blocks everything outside it
   t.select();
   const done = document.execCommand("copy");
   t.remove(); was?.focus?.({ preventScroll: true });

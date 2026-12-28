@@ -1,16 +1,13 @@
-import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { readAt, reader, type Ref } from "./lines.ts";
-import { findMedia, mediaIn, NAMES_MEDIA } from "./media.ts";
-import { pictureOf, type Picture } from "./transcript.ts";
+import { emptySeen, matters, pictures, see, type Seen } from "./seen.ts";
 
-/* What a conversation made: work that ended, screenshots, links, Markdown files, sound and video. All of it is in the saved file, so it is also there for a session that is closed or runs in another program. */
+/* What a conversation made: work that ended, links and Markdown files. Its pictures, video and sound are in src/gallery.ts. All of it is in the saved file, so it is also there for a session that is closed or runs in another program. */
 export type DoneKind = "command" | "agent" | "workflow" | "monitor";
 export type Done = { id: string; kind: DoneKind; title: string; /** "end": it was stopped, or nobody knows how it ended. */ state: "good" | "bad" | "end"; /** More about how it ended, for example "exit code 1". */ note: string; at: number };
-export type Shot = { key: string; at: number };
 export type Link = { url: string; text: string; at: number };
-export type Results = { done: Done[]; shots: Shot[]; links: Link[]; files: { path: string; at: number }[]; media: { path: string; at: number; /** Only sound, no picture. */ sound: boolean }[] };
+export type Results = { done: Done[]; links: Link[]; files: { path: string; at: number }[]; /** Always empty: a page from before 1.30 that is still open reads them. */ shots: []; media: [] };
 export type Output = { title: string; kind: DoneKind; text: string; /** The start is left out. */ cut: boolean; /** The report of a subagent is Markdown. */ markdown: boolean };
 
 type Book = {
@@ -19,15 +16,13 @@ type Book = {
   /** What runs, or ran, in the background: its name, and the file with its output. */ begun: Map<string, { title: string; file: string }>;
   /** Calls that start background work, until their first answer. */ calls: Map<string, string>;
   /** The last report of each subagent. */ reports: Map<string, Ref>;
-  /** By their content: Claude often makes a screenshot and then reads the same file. */ shots: Map<string, Shot & { ref: Ref; n: number }>;
   links: Map<string, Link>; files: Map<string, number>;
-  /** Sound and video that Claude names, by folder and path. */ media: Map<string, { cwd: string; path: string; at: number }>;
+  seen: Seen;
 };
 const MAX_LIST = 200;
 export const MAX_OUTPUT = 200_000;
-/** Only lines with one of these are parsed. A screenshot makes a line of 1 MB, so most of the file is only looked through. */
-const WORDS = ['"origin":{"kind":"task-notification"', '"origin":{"kind":"peer"', '"commandMode":"task-notification"', '"backgroundTaskId"', '"run_in_background":true', '"type":"image"', '"name":"Write"', "http://", "https://"].map((w) => Buffer.from(w));
-const CLAUDE = Buffer.from('"type":"assistant"');
+/** Only lines with one of these, or with something about pictures, are parsed. Most of the file is only looked through. */
+const WORDS = ['"origin":{"kind":"task-notification"', '"origin":{"kind":"peer"', '"commandMode":"task-notification"', '"backgroundTaskId"', '"run_in_background":true', '"name":"Write"', "http://", "https://"].map((w) => Buffer.from(w));
 const TYPE = /^(user|assistant|attachment)$/;
 
 /** The latest goes last. */
@@ -38,11 +33,6 @@ const tag = (text: string, name: string) => text.match(new RegExp(`<${name}>([\\
 const quoted = (text: string) => text.match(/"([\s\S]*)"/)?.[1] ?? "";
 /** Only a file that Claude Code itself keeps for this piece of work. */
 const isOutput = (path: string, id: string) => /^[\w-]+$/.test(id) && !path.includes("/../") && new RegExp(`^/.*/[0-9a-f-]{36}/tasks/${id}\\.output$`).test(path);
-
-function pictures(line: any): Picture[] {
-  const content = line.message?.content;
-  return (Array.isArray(content) ? content : []).flatMap((b: any) => (b?.type === "tool_result" && Array.isArray(b.content) ? b.content : [])).flatMap(pictureOf);
-}
 
 /** Web pages that Claude names in its answer. Not those in a code block: they are part of a command or of a file. */
 export function linksIn(text: string): { url: string; text: string }[] {
@@ -77,7 +67,6 @@ function readLine(book: Book, line: any, ref: Ref): void {
     for (const b of content) {
       if (b?.type === "text") {
         for (const l of linksIn(String(b.text))) put(book.links, l.url, { url: l.url, text: l.text || book.links.get(l.url)?.text || "", at });
-        for (const path of mediaIn(String(b.text))) put(book.media, `${line.cwd}\0${path}`, { cwd: String(line.cwd ?? ""), path, at });
       }
       if (b?.type !== "tool_use") continue;
       const input = b.input ?? {}, path = b.name === "Write" && String(input.file_path ?? "");
@@ -92,34 +81,36 @@ function readLine(book: Book, line: any, ref: Ref): void {
     if (id) { const file = textOf(b.content).match(new RegExp(`(/[^\\n"\\]]*/tasks/${id.replace(/[^\w-]/g, "")}\\.output)`))?.[1] ?? ""; put(book.begun, id, { title: book.calls.get(b.tool_use_id) ?? "", file: isOutput(file, id) ? file : "" }); }
     book.calls.delete(b.tool_use_id);
   }
-  pictures(line).forEach((p, n) => { const same = createHash("sha1").update(p.data).digest("hex"); put(book.shots, same, { key: `${ref.at}-${n}`, at, ref, n }); });
 }
 
-const empty = (): Book => ({ next: 0, done: new Map(), begun: new Map(), calls: new Map(), reports: new Map(), shots: new Map(), links: new Map(), files: new Map(), media: new Map() });
-const bookOf = reader(empty, (book, line, ref) => {
-  if (!WORDS.some((w) => line.includes(w)) && !(line.includes(CLAUDE) && NAMES_MEDIA.test(line.toString("latin1")))) return;
+const empty = (): Book => ({ next: 0, done: new Map(), begun: new Map(), calls: new Map(), reports: new Map(), links: new Map(), files: new Map(), seen: emptySeen() });
+const take = (book: Book, line: Buffer, ref: Ref) => {
+  const seen = matters(line);
+  if (!seen && !WORDS.some((w) => line.includes(w))) return;
   let parsed: any;
   try { parsed = JSON.parse(line.toString("utf8")); } catch { return; }
   readLine(book, parsed, ref);
-});
+  if (seen) see(book.seen, parsed, ref);
+};
+export const bookOf = reader(empty, take);
+/** For a look at all conversations: it keeps none, so those of the open pages stay in memory. */
+export const bookOnce = reader(empty, take, 0);
 
 /** The newest first. */
 const newest = <T>(map: Map<string, T>): T[] => [...map.values()].slice(-MAX_LIST).reverse();
 export async function readResults(path: string): Promise<Results> {
   const book = await bookOf(path);
   const files = await Promise.all([...book.files].slice(-MAX_LIST).reverse().map(async ([path, at]) => ((await stat(path).then((s) => s.isFile(), () => false)) ? [{ path, at }] : []))); // a file that is gone has nothing to show
-  const media = new Map<string, Results["media"][number]>(); // two ways to write one path are one file
-  for (const { at, found } of await Promise.all(newest(book.media).map(async ({ cwd, path, at }) => ({ at, found: await findMedia(cwd, path) })))) if (typeof found !== "string" && !media.has(found.path)) media.set(found.path, { path: found.path, at, sound: found.type.startsWith("audio/") });
-  return { done: newest(book.done).map(({ ref: _, file: __, ...d }) => d), shots: newest(book.shots).map(({ key, at }) => ({ key, at })), links: newest(book.links), files: files.flat(), media: [...media.values()] };
+  return { done: newest(book.done).map(({ ref: _, file: __, ...d }) => d), links: newest(book.links), files: files.flat(), shots: [], media: [] };
 }
 
 async function lineAt(path: string, ref: Ref): Promise<any> {
   const file = await open(path);
   try { return JSON.parse((await readAt(file, ref.at, ref.size)).toString("utf8")); } catch { return null; } finally { await file.close(); }
 }
-/** One screenshot. `key` is only looked up, so the page cannot ask for another part of the file. */
+/** One picture. `key` is only looked up, so the page cannot ask for another part of the file. */
 export async function readShot(path: string, key: string): Promise<{ type: string; data: Buffer } | null> {
-  const shot = [...(await bookOf(path)).shots.values()].find((s) => s.key === key), found = shot && pictures(await lineAt(path, shot.ref))[shot.n];
+  const shot = (await bookOf(path)).seen.looks.find((s) => s.key === key), found = shot && pictures(await lineAt(path, shot.ref))[shot.n];
   return found ? { type: found.type, data: Buffer.from(found.data, "base64") } : null;
 }
 

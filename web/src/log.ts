@@ -75,7 +75,7 @@ export function addItem(log: Log, i: Item): Log {
       return { ...put(log, { key, kind: "user", text, files, photos: i.photos ?? [], uuid: i.uuid, queued: Boolean(i.queued), mid: i.mid, at: i.at }), you: text || namesOf(files), turn: log.turn + 1 };
     }
     case "text": {
-      const page = render(i.text), next = put(log, { key, kind: "text", page, uuid: i.uuid, at: i.at });
+      const page = render(i.text, { sets: true }), next = put(log, { key, kind: "text", page, uuid: i.uuid, at: i.at });
       next.runs = [...log.runs, ...commandsOf(page)];
       if (!i.uuid) return next;
       const point = { you: log.you, answer: i.text, uuid: i.uuid, turn: log.turn }; // of one turn only the last answer counts

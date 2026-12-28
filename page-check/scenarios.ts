@@ -1028,7 +1028,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.click('.dochead button:has-text("Reload")'); await t.snap("reload"); await t.click('.dochead button:has-text("Back")'); await t.snap("back-to-files");
     await t.page.locator('.panel input[type=search]').fill("zzz"); await t.settle(200); await t.snap("no-files"); await shut(t);
     const link = t.page.locator("#log .doclink:has-text('new-page.png')"); await link.first().scrollIntoViewIfNeeded(); await link.first().click(); await t.settle(200); await t.snap("image");
-    await t.click(".picture"); await t.snap("image-full"); await t.click(".picture"); await t.click('.dochead button:has-text("Previous")'); await t.snap("image-other"); await shut(t);
+    t.check(await t.page.locator(".big .fullpath code").innerText() === "/home/me/dev/shop/shots/new-page.png", "the full path"); await t.click('.big [aria-label="Previous"]'); await t.snap("image-other"); await t.key("Escape"); t.check(!await t.page.locator("dialog[open]").count(), "Esc closes the picture");
     t.fx.fail("GET /api/doc", "This file does not exist, or it was moved.", 404); await t.page.locator("#log .doclink:has-text('docs/notes.md')").first().click(); await t.settle(); await t.snap("missing"); await t.click('.panel button:has-text("Search for it")'); await t.snap("search-for-it"); await shut(t);
     await t.page.locator("#log .codehead button").first().scrollIntoViewIfNeeded(); await t.click("#log .codehead button"); await t.snap("copied"); await t.settle(1600); await t.snap("copy-again");
     t.check((await t.page.evaluate(() => navigator.clipboard.readText())).startsWith("const total"), "the code is copied");
@@ -1036,19 +1036,132 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
   async media(t) {
     t.fx.snapshot[ID.idle] = { items: [{ kind: "user", text: "Make them", uuid: "u1" }, { kind: "text", uuid: "x1", text: "The voice is in out/voice.wav, the video is [the demo](out/demo.webm), and out/broken.mp4 does not work." }] };
     await t.go(session(ID.idle));
-    const open = async (name: string) => { await t.click(`#log .doclink:has-text("${name}")`); await t.settle(200); }, ready = (tag: string) => t.page.waitForFunction((x) => (document.querySelector(`.panel ${x}.player`) as HTMLMediaElement | null)?.readyState! >= 1, tag);
+    const open = async (name: string) => { await t.click(`#log .doclink:has-text("${name}")`); await t.settle(200); }, ready = (tag: string) => t.page.waitForFunction((x) => (document.querySelector(`#viewer ${x}.player`) as HTMLMediaElement | null)?.readyState! >= 1, tag), close = () => t.click('#viewer [aria-label="Close"]');
     /** Plays from another moment, so the browser has to ask for a part. */
-    const plays = (tag: string) => t.page.locator(`.panel ${tag}.player`).evaluate(async (x: HTMLMediaElement) => { x.muted = true; x.currentTime = 0.4; await x.play(); await new Promise((r) => x.addEventListener("timeupdate", r, { once: true })); x.pause(); return x.currentTime >= 0.4 && !x.error; });
-    const saves = async (name: string, bytes: Buffer) => { const [file] = await Promise.all([t.page.waitForEvent("download"), t.click('.dochead a:has-text("Download")')]); t.check(file.suggestedFilename() === name && readFileSync(await file.path()).equals(bytes), `${name} is saved as it is`); };
-    await open("voice.wav"); await ready("audio"); t.check(await plays("audio"), "the sound plays"); await saves("voice.wav", data.WAV); await shut(t);
-    await open("the demo"); await ready("video"); t.check(await plays("video"), "the video plays"); t.check((await t.page.locator(".dochead small").first().innerText()).startsWith("160 × 90"), "its size in points"); await t.snap("video"); await saves("demo.webm", data.WEBM); await shut(t);
-    await open("broken.mp4"); await t.page.waitForSelector(".panel .error"); await t.snap("broken"); t.check(await t.page.locator('.dochead a:has-text("Download")').count() === 1, "it can still be saved"); await shut(t);
+    const plays = (tag: string) => t.page.locator(`#viewer ${tag}.player`).evaluate(async (x: HTMLMediaElement) => { x.muted = true; x.currentTime = 0.4; await x.play(); await new Promise((r) => x.addEventListener("timeupdate", r, { once: true })); x.pause(); return x.currentTime >= 0.4 && !x.error; });
+    const saves = async (name: string, bytes: Buffer) => { const [file] = await Promise.all([t.page.waitForEvent("download"), t.click('#viewer .panelhead a.copy')]); t.check(file.suggestedFilename() === name && readFileSync(await file.path()).equals(bytes), `${name} is saved as it is`); };
+    await open("voice.wav"); await ready("audio"); t.check(await plays("audio"), "the sound plays"); await t.snap("sound"); await saves("voice.wav", data.WAV); await close();
+    await open("the demo"); await ready("video"); t.check(await plays("video"), "the video plays"); await t.snap("video"); await saves("demo.webm", data.WEBM); await close();
+    await open("broken.mp4"); await t.page.waitForSelector("#viewer .error"); await t.snap("broken"); t.check(await t.page.locator('#viewer a.copy').count() === 1, "it can still be saved"); await close();
     // The app on the home screen of an iPhone: a download has no way back there, so it gets the share sheet.
     if (!t.phone) return;
     await t.page.evaluate(() => { const shared: string[] = []; let first = true; Object.assign(window, { shared }); Object.defineProperty(navigator, "standalone", { value: true, configurable: true });
       Object.defineProperty(navigator, "share", { configurable: true, value: async ({ files }: { files: File[] }) => { if (first) { first = false; throw new DOMException("", "NotAllowedError"); } shared.push(`${files[0].name} ${files[0].type} ${files[0].size}`); } }); });
-    await open("the demo"); await t.click('.dochead button:has-text("Download")'); await t.page.locator('.dochead button:has-text("Save")').waitFor(); await t.snap("share-again"); await t.click('.dochead button:has-text("Save")');
+    await open("the demo"); await t.click('#viewer button.copy:has-text("Download")'); await t.page.locator('#viewer button.copy:has-text("Save")').waitFor(); await t.snap("share-again"); await t.click('#viewer button.copy:has-text("Save")');
     t.check(await t.page.evaluate(() => (window as any).shared.join()) === `demo.webm video/webm ${data.WEBM.length}`, "the second tap shares the file");
+  },
+  /** Pictures, videos and sound in the answer: one, a few, twenty, a tall one, a missing one, and a name of two files. */
+  async pictures(t) {
+    const { items, gallery } = data.pictures; t.fx.snapshot[ID.idle] = { items }; t.fx.galleries[ID.idle] = gallery;
+    const set = (uuid: string) => t.page.locator(`#log .shown:has([data-piece*="${uuid}"])`), at = (s: string) => t.page.locator(s), loaded = () => t.page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>("#log .pic img")].filter((x) => { const b = x.getBoundingClientRect(); return b.bottom > 0 && b.top < innerHeight; }).every((x) => x.complete && x.naturalWidth > 0));
+    const show = async (s: string, name: string) => { await at(s).first().evaluate((e) => e.scrollIntoView({ block: "center" })); await t.settle(); await loaded(); await t.snap(name); };
+    await t.go(session(ID.idle)); await loaded(); await t.snap("opens");
+    t.check(await t.page.evaluate(() => { const l = document.querySelector("#log")!; return l.scrollHeight - l.scrollTop - l.clientHeight < 2; }), "it opens at the end");
+    // What each answer shows.
+    const banner = set("banner"), phones = set("phone-home"), table = set("out-home-1280"), last = set("checkout-1280");
+    t.check(await banner.locator(".pic").count() === 1, "one picture"); await show('[data-piece*="banner"]', "one");
+    t.check(await phones.locator(".pic").count() === 6 && await phones.locator(".more").innerText() === "Show all 20", "twenty: the first six, and a button to all"); await show('[data-piece*="phone-cart"]', "twenty");
+    t.check(await table.locator(".pic").count() === 6 && await table.locator(".more").innerText() === "Show 3 more", "nine: the first six"); t.check(!await at("#log td .shown, #log p .shown").count(), "no picture inside a cell or a sentence"); await show('[data-piece*="out-home-1280"]', "table");
+    await show('[data-piece*="checkout-1280"]', "shapes");
+    // Nothing is cut, unless it is a tall page, and nothing is wider than the conversation.
+    const bad = await t.page.evaluate(() => { const l = document.querySelector("#log")!; return [l.scrollWidth > l.clientWidth && "the conversation is too wide", ...[...document.querySelectorAll<HTMLElement>("#log .pic > button:not(.tall)")].map((b) => { const i = b.querySelector("img"); if (!i?.naturalWidth) return ""; const box = b.getBoundingClientRect(), off = Math.abs(box.width / box.height - i.naturalWidth / i.naturalHeight) / (i.naturalWidth / i.naturalHeight); return off > .03 ? `${b.title} has another shape: ${box.width} × ${box.height}` : box.width < 80 ? `${b.title} is ${box.width} px wide` : ""; })].filter(Boolean); }); t.check(!bad.length, bad.join(", "));
+    t.check(await last.locator(".tall").count() === 1 && (await last.locator(".tall").innerText()).includes("Tall page"), "a tall page says so");
+    // Full paths, on the page and copied.
+    t.check(await banner.locator(".fullpath code").innerText() === "/home/me/dev/shop/out/banner-1600x300.png", "one file: its full path"); t.check(await phones.locator(".fullpath code").innerText() === "/home/me/dev/shop/out/", "many files: their full folder");
+    t.check(await at("#log .fullpath code").evaluateAll((all) => all.every((x) => x.scrollWidth <= x.clientWidth && getComputedStyle(x).textOverflow !== "ellipsis")), "no path is cut off");
+    await banner.locator(".fullpath .copy").click(); t.check(await t.page.evaluate(() => navigator.clipboard.readText()) === "/home/me/dev/shop/out/banner-1600x300.png", "the full path is copied");
+    // More of them: what you look at stays at its place.
+    const more = table.locator(".more"), top = () => table.locator(".pic").first().evaluate((x) => x.getBoundingClientRect().top); await more.scrollIntoViewIfNeeded(); const was = await top(); await more.click(); await t.settle(200); t.check(await table.locator(".pic").count() === 9 && Math.abs(await top() - was) < 2, "the other three come below, and nothing moves"); await loaded(); await t.snap("more");
+    await more.click(); await t.settle(200); t.check(await table.locator(".pic").count() === 6, "Show less");
+    // A file that is gone, and a name of two files.
+    const lost = at("#log .lost"); t.check(await lost.count() === 2, `two of them cannot show, not ${await lost.count()}`); await lost.first().evaluate((e) => e.scrollIntoView({ block: "center" })); await loaded(); await t.snap("lost");
+    await t.click('#log .lost:has-text("logo.png")'); await t.snap("choose"); t.check(await at("#dialog .choices button, #review .choices button").count() === 2, "both files, with their full path"); await t.click('.choices.fullnames button >> nth=1'); await t.settle(200); t.check(await at("#viewer[open]").count() === 1, "the chosen one opens"); await t.key("Escape"); await shut(t);
+    // The large view goes through the pictures of this set, also those that do not show yet.
+    await phones.locator(".pic button").nth(1).evaluate((e) => (e as HTMLElement).click()); await t.settle(250); await t.page.waitForFunction(() => document.querySelector<HTMLImageElement>("#viewer .area img")?.naturalWidth === 390); await t.snap("large");
+    const count = () => at("#viewer .place").innerText(), percent = () => at("#viewer small.nearer").textContent(); t.check(await count() === "2 of 20", `its place: ${await count()}`); await t.key("ArrowRight", "ArrowRight"); t.check(await count() === "4 of 20", "the arrow keys go on");
+    // The next one of the same size shows the same part.
+    if (!t.phone) { await t.key("+", "+", "+"); const zoom = await percent(); await t.click('#viewer [aria-label="Next"]'); await t.settle(200); t.check(await count() === "5 of 20" && await percent() === zoom, `the next picture keeps the size: ${zoom}, ${await percent()}`); await t.snap("compare"); }
+    await t.click('#viewer button:has-text("Go to the answer")'); await t.settle(300); t.check(!await at("dialog[open]").count(), "it closes");
+    // A saved copy, a link in a sentence, a video and a sound.
+    await t.click('#log .doclink:has-text("old-800x600")'); await t.settle(200); t.check((await at("#viewer .bigfoot").innerText()).includes("Saved copy"), "it says that this is a copy"); await t.snap("copy"); await t.key("Escape");
+    await t.click('#log .doclink:has-text("the whole way")'); await t.settle(200); t.check(await at("#viewer video.player").count() === 1, "a link opens the same video"); await t.snap("video"); await t.key("Escape");
+    t.check(await at("#log .heard audio").count() === 1, "a sound plays in the answer");
+    // Over another window: Esc closes only the picture.
+    await menu(t); await t.page.evaluate(() => (document.querySelector('#log [data-piece*="banner"] button') as HTMLElement).click()); await t.settle(200); await t.key("ArrowRight", "Escape"); await t.settle(200); t.check(await at("#dialog[open]").count() === 1 && !await at("#viewer[open]").count(), "Esc closes the picture, not the window below it"); await t.key("Escape"); await t.settle(200);
+    if (t.wide) { await open(t, "diff"); await t.settle(200); await t.page.evaluate(() => (document.querySelector('#log [data-piece*="banner"] button') as HTMLElement).click()); await t.settle(200); await t.key("Escape"); await t.settle(200); t.check(await at("#review").isVisible() && !await at("#viewer[open]").count(), "and not the panel beside it"); }
+  },
+  /** The list of the pictures comes late, or never. What you read does not move. */
+  async picturesLate(t) {
+    const { items, gallery } = data.pictures, long = { kind: "text", uuid: "x9", text: "A line of text. ".repeat(400) }, path = `GET /api/sessions/${ID.idle}/gallery`; t.fx.snapshot[ID.idle] = { items: [...items, long] };
+    await t.go(session(ID.idle)); await t.settle(400); t.check(!await t.page.locator("#log.waits").count(), "it does not wait for long");
+    // You read the end, and an answer above it gets its pictures.
+    t.fx.galleries[ID.idle] = gallery; const line = () => t.page.locator('#log .md:has-text("A line of text.")').last().evaluate((e) => e.getBoundingClientRect().bottom), was = await line();
+    t.fx.send(ID.idle, { type: "item", item: { kind: "text", uuid: "x10", text: "One more: `out/home-1280x800.png`." } }); await t.settle(700); await t.settle(100); t.check(await t.page.locator("#log .pic").count() > 0, "the pictures come"); 
+    t.check(await t.page.evaluate(() => { const l = document.querySelector("#log")!; return l.scrollHeight - l.scrollTop - l.clientHeight < 2; }), `you stay at the end (${was} to ${await line()})`); await t.snap("came");
+    t.fx.fail(path, "It does not answer.", 500); await t.go("#/"); await t.go(session(ID.idle)); await t.settle(400); t.check(await t.page.locator("#log .doclink").count() > 0 && !await t.page.locator("#log.waits").count(), "without the list there are links, as before"); await t.snap("no-list");
+  },
+  /** The same pictures in the sidebar and in a panel of their own, in groups. */
+  async gallery(t) {
+    const { items, gallery } = data.pictures, where = t.wide ? "#review" : "#dialog", at = (s: string) => t.page.locator(`${where} ${s}`); t.fx.snapshot[ID.prs] = { items }; t.fx.galleries[ID.prs] = gallery; t.fx.results[ID.prs] = data.results;
+    const loaded = () => t.page.waitForFunction((w) => [...document.querySelectorAll<HTMLImageElement>(`${w} .pic img`)].filter((x) => { const b = x.getBoundingClientRect(); return b.bottom > 0 && b.top < innerHeight; }).every((x) => x.complete && x.naturalWidth > 0), where);
+    if (t.wide) await t.page.setViewportSize({ width: 1360, height: t.size.height });
+    await t.go(session(ID.prs)); await t.settle(400);
+    if (t.phone) await menu(t, "Details"); else if (!t.wide) await t.click("#views [data-kind=side]");
+    await t.settle(200); await loaded(); await t.snap("sidebar");
+    t.check((await at(".asked1").innerText()).startsWith("Show me the new checkout page"), "the newest pictures say which message they are for"); t.check(await at(".pic").count() === 4, "four of them");
+    await t.click(`${where} [data-go="pictures"]`); await t.settle(200); await loaded(); await t.snap("for-you");
+    const tab = async (name: string) => { await t.click(`${where} .tab:has-text("${name}")`); await t.settle(200); await loaded(); };
+    t.check(await at(".req").count() === 4, "four messages, four groups"); t.check(await at(".req .heard, .req .pic").count() > 0 && !(await at(".gallery").innerText()).includes("Claude's checks"), "no checks among those for you");
+    await tab("All"); await t.snap("all"); t.check((await at(".req").first().innerText()).includes("Claude's checks"), "the checks have a part of their own");
+    // Large, through one group. Then back to the same place.
+    await t.click(`${where} .req .pic button >> nth=0`); await t.settle(200); await t.snap("large"); t.check((await t.page.locator("#viewer .place").innerText()) === "1 of 9", await t.page.locator("#viewer .place").innerText()); await t.key("Escape"); await t.settle(200); t.check(await at(".gallery").count() === 1, "Esc goes back to the panel");
+    const fold = at(".req h4 button").nth(1), folded = await fold.getAttribute("aria-expanded"); await fold.click(); await t.settle(200); await loaded(); t.check(await fold.getAttribute("aria-expanded") !== folded, "a group folds"); await t.snap("folded");
+    await at("input[type=search]").fill("phone cart"); await t.settle(200); await loaded(); await t.snap("found"); t.check(await at(".pic").count() === 1, "it finds a picture by its name"); await at("input[type=search]").fill("zzz"); await t.settle(200); t.check((await at(".gallery").innerText()).includes("No name matches."), "nothing found");
+    // From the answer: to its group.
+    if (t.wide) await t.key("Escape"); else await shut(t); await t.settle(200);
+    await t.page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#log .more")].find((b) => b.innerText.includes("20"))!.click()); await t.settle(300); await loaded(); await t.snap("group"); t.check(await at('[data-group="2"] .pic').count() === 20, "Show all goes to that group"); const line = await t.page.evaluate((w) => { const g = document.querySelector(`${w} [data-group="2"]`)!, p = document.querySelector(`${w} .gallery .dochead`)!.getBoundingClientRect(); const s = g.closest(".panel")!; return s.scrollHeight - s.scrollTop - s.clientHeight < 2 ? 0 : Math.round(g.getBoundingClientRect().top - p.bottom); }, where); t.check(line > -3 && line < 40, `the group is at the top, not at ${line} px`);
+  },
+  /** Deleting pictures of one session: you choose, a question in the same place, Undo. */
+  async cleanup(t) {
+    const { items } = data.pictures, gallery = structuredClone(data.pictures.gallery), where = t.wide ? "#review" : "#dialog", at = (s: string) => t.page.locator(`${where} ${s}`), click = (s: string) => t.click(`${where} ${s}`); t.fx.snapshot[ID.prs] = { items }; t.fx.galleries[ID.prs] = gallery;
+    // Two checks are files, one of them is in Git. The others are only copies in the conversation.
+    const checks = gallery.groups[0].pieces.filter((p) => !p.forYou); checks[0].file = { size: 1_200_000, changed: 1 }; checks[0].path = "/tmp/one.png"; checks[1].file = { size: 2_000, changed: 1 }; checks[1].path = "/home/me/dev/shop/logo2.png";
+    t.fx.locks = { [checks[1].id]: "It is in Git.", [checks[2].id]: "It is only a copy in the conversation, so it takes no space of its own." };
+    if (t.wide) await t.page.setViewportSize({ width: 1360, height: t.size.height });
+    await t.go(session(ID.prs)); await t.settle(400); await t.page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#log .more")].find((b) => b.innerText.includes("20"))!.click()); await t.settle(300);
+    await click('.tab:has-text("All")'); await t.page.evaluate((w) => { document.querySelector(`${w} .gallery`)!.closest(".panel")!.scrollTop = 0; }, where); await click('.dochead button:has-text("Select")'); await t.settle(200); await t.snap("select");
+    const bar = () => at(".pickbar").innerText(), first = at(".req").first(); t.check((await bar()).includes("Choose what to delete"), "nothing is chosen at first"); t.check(await at(".picktick input:checked").count() === 0, "no tick");
+    t.check(await first.locator("span.picktick").count() === 3, `a lock on what has to stay: ${await first.locator("span.picktick").count()}`);
+    await first.locator('button:has-text("Select the checks (1)")').click(); await t.settle(); t.check((await bar()).includes("1 file, 1.2 MB"), await bar()); await first.locator('.pic button[title*="checkout-390x844"]').click(); await t.settle(); t.check((await bar()).includes("2 files"), "a tap on a picture chooses it"); await t.snap("chosen");
+    const locked = first.locator('.pic:has(span.picktick) button').first(); await locked.scrollIntoViewIfNeeded(); await locked.click(); await t.settle(200); t.check((await t.page.locator("#toast").innerText()).includes("has to stay"), "a lock says why"); await t.settle(5100);
+    // Esc: first the question, then the choice, then the panel.
+    await t.settle(600); await click('.pickbar .primary'); await t.settle(200); await t.snap("question"); t.check((await at(".asked").innerText()).includes("Delete 2 files, 1.4 MB? 1 of them is for you."), await at(".asked").innerText());
+    await t.key("Escape"); await t.settle(200); t.check(!await at(".asked").count() && (await bar()).includes("2 files"), "Esc takes away only the question"); t.check(!t.fx.log.some((l) => l.includes("/clean ")), "nothing is deleted");
+    await t.settle(600); await click('.pickbar .primary'); await t.settle(600); await click(".asked .primary"); await t.settle(400); await t.settle(100); await t.snap("deleted"); t.check(await t.page.evaluate(() => { const b = [...document.querySelectorAll(".outcome button")].find((x) => x.textContent === "Undo"), r = b?.getBoundingClientRect(); return Boolean(b && r && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))); }), "Undo is in view, with nothing over it"); await t.settle(500); t.check((await at(".outcome").innerText()).includes("2 files deleted"), "it says what happened");
+    t.check(await at(".pic button[title*='checkout-390x844']").count() === 0, "it is no longer in the panel"); t.check(await t.page.locator('#log .lost:has-text("Deleted")').count() === 1, "the answer says that it is deleted");
+    await click('.outcome button:has-text("Undo")'); await t.settle(400); await t.snap("undone"); t.check((await at(".outcome").innerText()).includes("2 files are back"), await at(".outcome").innerText()); t.check(await t.page.locator('#log .lost:has-text("Deleted")').count() === 0, "the answer shows it again");
+    // Only a check goes. The answer stays as it is: its pictures show, so their links do not.
+    const links = () => t.page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#log a.doclink")].filter((a) => a.innerText.startsWith("[Image: ") && a.getClientRects().length).length), was = await links();
+    await click('.dochead button:has-text("Select")'); await t.settle(200); await first.locator('button:has-text("Select the checks (1)")').click(); await t.settle(600); await click(".pickbar .primary"); await t.settle(600); await click(".asked .primary"); await t.settle(500); t.check((await at(".outcome").innerText()).includes("1 file deleted"), await at(".outcome").innerText()); t.check(await links() === was, `no link comes back: ${was}, now ${await links()}`); await t.settle(500); await click('.outcome button:has-text("Undo")'); await t.settle(400);
+    // One file, from the large view.
+    await click('.dochead button:has-text("Select")'); await t.settle(200); await t.key("Escape"); await t.settle(200); t.check(await at(".gallery").count() === 1 && !await at(".pickbar").count(), "Esc ends the choice, and the panel stays");
+    await click('.pic button[title*="checkout-1280x800"]'); await t.settle(200); await t.click('#viewer button:has-text("Delete")'); await t.snap("one"); await t.click("#viewer .deletes .primary"); await t.settle(400); t.check(!await t.page.locator("#viewer[open]").count(), "it closes"); await t.settle(5100);
+    if (t.wide) await t.key("Escape"); else await shut(t); await t.settle(200);
+    const lost = t.page.locator('#log .lost:has-text("Deleted")'); await lost.scrollIntoViewIfNeeded(); await lost.click(); await t.settle(200); await t.snap("gone"); await t.click('.does button:has-text("Put it back")'); await t.settle(400); t.check(!await lost.count(), "it is back from the answer too");
+    // What the server keeps, it says.
+    t.fx.locks[gallery.groups[0].pieces[0].id] = "Another open session uses it."; await t.page.evaluate(() => (document.querySelector('#log [data-piece*="checkout-1280"] button') as HTMLElement).click()); await t.settle(200); await t.click('#viewer button:has-text("Delete")'); await t.click("#viewer .deletes .primary"); await t.settle(300); t.check((await t.page.locator("#viewer .bigfoot").innerText()).includes("It stays. Another open session uses it."), "the reason shows"); await t.snap("stays");
+  },
+  /** The pictures of all sessions, and what you deleted, in the Server panel. */
+  async cleanall(t) {
+    t.fx.health = data.health(); await t.go("#/"); await t.click(METER); await t.settle(300); const at = (s: string) => t.page.locator(`.server ${s}`), row = at(".medias").first(); await row.scrollIntoViewIfNeeded(); await t.snap("row");
+    await row.locator(".mini").click(); await t.settle(300); await t.snap("reads"); t.check((await row.innerText()).includes("Reading conversation"), "it says how far it is"); await t.settle(700); await t.settle(700); await t.settle(700);
+    t.check((await row.innerText()).includes("All 22 sessions"), "all sessions with checks"); await row.scrollIntoViewIfNeeded(); await t.snap("list"); t.check(!await row.locator("input[type=checkbox]:checked").count(), "nothing is ticked"); t.check(await row.locator('.chips input:checked + span').innerText() === "Over 7 days", "the age that it starts with");
+    await row.locator('.chips label:has-text("30 days")').click(); await t.settle(200); t.check((await row.innerText()).includes("All 19 sessions"), "older than 30 days: fewer");
+    await row.locator('.chips label:has-text("7 days")').click(); await t.settle(200); await row.locator('.tick input').nth(0).check(); await row.locator('.tick input').nth(1).check(); await t.settle(600); await t.snap("ticked");
+    await row.locator(".btn.primary").click(); await t.settle(200); await t.snap("question"); t.check((await row.locator(".asked").innerText()).includes("of 2 sessions"), "the question says how many"); await t.key("Escape"); await t.settle(200); t.check(await at("").count() !== 0 && !await row.locator(".asked").count(), "Esc takes away only the question");
+    await t.settle(600); await row.locator(".btn.primary").click(); await t.settle(600); await row.locator(".asked .primary").click(); await t.settle(300); for (let i = 0; i < 4; i++) await t.settle(700); await t.snap("deleted"); t.check(await t.page.evaluate(() => { const b = [...document.querySelectorAll(".outcome button")].find((x) => x.textContent === "Undo"), r = b?.getBoundingClientRect(); return Boolean(b && r && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))); }), "Undo is in view, with nothing over it"); t.check((await row.innerText()).includes("214 pictures deleted, 149.8 MB."), "it says what happened"); t.check(t.fx.log.some((l) => l.startsWith("POST /api/allmedia/clean") && l.includes('"days":7') && l.includes('"stamp":"s1"')), "with the age and the list that you saw");
+    const trash = at("li:has(> div > b:text-is('Recently deleted'))"); await trash.scrollIntoViewIfNeeded(); await trash.locator("summary").click(); await t.settle(200); await t.snap("trash"); t.check((await trash.innerText()).includes("214 files"), "what you deleted is here");
+    await trash.locator(".mini").click(); await t.settle(200); t.check((await trash.locator(".asked").innerText()).includes("for good"), "Empty asks first"); await t.settle(600); await trash.locator(".asked .primary").click(); await t.settle(300); t.check((await trash.innerText()).includes("Emptied"), "it is empty"); await t.snap("emptied");
   },
   async panels(t) {
     if (t.phone) return;
@@ -1193,7 +1306,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     // Android has no step for the Home Screen.
     await t.click('.addphone button:text-is("Make a new code")'); await t.settle(300); await t.snap("scan-public"); now({}, { came: { name: "Android, Chrome", at: data.NOW + 1, app: false, hears: "l2" } }); await t.settle(2600); await t.snap("done-android"); t.check(await big() === "Your Android is ready" && !(await text()).includes("Home Screen"), "Android is ready without the Home Screen");
     // The page in the settings, and each warning.
-    t.fx.phone = normal; await open(); await t.snap("settings"); t.check(!await body.locator(".trouble").count(), "no warning when all is fine"); t.check((await text()).includes("with Automatic Hwee updates by itself when the version is 3 days old"), "a public address, and new versions wait for you: a hint"); await body.locator("ul.health").last().scrollIntoViewIfNeeded(); await t.snap("settings-devices");
+    t.fx.phone = normal; await open(); await t.snap("settings"); t.check(!await body.locator(".trouble").count(), "no warning when all is fine"); t.check((await text()).includes("with Automatic Hwee updates by itself when the version is 3 days"), "a public address, and new versions wait for you: a hint"); await body.locator("ul.health").last().scrollIntoViewIfNeeded(); await t.snap("settings-devices");
     await t.click('.setbody summary'); await t.snap("settings-private"); t.check((await text()).includes("hwee phone --private"), "how to make it private");
     const warn = async (name: string, tailscale: object, more: object, says: string) => { t.fx.phone = normal; now(tailscale, more); await open(); await body.evaluate((n) => n.scrollTo(0, 0)); await t.snap(name); t.check(await body.locator(".trouble").count() === 1 && (await body.locator(".trouble").innerText()).includes(says), `${name}: one warning: ${says}`); };
     await warn("ends-soon", { ends: data.NOW + 6.5 * 86_400_000, soon: true }, {}, "In 7 days your devices stop opening Hwee");
@@ -1294,7 +1407,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
   async side(t) {
     const kind = () => t.page.locator("#review").getAttribute("data-kind"), focus = () => t.page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.go ?? document.activeElement?.localName), size = (w: number) => t.page.setViewportSize({ width: w, height: t.size.height }), wide = (s: string) => t.page.locator(s).evaluate((e) => (e as HTMLElement).offsetWidth);
     const where = t.wide ? "#review" : "#dialog", go = (name: string) => t.click(`${where} [data-go="${name}"]`), head = () => t.page.locator(`${where} .panelhead h3`).textContent();
-    t.fx.results[ID.prs] = data.results; t.fx.snapshot[ID.prs] = { work: data.work, todos: data.todos };
+    t.fx.results[ID.prs] = data.results; t.fx.galleries[ID.prs] = data.pictures.gallery; t.fx.snapshot[ID.prs] = { work: data.work, todos: data.todos };
     if (t.wide) await size(1360);
     await t.go(session(ID.prs)); await t.settle(400);
     if (t.wide) {
@@ -1312,15 +1425,13 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await go("done d3"); await t.snap("output-gone"); await back();
     await go("done w2"); await t.snap("output-runs"); await back();
     await t.click(`${where} .siderow.more`); t.check(await t.page.locator(`${where} [data-go="done d6"]`).count() === 1, "all finished work shows");
-    await go("shots"); await t.snap("shots"); await t.click(`${where} .shots button >> nth=1`); await t.snap("one-shot"); await t.click(`${where} .dochead button:has-text("Next")`); await t.click(`${where} .dochead button:has-text("All screenshots")`); await back();
+    await go("pictures"); await t.snap("pictures"); await back();
     await go("links"); await t.snap("links"); t.check(await t.page.locator(`${where} .links a`).first().getAttribute("rel") === "noopener noreferrer", "a link cannot reach this page"); await back();
     await go("docs"); await t.snap("doc"); await back();
-    t.check((await t.page.locator(`${where} [data-go="media"]`).innerText()).trim() === "2 sound and video files", "the row for sound and video"); await go("media"); await t.snap("media"); await t.click(`${where} .choices button:has-text("demo.webm")`); await t.page.waitForSelector(`${where} video.player`); await t.snap("media-plays");
-    await t.click(`${where} .dochead button:has-text("Back")`); t.check(await t.page.locator(`${where} .choices button`).count() === 2, "Back goes to the list of sound and video"); await back();
     await go("diff"); await t.snap("changes"); await back();
     await go("pull 42"); await t.snap("pull"); await back();
     if (t.wide) {
-      await t.page.locator('#review [data-go="shots"]').focus(); await t.key("Enter"); await t.key("Tab"); await t.key("Escape"); await t.settle(200); t.check(await focus() === "shots", `the focus goes back to the row, not to ${await focus()}`);
+      await t.page.locator('#review [data-go="pictures"]').focus(); await t.key("Enter"); await t.key("Tab"); await t.key("Escape"); await t.settle(200); t.check(await focus() === "pictures", `the focus goes back to the row, not to ${await focus()}`);
     }
     t.fx.fail(`POST /api/sessions/${ID.prs}/stopwork`, "It already ended."); await t.click(`${where} .work .btn`); await t.settle(); t.check(t.fx.log.some((l) => l.includes('/stopwork {"id":"w1"}')), "Stop ends that work");
     t.fx.results[ID.prs] = { ...data.results, done: [{ id: "w1", kind: "agent", title: "Looks for the cause", state: "good", note: "", at: data.NOW }, ...data.results.done] };
@@ -1424,7 +1535,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     const on = () => t.page.evaluate(() => document.body.classList.contains("focused")), seen = (s: string) => t.page.locator(`${s}:visible`).count(), kind = () => t.page.locator("#review").getAttribute("data-kind"), toggle = async () => { await t.key("Control+Shift+Period"); await t.settle(300); };
     const saved = () => t.page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([k]) => /^(panel|size):/.test(k) && k !== "panel:focus").sort())), inBox = () => t.page.locator(box).evaluate((e) => e === document.activeElement);
     const parts = () => t.page.evaluate(() => ["#side", "#main", "#review"].map((s) => (document.querySelector(s) as HTMLElement).offsetWidth).join());
-    t.fx.results[ID.prs] = data.results; t.fx.snapshot[ID.prs] = { work: data.work, todos: data.todos };
+    t.fx.results[ID.prs] = data.results; t.fx.galleries[ID.prs] = data.pictures.gallery; t.fx.snapshot[ID.prs] = { work: data.work, todos: data.todos };
     if (t.phone) { // it always looks like that, so there is nothing to turn on
       await t.go(); await t.page.evaluate(() => localStorage.setItem("panel:focus", "on")); await t.page.reload(); await t.settle(400); await t.go(session(ID.prs)); await t.settle(300); t.check(!await on() && !await seen(".unfocus"), "a phone has no focus mode"); await menu(t); t.check(!await t.page.locator('#dialog :text("Focus mode")').count(), "nor a line for it"); return;
     }
@@ -1766,7 +1877,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     const [file] = await Promise.all([t.phone ? null : t.page.waitForEvent("download"), t.phone ? null : t.click('.diagram .copy:has-text("Save")')]);
     if (file) { const png = PNG.sync.read(readFileSync(await file.path())); t.check(file.suggestedFilename() === "diagram.png" && png.width > 800, `Save gives a sharp picture, not ${png.width} px`); }
     // Large: all of it at first, then nearer, and Esc closes it.
-    await t.click(".drawn"); await t.snap("large"); const size = () => t.page.locator(".area img").evaluate((x) => x.getBoundingClientRect().width), percent = () => t.page.locator(".big small").textContent(), first = await size(), all = await percent();
+    await t.click(".drawn"); await t.snap("large"); const size = () => t.page.locator(".area img").evaluate((x) => x.getBoundingClientRect().width), percent = () => t.page.locator(".big small.nearer").textContent(), first = await size(), all = await percent();
     await t.click('.big [aria-label="Larger"]'); await t.click('.big [aria-label="Larger"]'); await t.click('.big [aria-label="Larger"]'); t.check(await size() > first * 1.8, "Larger makes it larger"); await t.snap("nearer");
     if (!t.phone) {
       const area = t.page.locator(".big .area"), at = () => area.evaluate((x) => [x.scrollLeft, x.scrollTop, x.clientWidth]), box = (await area.boundingBox())!, [x, y] = [box.x + box.width / 2, box.y + box.height / 2], [left, top, wide] = await at();
@@ -1791,7 +1902,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.snapshot[ID.plan] = { pending: [data.plan] }; t.fx.on.set(`GET /api/sessions/${ID.plan}/pending`, { pending: [data.plan] });
     await t.go(session(ID.plan)); await drawn("#foot"); await t.snap("in-session"); t.check(!(await t.page.locator("#foot .ask").innerText()).includes("flowchart"), "a plan shows no diagram text");
     await t.go("#/"); await t.settle(800); await t.page.locator(`${row(ID.plan)} button:text-is("Review")`).click(); await drawn("#dialog"); await t.snap("in-window");
-    await t.click("#dialog .drawn"); await t.settle(300); await t.snap("large"); await t.click('.big button:has-text("Back"), .big [aria-label="Back"]'); await drawn("#dialog"); t.check(await t.page.locator('#dialog button:text-is("Allow once")').count() === 1, "Back goes to the plan");
+    await t.click("#dialog .drawn"); await t.settle(300); await t.snap("large"); await t.key("Escape"); await drawn("#dialog"); t.check(await t.page.locator('#dialog button:text-is("Allow once")').count() === 1, "Esc goes back to the plan");
   },
   /** The other kinds of diagram, and one with colours of its own. */
   async diagramKinds(t) {

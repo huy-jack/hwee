@@ -5,7 +5,7 @@ import { fileName, store } from "./lib.ts";
 import type { Log } from "./log.ts";
 import type { Remark } from "./remarks.tsx";
 import type { Speaking } from "./speak.tsx";
-import type { Cleared, Halted, Health, Item, Meter, Moves, Pending, Platform, Pr, Profile, Results, Session, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
+import type { Cleared, Gallery, Halted, Health, Item, Meter, Moves, Pending, Platform, Pr, Profile, Results, Session, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
 
 /** A file you added to a message. `data` is a photo inside the message, `path` is a file that was sent before it. */
 export type Attached = { id: number; name: string; busy: boolean; photo: boolean; data?: string; thumb?: string; path?: string };
@@ -25,6 +25,7 @@ export type View = {
   prs: Pr[] | null;
   /** The ticket it works on. Undefined: not asked yet. Null: the server did not say. */ ticket: TicketLook | null | undefined;
   /** What it made. Undefined: not asked yet. Null: the server did not say. */ results: Results | null | undefined;
+  /** Its pictures, videos and sound. Undefined: not asked yet. Null: the server did not say. */ gallery: Gallery | null | undefined;
   /** Comments on changed lines that are not sent yet. */ remarks: Remark[];
  
   /** The message that you change now: its uuid, or empty. */ edit: string; /** The session service can do that. An older one goes on through an update. */ edits: boolean;
@@ -43,6 +44,7 @@ export type State = {
   /** The box for a new session. It stays while you look at a session, with its text and files. */ home: { id: number; key: string; profile: Profile; start: StartWith; known: string[] } | null; homeVisit: number; homeOpen: boolean; /** On a phone: a button to hold in the place of an empty message box. */ talks: boolean;
   /** The settings page. `key` is "" on the list of its sections, which only a phone shows alone. */ setPage: { key: string; profile: Profile } | null;
   dialog: Shown | null; /** Beside the conversation. `kind` "side" is the narrow right sidebar. `back`: this view came from there and goes back there; its value is the row that opened it. `still`: it came by itself, so nothing slides. */ review: (Shown & { kind: string; back?: string; still?: boolean }) | null;
+  /** A picture, large, on top of everything. */ viewer: Shown | null;
   toast: { text: string; shown: boolean };
   /** The answer whose summary you hear now. */ speaking: Speaking | null;
   /** By profile. Undefined: not asked yet. */ saved: Partial<Record<Profile, string[]>>;
@@ -56,7 +58,7 @@ try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
   profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], cleared: {}, moves: {}, carries: false, tells: [], listErrors: [], listLoaded: false,
   settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", updates: "tell" },
-  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, toast: { text: "", shown: false }, speaking: null, saved: {}, installed: true, health: null, update: null, measures: true, limits: true,
+  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, viewer: null, toast: { text: "", shown: false }, speaking: null, saved: {}, installed: true, health: null, update: null, measures: true, limits: true,
 };
 const listeners = new Set<() => void>();
 export const get = () => state;

@@ -1,10 +1,11 @@
+import { stepBack } from "./ask.tsx";
 import { connect } from "./live.ts";
 import { refreshList } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { canEnd, endSession } from "./actions.tsx";
 import { cancelEdit } from "./edit.tsx";
 import { isFocused, isListHidden, leaveReview, showList, toggleFocus } from "./layout.tsx";
-import { $, command, dialog, isFocusKey, isLogin } from "./lib.ts";
+import { $, command, isCovered, isFocusKey, isLogin } from "./lib.ts";
 import { answerOrReply, closeReply } from "./list.tsx";
 import { turnPage } from "./motion.ts";
 import { togglePalette } from "./palette.tsx";
@@ -30,7 +31,7 @@ addEventListener("keyup", talkUp, true);
 /** Before every other key handler, because Enter in an empty prompt box opens the chosen session. */
 addEventListener("keydown", (e) => {
   const at = document.activeElement ?? document.body, { view, setPage, reply, picked, sessions } = get(), search = at.id === "search";
-  if (e.isComposing || e.metaKey || dialog().open || isLogin() || inBrowser()) return;
+  if (e.isComposing || e.metaKey || isCovered() || isLogin() || inBrowser()) return;
   const done = () => { e.preventDefault(); e.stopImmediatePropagation(); };
   if (e.key === "?" && !e.ctrlKey && !e.altKey && empty(at) && canShowKeys()) { done(); return keysPanel(); }
   if (e.shiftKey) return;
@@ -45,7 +46,7 @@ addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.ctrlKey) {
     if ([boxes.session, boxes.reply, boxes.home].some((box) => box?.hush())) return done();
     if ($(".menu:not([hidden])") || search || at.closest(".remark")) return;
-    if (hushSpeech()) return done();
+    if (hushSpeech() || stepBack()) return done();
     if (reply) { done(); closeReply(); }
     else if (view?.edit && !(get().review && get().review!.kind !== "side")) { done(); cancelEdit(); }
     else if (get().review && get().review!.kind !== "side") { done(); leaveReview(); } // the narrow sidebar is a part of the page, so Esc does not stop at it
@@ -85,16 +86,16 @@ addEventListener("keydown", (e) => {
 }, true);
 addEventListener("keydown", (e) => {
   if (e.isComposing || isLogin() || inBrowser()) return;
-  if (isFocusKey(e) && get().view && !dialog().open) { e.preventDefault(); if (!e.repeat) toggleFocus(); return; }
+  if (isFocusKey(e) && get().view && !isCovered()) { e.preventDefault(); if (!e.repeat) toggleFocus(); return; }
   // The same key as in VS Code, on a Mac too. In the terminal itself its frame hears it.
-  if (e.code === "Backquote" && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && get().view?.session && !dialog().open) { e.preventDefault(); if (!e.repeat) toggleTerminal(); return; }
+  if (e.code === "Backquote" && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && get().view?.session && !isCovered()) { e.preventDefault(); if (!e.repeat) toggleTerminal(); return; }
   if (!command(e)) return;
   const key = e.key.toLowerCase(), at = document.activeElement ?? document.body, { view, setPage, reply } = get();
   if (key === "k") { e.preventDefault(); togglePalette(); }
-  else if (key === "b" && get().view && !dialog().open) { e.preventDefault(); showList(isListHidden()); }
-  else if (key === "." && get().view?.session && !dialog().open) { e.preventDefault(); if (!e.repeat) toggleSide(); }
+  else if (key === "b" && get().view && !isCovered()) { e.preventDefault(); showList(isListHidden()); }
+  else if (key === "." && get().view?.session && !isCovered()) { e.preventDefault(); if (!e.repeat) toggleSide(); }
   else if ((key === "enter" || key === "backspace") && !e.repeat && !setPage && !reply && !(view && at.closest("#list"))) {
-    const box = dialog().open ? null : view ? boxes.session : boxes.home;
+    const box = isCovered() ? null : view ? boxes.session : boxes.home;
     const typed = (box && !box.isEmpty()) || (box?.text !== at && at.matches("textarea, select, input:not([type=radio], [type=checkbox])"));
     if (!typed && answerByKey(key === "enter")) { e.preventDefault(); e.stopImmediatePropagation(); }
   }
@@ -104,7 +105,7 @@ addEventListener("focusin", (e) => { const id = (e.target as Element).closest?.<
 addEventListener("mousedown", keepCursor);
 
 /* ---------- files pasted or dropped anywhere on the page go to the message box on the screen ---------- */
-const attachTo = () => (isLogin() || dialog().open || get().setPage ? null : get().view ? boxes.session : boxes.reply ?? boxes.home);
+const attachTo = () => (isLogin() || isCovered() || get().setPage ? null : get().view ? boxes.session : boxes.reply ?? boxes.home);
 function receive(e: Event, data: DataTransfer) {
   const box = attachTo();
   if (box) box.take([...data.files]); else toast("There is no message box here for files.");
@@ -123,9 +124,9 @@ addEventListener("drop", (e) => { mark(false); if (dragged(e)) receive(e, e.data
 /** On a phone both message boxes are one line, until you tap them. They close after the tap is done, or the thing under the finger moves away. Your message is gone by then, so "Send" closes the box too. */
 addEventListener("pointerup", (e) => {
   // Asked now: a button such as the microphone changes its icon at once, and an icon that is gone is in no box.
-  const at = e.target as Element, over = at.closest?.("#dialog, #toast"), sends = at.closest?.("#foot .send"), foot = at.closest?.("#foot"), compose = at.closest?.("#compose");
+  const at = e.target as Element, over = at.closest?.("#dialog, #viewer, #toast"), sends = at.closest?.("#foot .send"), foot = at.closest?.("#foot"), compose = at.closest?.("#compose");
   setTimeout(() => {
-    if (dialog().open || over) return;
+    if (isCovered() || over) return;
     if (sends || !foot) boxes.session?.shrink?.();
     if (!compose && boxes.home?.isEmpty() && get().homeOpen) set({ homeOpen: false });
   }, 200);

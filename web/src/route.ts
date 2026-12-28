@@ -4,7 +4,7 @@ import { boxes } from "./boxes.ts";
 import { filesOf, loadFiles } from "./kept.ts";
 import { closeReview, placePage } from "./layout.tsx";
 import { arrived } from "./motion.ts";
-import { dialog, fine, isLogin, shortPath, store } from "./lib.ts";
+import { dialog, fine, isCovered, isLogin, shortPath, store, viewer } from "./lib.ts";
 import { serverPanel } from "./server.tsx";
 import { get, hideToast, isProfile, markSeen, newKey, set, setNow, startWith } from "./state.ts";
 import type { Profile } from "./types.ts";
@@ -12,7 +12,7 @@ import type { Profile } from "./types.ts";
 /** Where "Close" of the settings goes. */
 export let lastPage = "#/";
 function closeView() {
-  dialog().close(); closeReview(); disconnect();
+  viewer().close(); dialog().close(); closeReview(); disconnect();
   return { dialog: null, view: null };
 }
 /** An invite link, or the code for a device of your own. There is no login, so nothing is asked from the server. The secret leaves the address at once: it must not stay in the history. */
@@ -53,7 +53,7 @@ function openHome() {
   return { home: { id: newKey(), key, profile, start, known: [...new Set([start.folder, ...knownFolders(profile)].filter(Boolean))] }, homeOpen: Boolean(store.get(`draft:new:${profile}`, "") || filesOf(`draft:new:${profile}`).length), homeVisit: homeVisit + 1 };
 }
 /** Not on a phone: there it would open the keyboard. */
-export function focusHome() { if (!get().view && fine() && !dialog().open) boxes.home?.text.focus({ preventScroll: true }); }
+export function focusHome() { if (!get().view && fine() && !isCovered()) boxes.home?.text.focus({ preventScroll: true }); }
 
 /* ---------- the chosen row, moved with the arrow keys as in the terminal ---------- */
 export const pickables = () => [...document.querySelectorAll<HTMLElement>("#list [data-id]")];

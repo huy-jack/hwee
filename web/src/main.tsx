@@ -18,6 +18,7 @@ import { SessionView } from "./session.tsx";
 import { SettingsPage } from "./settings.tsx";
 import { get, isProfile, nameOf, set, setNow, toast, useApp } from "./state.ts";
 import { Dialog, panel, Soft, useMedia } from "./ui.tsx";
+import { Viewer } from "./viewer.tsx";
 import "what-input"; // says on the root element if you use the mouse, a finger or the keys, so `public/app.css` marks the focus only for the keys
 import "./keys.ts";
 
@@ -27,7 +28,7 @@ function App() {
   // The server chose another profile: this device is new, or the profile was removed on another one.
   useEffect(() => { const { home, view, setPage } = get(); if (home && home.profile !== profile && !view && !setPage) route(); }, [profile]);
   useEffect(() => { document.title = waiting ? `(${waiting}) Hwee` : "Hwee"; }, [waiting]);
-  return <><Side /><main id="main"><Main /></main><Review /><Dialog /><Toast /></>;
+  return <><Side /><main id="main"><Main /></main><Review /><Dialog /><Viewer /><Toast /></>;
 }
 function Main() {
   const login = useApp((s) => s.login), invite = useApp((s) => s.invite), own = useApp((s) => s.own), setup = useApp((s) => s.setup), setPage = useApp((s) => s.setPage), view = useApp((s) => s.view?.key);

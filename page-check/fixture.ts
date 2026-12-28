@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
+import type { Gallery, Piece } from "../src/gallery.ts";
 import { findMedia, sendMedia } from "../src/media.ts";
 import type { Stops } from "../src/live.ts";
 import type { Moves } from "../src/moved.ts";
@@ -56,6 +57,9 @@ export class Fixture {
   snapshot: Record<string, object> = {};
   /** What a session made. Most made nothing. */
   results: Record<string, object> = {};
+  /** Its pictures, videos and sound. Most have none. */
+  galleries: Record<string, object> = {};
+  /** What you deleted. */ batches: any[] = []; /** Why a picture stays, by its id. */ locks: Record<string, string> = {}; media: any = null; #reads = 0;
   /** The ticket of a session, the ones to choose from, and what Claude is connected to in each profile. */
   tickets: Record<string, TicketLook> = {}; named = data.named; links: Record<string, Link[]> = {};
   /** Answers for one address, for example "POST /api/sessions". They win over the normal ones. */
@@ -210,7 +214,12 @@ export class Fixture {
       case "GET /api/media/info": { const path = q.get("path")!; return { path: `/home/me/dev/shop/${path}`, type: path.endsWith(".wav") ? "audio/wav" : "video/webm", size: 1_234_567, changed: data.NOW - 60 * 60_000 }; }
       case "POST /api/speak/words": return { lines: body.lang === "vi" ? ["Tôi đã sửa tổng tiền.", "Còn một bài kiểm thử thất bại."] : ["The total is right now.", "One test still fails."] };
       case "POST /api/speak/sound": return new Int16Array(44_100 * 30); // silence, longer than a test looks at it
-      case "GET /api/image": return data.PNG;
+      case "GET /api/trash": return { batches: this.batches };
+      case "POST /api/trash/empty": this.batches = []; return { batches: [] };
+      case "POST /api/trash/restore": { const b = this.batches.find((x) => x.id === body.batch); this.batches = this.batches.filter((x) => x !== b); for (const g of Object.values(this.galleries) as Gallery[]) for (const p of g.groups.flatMap((x) => x.pieces)) if (p.deleted?.batch === body.batch) Object.assign(p, p.deleted, { deleted: null, show: "file", file: { size: 184_000, changed: data.NOW } }); return { done: b.files.map((f: any) => f.path), kept: [] }; }
+      case "GET /api/allmedia": { if (q.has("fresh")) this.#reads = 0; const looks = this.#reads++ < 2 ? { done: this.#reads * 60, of: 189 } : null; return looks ? { ...data.allMedia, looks, ...(this.media ?? { at: 0, talks: [] }) } : (this.media ??= structuredClone(data.allMedia)); }
+      case "POST /api/allmedia/clean": { const gone = this.media.talks.filter((t: any) => body.talks.some((x: any) => x.id === t.id)); this.media = { ...this.media, talks: this.media.talks.filter((t: any) => !gone.includes(t)) }; this.batches = [...this.batches, { id: "b9", at: data.NOW, title: gone[0].title, files: Array.from({ length: 214 }, (_, i) => ({ path: `/x/${i}.png`, size: 700_000, changed: 1 })) }]; return { batches: ["b9"], files: 214, bytes: 149_800_000, kept: [{ name: "logo.png", why: "It is in Git." }] }; }
+      case "GET /api/image": return data.pictureOf(q.get("path")!);
       case "GET /api/image/info": return { path: "/home/me/dev/shop/shots/new-page.png", size: 1_234_567, changed: data.NOW - 60 * 60_000, names: ["a.png", "new-page.png", "z.png"] };
       case "GET /api/diff": return { text: data.diff, cut: q.get("path") === "src/total.ts" };
       case "GET /api/pr/files": return { files: data.prFiles };
@@ -218,9 +227,15 @@ export class Fixture {
       case "GET /api/push": return { key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" };
     }
     const m = what.match(/^(GET|POST) \/api\/sessions\/[^/]+\/(\w+)$/);
-    if (m?.[1] === "GET" && (m[2] === "shot" || m[2] === "photo")) return data.PNG;
+    if (m?.[1] === "GET" && (m[2] === "shot" || m[2] === "photo")) return m[2] === "shot" ? data.pictureOf(`${q.get("key")}-${({ "77-0": "800x600", "9006-0": "390x844" } as Record<string, string>)[q.get("key")!] ?? "1280x800"}.png`) : data.PNG;
     if (m?.[1] === "GET" && m[2] === "output") { const out = data.outputs[q.get("work")!]; if (!out) throw Object.assign(new Error("The output is no longer there. The computer deletes temporary files after some time."), { status: 404 }); return out; }
-    if (m?.[1] === "GET") return { ticket: this.#ticket(what.split("/")[3], q.has("peek")), tickets: this.named, results: this.results[what.split("/")[3]] ?? { done: [], shots: [], links: [], files: [], media: [] }, pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: this.#pulls(what.split("/")[3]), search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
+    if (m?.[1] === "POST" && m[2] === "clean") {
+      const all = (this.galleries[what.split("/")[3]] as Gallery).groups.flatMap((g) => g.pieces), go = body.pieces.flatMap((w: any) => all.filter((p) => p.id === w.id && !this.locks[p.id])), files = go.map((p: Piece) => ({ path: p.path, ...p.file! }));
+      for (const p of go) Object.assign(p, { file: null, show: p.copy ? "copy" : "none", deleted: { batch: "b1", until: data.NOW + 7 * 86_400_000 } });
+      if (files.length) this.batches = [{ id: "b1", at: data.NOW, title: "Two pull requests", files }, ...this.batches];
+      return { batch: files.length ? "b1" : null, files: files.length, bytes: files.length * 184_000, kept: body.pieces.filter((w: any) => this.locks[w.id]).map((w: any) => ({ name: all.find((p) => p.id === w.id)!.name, why: this.locks[w.id] })) };
+    }
+    if (m?.[1] === "GET") return { locks: { locks: this.locks }, ticket: this.#ticket(what.split("/")[3], q.has("peek")), tickets: this.named, gallery: this.galleries[what.split("/")[3]] ?? { groups: [], named: {} }, results: this.results[what.split("/")[3]] ?? { done: [], shots: [], links: [], files: [], media: [] }, pending: { pending: [data.bash] }, context: data.context, mcp: { servers: data.mcp }, changes: { folders: data.folders() }, prs: this.#pulls(what.split("/")[3]), search: { matches: data.matches }, prompts: { prompts: ["Make the total right.", "Look at these files", "A long prompt ".repeat(12)] } }[m[2]];
     if (m && (m[2] === "ticketstatus" || m[2] === "ticketcomment")) {
       const look = this.tickets[what.split("/")[3]], t = look.ticket!, to = t.statuses.find((s) => s.id === body.status);
       return (this.tickets[what.split("/")[3]] = { ...look, at: data.NOW, ticket: to ? { ...t, statusId: to.id, status: { name: to.name, group: to.group } } : { ...t, talk: [...t.talk, { id: `c${t.talk.length + 1}`, who: "dev-one", at: data.NOW, text: body.text }] } });

@@ -19,6 +19,10 @@ export const store = {
 
 export const $ = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNode = document) => root.querySelector<T>(s);
 export const dialog = () => $<HTMLDialogElement>("#dialog")!;
+/** The large view of a picture. It lies on top of everything, also on a window. */
+export const viewer = () => $<HTMLDialogElement>("#viewer")!;
+/** A window is open, so keys, files and focus are not for the page below it. */
+export const isCovered = () => dialog().open || viewer().open;
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export const shortPath = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, "~").replace("/.claude/worktrees/", " › ");
 export const fileName = (p: string) => p.split("/").pop()!;
@@ -30,6 +34,7 @@ export const ago = (t: number) => {
 export const short = (n: number) => { const [by, unit] = n < 1000 ? [1, ""] : n < 999_500 ? [1e3, "K"] : n < 999_500_000 ? [1e6, "M"] : [1e9, "B"], x = n / by; return `${unit !== "" && unit !== "K" && x < 99.95 ? x.toFixed(1) : Math.round(x)}${unit}`; };
 /** "changed 3h ago", but "changed now". */
 export const changedAgo = (t: number) => `changed ${ago(t)}${ago(t) === "now" ? "" : " ago"}`;
+export const sizeText = (n: number) => (n < 1_000_000 ? `${Math.max(1, Math.round(n / 1000))} KB` : n < 1_000_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${(n / 1_000_000_000).toFixed(1)} GB`);
 export const joined = (...parts: (string | number | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
 export const toolName = (name: string) => name.replace(/^mcp__/, "").replaceAll("__", " ");
 export const modelName = (id = "") => id.replace(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d).*$/, (_, n: string, a: string, b?: string) => `${n[0].toUpperCase()}${n.slice(1)} ${a}${b ? `.${b}` : ""}`);

@@ -1,5 +1,6 @@
 /** Made-up data for the page tests. It covers every kind of row, message and panel. No real name, path or secret. */
 import { PNG as Picture } from "pngjs";
+import type { Gallery, Group, Piece } from "../src/gallery.ts";
 import type { Link, Named, Ticket, TicketLook } from "../src/tickets.ts";
 import type { Item } from "../src/transcript.ts";
 import type { FolderLook } from "../src/folders.ts";
@@ -91,11 +92,63 @@ export const todos = [{ id: "1", title: "Read the code", status: "completed" }, 
 /** What a session made, for the right sidebar. */
 export const results = {
   done: [{ id: "d1", kind: "command", title: "npm test", state: "good", note: "", at: NOW - 2 * MIN }, { id: "d2", kind: "agent", title: "Look for the cause of the wrong total in the basket", state: "good", note: "", at: NOW - 9 * MIN }, { id: "d3", kind: "command", title: "npm run lint", state: "bad", note: "exit code 1", at: NOW - 25 * MIN }, { id: "d4", kind: "command", title: "npm run dev", state: "end", note: "stopped", at: NOW - 3 * HOUR }, { id: "d5", kind: "workflow", title: "Review", state: "good", note: "", at: NOW - 4 * HOUR }, { id: "d6", kind: "command", title: "npm ci", state: "good", note: "", at: NOW - 5 * HOUR }],
-  shots: Array.from({ length: 4 }, (_, i) => ({ key: `${900 - i * 100}-0`, at: NOW - (i + 1) * 8 * MIN })),
+  shots: [],
   links: [{ url: "https://example.com/guide/checkout", text: "The guide", at: NOW - 6 * MIN }, { url: "https://www.example.com/a-long-address/that/does-not-fit/on-one-line-of-the-list?with=words", text: "", at: NOW - HOUR }],
   files: [{ path: `${REPO}/docs/plan.md`, at: NOW - HOUR }],
-  media: [{ path: `${REPO}/out/demo.webm`, at: NOW - 5 * MIN, sound: false }, { path: `${REPO}/out/voice.wav`, at: NOW - 12 * MIN, sound: true }],
+  media: [],
 };
+/** A page as a picture, with the size that its name says: "home-1280x800.png". */
+const pages = new Map<string, Buffer>();
+export function pictureOf(path: string): Buffer {
+  const m = path.match(/(\d+)x(\d+)[^/]*$/);
+  if (!m) return PNG;
+  const [w, h] = [+m[1], +m[2]], hue = [...path].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7), key = `${w} ${h} ${hue}`, was = pages.get(key);
+  if (was) return was;
+  const p = new Picture({ width: w, height: h }), main = [60 + hue % 150, 80 + (hue * 7) % 120, 120 + (hue * 3) % 110], bar = Math.round(Math.min(64, h / 8)), row = Math.max(24, Math.round(w / 16));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const line = Math.floor((y - bar) / row), inText = y > bar && x > w * .06 && x < w * (.4 + ((line * 37 + hue) % 50) / 100) && (y - bar) % row > row * .3 && (y - bar) % row < row * .62;
+    p.data.set([...(y < bar || (line % 6 === 1 && x > w * .06 && x < w * .3 && y > bar) ? main : inText ? [196, 200, 208] : [250, 250, 252]), 255], (y * w + x) * 4);
+  }
+  const png = Picture.sync.write(p); pages.set(key, png); return png;
+}
+/** One picture, video or sound of a conversation, as the server says it. */
+export const piece = (path: string, more: Partial<Piece> = {}): Piece => { const m = path.match(/(\d+)x(\d+)[^/]*$/), full = path.startsWith("/") ? path : `${REPO}/${path}`, kind = /\.(wav|mp3)$/.test(path) ? "sound" : /\.(webm|mp4)$/.test(path) ? "video" : "image";
+  return { id: `p${path.replaceAll(/[^\w]/g, "-")}`, kind, name: path.split("/").pop()!, path: full, file: { size: 184_000, changed: NOW - 5 * MIN }, copy: "", show: "file", width: m ? +m[1] : 0, height: m ? +m[2] : 0, at: NOW - 5 * MIN, forYou: true, later: false, older: false, yours: false, choices: [], deleted: null, ...more }; };
+/** Groups, and which text names what: "<uuid>" to the names in it. A name finds the piece whose path ends with it. */
+export function galleryOf(groups: Group[], texts: Record<string, string[]>): Gallery {
+  const named: Gallery["named"] = {};
+  for (const [uuid, names] of Object.entries(texts)) named[uuid] = names.map((as) => { const g = groups.find((g) => g.pieces.some((p) => p.path.endsWith(as)))!; return { as, group: g.id, id: g.pieces.find((p) => p.path.endsWith(as))!.id, set: true }; });
+  return { groups: [...groups].sort((a, b) => b.id - a.id), named };
+}
+const PAGES = ["home", "cart", "pay", "login", "search", "help", "about", "terms", "orders", "address", "invoice", "refund", "coupon", "gift", "wish", "stock", "store", "news", "jobs", "press"];
+/** A conversation with pictures of every shape and number. */
+export const pictures = (() => {
+  const g = (id: number, text: string, minutes: number, pieces: Piece[]): Group => ({ id, text, at: NOW - minutes * MIN, pieces: pieces.map((p) => ({ ...p, at: NOW - minutes * MIN })) }), out = (name: string) => `out/${name}`;
+  const nine = PAGES.slice(0, 9).map((n) => piece(out(`${n}-1280x800.png`))), twenty = PAGES.map((n) => piece(out(`phone-${n}-390x844.png`))), check = (n: number, w: number, h: number): Piece => piece(`check-${n}-${w}x${h}.png`, { id: `c${n}`, name: "Browser screenshot", path: "", file: null, copy: `${9000 + n}-0`, show: "copy", width: w, height: h, forYou: false });
+  const groups = [
+    g(1, "Is the banner fine?", 200, [piece(out("banner-1600x300.png"))]),
+    g(2, "Take pictures of all pages on the phone", 90, twenty),
+    g(3, "Now the same on the computer, and list what is wrong", 60, [...nine, ...[1, 2, 3].map((n) => check(n, 1280, 800))]),
+    g(4, "Show me the new checkout page, on a computer and on a phone, and make a short video of the whole way from the cart to the end", 5, [
+      piece(out("checkout-1280x800.png"), { name: "The checkout page on a computer" }), piece(out("checkout-390x844.png"), { name: "The same page on a phone" }), piece(out("whole-page-1280x5200.png"), { name: "All of the page" }),
+      piece("out/demo.webm", { name: "The way from the cart to the end" }), piece("out/voice.wav", { name: "The new sound" }), piece(out("old-800x600.png"), { file: null, copy: "77-0", show: "copy" }), piece(out("lost-800x600.png"), { file: null, show: "none" }),
+      piece("logo.png", { file: null, show: "none", choices: [`${REPO}/site/images/logo.png`, `${REPO}/packages/a-long-name-of-a-package/images/logo.png`] }), ...[4, 5].map((n) => check(n, 1280, 800)), check(6, 390, 844)]),
+  ];
+  const p = (name: string) => `${REPO}/out/${name}`, items = [
+    { kind: "user", uuid: "u1", text: "Is the banner fine?" }, { kind: "text", uuid: "x1", text: `Yes. It is one line high.\n\n![The banner](${p("banner-1600x300.png")})` },
+    { kind: "user", uuid: "u2", text: "Take pictures of all pages on the phone" }, { kind: "text", uuid: "x2", text: `All 20 pages work on the phone.\n\n${twenty.map((x) => `![${x.name}](${x.path})`).join("\n\n")}\n\nNothing is cut off.` },
+    { kind: "user", uuid: "u3", text: "Now the same on the computer, and list what is wrong" }, { kind: "text", uuid: "x3", text: `Two things are wrong.\n\n| Page | File | Result |\n|---|---|---|\n${nine.map((x, i) => `| ${PAGES[i]} | \`out/${x.name}\` | ${i % 4 ? "fine" : "the menu is too low"} |`).join("\n")}\n\nI can repair both.` },
+    { kind: "user", uuid: "u4", text: groups[3].text }, { kind: "tool", id: "t1", name: "Read", summary: p("checkout-1280x800.png"), detail: "out/checkout-1280x800.png" },
+    { kind: "text", uuid: "x4", text: `The checkout page is ready.\n\n![The checkout page on a computer](${p("checkout-1280x800.png")})\n![The same page on a phone](${p("checkout-390x844.png")})\n![All of the page](${p("whole-page-1280x5200.png")})\n\nThe video is [the whole way](out/demo.webm), and the sound is in \`out/voice.wav\`.\n\nThe page before was \`out/old-800x600.png\`. I also used \`logo.png\` and ![The first try](${p("lost-800x600.png")}).\n\nShall I merge it?` },
+  ];
+  return { items, gallery: galleryOf(groups, { x1: [p("banner-1600x300.png")], x2: twenty.map((x) => x.path), x3: nine.map((x) => `out/${x.name}`), x4: [p("checkout-1280x800.png"), p("checkout-390x844.png"), p("whole-page-1280x5200.png"), "out/demo.webm", "out/voice.wav", "out/old-800x600.png", "logo.png", p("lost-800x600.png")] }) };
+})();
+/** What all sessions together left on the disk. */
+export const allMedia = (() => {
+  const sum = (files: number, mb: number) => ({ files, bytes: mb * 1_000_000 }), titles = ["Two pull requests", "A long title of a session that made a great number of screenshots of every page", ...PAGES.map((p) => `Check the ${p} page`)];
+  return { looks: null, problem: "", stamp: "s1", at: NOW, total: sum(4704, 2800), checks: [sum(2350, 1400), sum(1820, 1100), sum(1410, 900)],
+    talks: titles.map((title, i) => ({ profile: "acme", id: id(700 + i), title, at: NOW - i * DAY, checks: [sum(300 - i * 9, 210 - i * 9), sum(260 - i * 9, 200 - i * 9), i < 3 ? sum(0, 0) : sum(200 - i * 9, 190 - i * 9)], forYou: sum(i % 3 * 4, i) })) };
+})();
 export const outputs: Record<string, object> = {
   d1: { title: "npm test", kind: "command", text: `${"ok a test\n".repeat(80)}\n12 tests, all pass\n`, cut: true, markdown: false },
   d2: { title: "Look for the cause", kind: "agent", text: "## Found it\n\nThe price of the **second** row is added twice. See `src/total.ts`.", cut: false, markdown: true },

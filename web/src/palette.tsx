@@ -7,7 +7,7 @@ import { changesPanel } from "./changes.tsx";
 import { docsPanel } from "./files.tsx";
 import { Icon } from "./icons.tsx";
 import { isFocused, isListHidden, showList, toggleFocus } from "./layout.tsx";
-import { $, dialog, slim } from "./lib.ts";
+import { $, dialog, slim, viewer } from "./lib.ts";
 import { Dot, dotOf } from "./list.tsx";
 import { allPanel, closeThis, contextPanel, copyPanel, mcpPanel, promptsPanel, renameDialog, searchPanel, tasksPanel } from "./panels.tsx";
 import { prsPanel } from "./prs.tsx";
@@ -25,7 +25,7 @@ import { closeDialog, openDialog, Soft } from "./ui.tsx";
 type Entry = { group: string; sign: ReactNode; label: string; note: string; /** More words to find it with. */ more: string; run: () => void };
 export function togglePalette() {
   if (dialog().open && $("#dialog .palette")) return closeDialog();
-  dialog().close(); openDialog(<Palette />);
+  viewer().close(); dialog().close(); openDialog(<Palette />);
   $("#dialog .find input")!.focus();
 }
 const act = (group: string, sign: string, label: string, run: () => void, more = ""): Entry => ({ group, sign: <Icon name={sign} />, label, note: "", more, run });

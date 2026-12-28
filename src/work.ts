@@ -75,9 +75,9 @@ export type Scope = "branch" | "open" | "session";
 export const MAX_FILES = 300;
 const MAX_DIFF = 400_000;
 /** Reading must never hold a lock that a session needs for its commit, and never start a program from the repo's settings. */
-const git = async (cwd: string, args: string[], ok: number[] = []): Promise<string> => {
+export const git = async (cwd: string, args: string[], ok: number[] = []): Promise<string> => {
   try {
-    const { stdout } = await run("git", ["--no-optional-locks", "--literal-pathspecs", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-C", cwd, ...args], { timeout: 20_000, maxBuffer: 64_000_000 });
+    const { stdout } = await run("git", ["--no-optional-locks", "--literal-pathspecs", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-C", cwd, ...args], { timeout: 20_000, maxBuffer: 64_000_000, env: { ...process.env, LC_ALL: "C.UTF-8", LANGUAGE: "" } }); // in English: src/clean.ts reads why it fails
     return stdout;
   } catch (e: any) { if (ok.includes(e.code)) return e.stdout; throw e; }
 };

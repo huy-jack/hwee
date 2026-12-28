@@ -18,6 +18,8 @@ export const DIR = process.env.DASHBOARD_STATE_DIR ?? place(`${HOME}/.config/cla
 const SHARE = place(`${HOME}/.local/share/claude-dashboard`, `${HOME}/.local/share/hwee`);
 /** The files you attach to a message. */
 export const FILES_DIR = process.env.DASHBOARD_FILES_DIR ?? join(SHARE, "files");
+/** Pictures, videos and sound that you deleted here. They can come back for 7 days (src/trash.ts). */
+export const DELETED_DIR = process.env.DASHBOARD_DELETED_DIR ?? join(SHARE, "deleted");
 /** The speech models. */
 export const VOICE_DIR = process.env.DASHBOARD_VOICE_DIR ?? join(SHARE, "voice");
 /** ".ts" in the project, ".js" in the package: Node runs no TypeScript inside node_modules. */

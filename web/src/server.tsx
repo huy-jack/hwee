@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { appOf, hrefOf, losses, lost } from "./actions.tsx";
+import { Asked, isSteady, move, useAsks, type Asks } from "./ask.tsx";
 import { attempt, call, message, refreshList } from "./api.ts";
+import { MediaRow, TrashRow } from "./clean.tsx";
 import { Icon } from "./icons.tsx";
-import { ago, dialog, joined, plural, shortPath } from "./lib.ts";
+import { ago, joined, plural, shortPath } from "./lib.ts";
 import { sawUntil, useApp } from "./state.ts";
 import type { Health, Leftover, Point, Stops, Used, User, Users } from "./types.ts";
 import { closeDialog, ErrorLine, openDialog, panel, Soft, useMedia } from "./ui.tsx";
@@ -48,33 +50,6 @@ function ServerPanel() {
     <Later h={h} />
     <Disk asks={asks} />
   </div>;
-}
-
-/* ---------- a question, in the place of the thing it is about ---------- */
-type Question = { /** Where it shows. */ at: string; text: string; yes: string; no?: string; fn: () => unknown };
-type Asks = { now: Question | null; set: (q: Question | null) => void };
-/** What is under your pointer just moved, so a press is not taken for a moment: it was meant for something else. 500 ms is a slow double click. */
-let moved = 0;
-const move = () => { moved = Date.now(); };
-const isSteady = () => Date.now() - moved >= 500;
-/** The focus goes back to what the question was about, never to a button of the next one. */
-const leave = () => document.querySelector(".server .asked")?.parentElement?.focus({ preventScroll: true });
-function useAsks(): Asks {
-  const [now, put] = useState<Question | null>(null), set = (q: Question | null) => { move(); if (!q) leave(); put(q); };
-  // Esc, or Back on a phone, takes away the question first. The window hears it only after this.
-  useEffect(() => {
-    if (!now) return;
-    const box = dialog(), stop = (e: Event) => { if (e.target === box && document.querySelector(".server .asked") /* what it was about can be gone */) { e.preventDefault(); e.stopImmediatePropagation(); set(null); } };
-    box.addEventListener("cancel", stop, true);
-    return () => box.removeEventListener("cancel", stop, true);
-  }, [now]);
-  return { now, set };
-}
-function Asked({ asks: { now, set }, at }: { asks: Asks; at: string }) {
-  const box = useRef<HTMLDivElement>(null), q = now?.at === at ? now : null;
-  useEffect(() => { if (q) { box.current!.focus({ preventScroll: true }); box.current!.scrollIntoView({ block: "nearest" }); } }, [q]);
-  return q && <div ref={box} className="asked" role="group" aria-label={q.text} tabIndex={-1}><p>{q.text}</p>
-    <div className="actions"><button className="btn" type="button" onClick={() => set(null)}>{q.no ?? "Cancel"}</button><button className="btn primary" type="button" onClick={() => { if (isSteady()) { set(null); q.fn(); } }}>{q.yes}</button></div></div>;
 }
 
 /** In WSL there are two memories, so there it says whose it is. */
@@ -284,6 +259,7 @@ function Disk({ asks }: { asks: Asks }) {
   const empty = async ({ id }: Used) => { setNote({ id, text: "Emptying…" }); try { keep((await call<{ places: Used[] }>("/api/server/clean", { id })).places); setNote({ id, text: "Emptied" }); } catch (e) { setNote({ id, text: message(e), bad: true }); } };
   const ask = (p: Used) => { if (isSteady()) asks.set({ at: p.id, text: `Empty "${p.name}"? ${p.note}. ${p.mb ? `At most ${gb(p.mb)} comes back.` : ""}`, yes: "Empty it", fn: () => void empty(p) }); };
   return <><h4>What fills the disk</h4>
+    <ul className="uses kept"><MediaRow asks={asks} /><TrashRow asks={asks} /></ul>
     {found && <ul className="uses">{found.places.map((p) => <li key={p.id} tabIndex={-1}><div><b>{p.name}</b><small>{p.note}</small>{note?.id === p.id && <small className={note.bad && "error"} role="status">{note.text}</small>}</div><span className="size">{p.mb === null ? "took too long" : gb(p.mb)}</span>{p.clean && asks.now?.at !== p.id ? <button className="mini" type="button" aria-label={`Empty: ${p.name}`} disabled={empties || busy} onClick={() => ask(p)}>Empty</button> : <span className="mini none" />}<Asked asks={asks} at={p.id} /></li>)}</ul>}
     <div className="line"><button className="btn" type="button" disabled={busy || empties} onClick={() => void measure()}>{busy ? "Measuring, up to 2 minutes…" : found ? "Measure again" : "Measure the big folders"}</button>{found && <small>{`Measured ${ago(found.at)}${ago(found.at) === "now" ? "" : " ago"}`}</small>}</div></>;
 }

@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { boxes } from "./boxes.ts";
-import { $, fine, FOCUS_KEY, KEY, MAC } from "./lib.ts";
+import { $, fine, FOCUS_KEY, KEY, MAC, viewer } from "./lib.ts";
 import { get, toast } from "./state.ts";
 import { talkKeyName, talkSends } from "./talk.ts";
 import { panel, Soft } from "./ui.tsx";
@@ -52,6 +52,7 @@ function showMore(card: HTMLElement): boolean {
 /** Presses Allow or Deny of the first request on the screen. Gives false when there is none, so the key keeps its own work. */
 export function answerByKey(allow: boolean): boolean {
   const { view, picked, sessions } = get(), open = $<HTMLDialogElement>("#dialog")!.open;
+  if (viewer().open) return false;
   const card = open ? $("#dialog [data-request]") : view ? $("#foot [data-request]") : sessions.find((s) => s.id === picked)?.ask ? document.getElementById(`s-${picked}`) : null;
   if (!card) return false;
   if (Date.now() - moved < 700) return true;

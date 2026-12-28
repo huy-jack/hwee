@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.DASHBOARD_STATE_DIR = mkdtempSync(join(tmpdir(), "dashboard-test-"));
+process.env.DASHBOARD_DELETED_DIR = join(process.env.DASHBOARD_STATE_DIR, "deleted");
 // Two profiles, one with a rule for its folders. Many tests need more than one.
 writeFileSync(join(process.env.DASHBOARD_STATE_DIR, "profiles.json"), JSON.stringify({ profiles: [
   { id: "acme", name: "Acme", dir: "~/.claude-acme", folders: ["~/dev/acme"], colour: "pink" }, { id: "private", name: "Private", dir: null, colour: "teal" }] }));

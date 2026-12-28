@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, symlinkSync, truncateSync, writ
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { linksIn, plainText, readOutput, readResults, readShot } from "../src/results.ts";
+import { linksIn, plainText, readOutput, readResults } from "../src/results.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "results-")), tasks = join(dir, "00000000-0000-4000-8000-000000000001", "tasks");
 mkdirSync(tasks, { recursive: true });
@@ -20,7 +20,6 @@ const words = (id: string, status: string, summary: string, more = "", path = ou
 const mark = { origin: { kind: "task-notification" } };
 const told = (text: string) => ({ type: "user", ...mark, message: { content: text } });
 const meanwhile = (text: string) => ({ type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: text, ...mark } });
-const image = (data: string, type = "image/png") => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "x", content: [{ type: "text", text: "ok" }, { type: "image", source: { type: "base64", media_type: type, data } }] }] } });
 
 test("finished work: from both kinds of notice, the last one counts, the newest first", async () => {
   const path = start(told(words("b1", "completed", 'Background command "Run the "fast" tests" completed (exit code 0)')), meanwhile(words("b2", "failed", 'Background command "Build" failed with exit code 2')), told(words("a1", "completed", 'Agent "Look" is waiting on its own background work')),
@@ -65,14 +64,6 @@ test("output: the report of a subagent, from its message or from the notice", as
   assert.equal((await readResults(path)).done.find((d) => d.id === "a2")!.state, "good");
 });
 
-test("screenshots: each picture once, also after Vietnamese text, and only real kinds of images", async () => {
-  const one = Buffer.from("picture one").toString("base64"), two = Buffer.from("picture two").toString("base64");
-  const path = start(says("Xin chào, tôi đã sửa xong."), image(one), image(two, "image/svg+xml"), image(two, "image/webp"), { ...image(two), isSidechain: true }, image(one), { type: "user", message: { content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "eW91cnM=" } }] } });
-  const { shots } = await readResults(path);
-  assert.equal(shots.length, 2);
-  assert.deepEqual(await Promise.all(shots.map(async (s) => { const x = (await readShot(path, s.key))!; return [x.type, x.data.toString()]; })), [["image/png", "picture one"], ["image/webp", "picture two"]]);
-  for (const key of ["0-0", "", "1", `${shots[0].key}0`]) assert.equal(await readShot(path, key), null);
-});
 
 test("links: from the text of Claude, with their names, and not from code", () => {
   assert.deepEqual(linksIn("See [the **docs**](https://example.com/a) and https://example.com/b. (https://example.com/c), https://example.com/a!\n\n```bash\ncurl https://example.com/no\n```\nThen `https://example.com/d` and <https://example.com/e>\n~~~\nhttps://example.com/open"), [
@@ -93,16 +84,5 @@ test("results: Markdown files that are still there, only new lines are read, and
   assert.deepEqual((await readResults(path)).links.map((l) => l.url), ["https://example.com/3"]);
 });
 
-test("results: sound and video that Claude names and that are there, each file once, the newest first", async () => {
-  const here = join(dir, "work"); mkdirSync(join(here, "out"), { recursive: true });
-  for (const n of ["out/demo.mp4", "out/my voice.mp3", "out/late.webm", "out/code.wav", "out/yours.mp4"]) writeFileSync(join(here, n), "x");
-  symlinkSync(out("c1"), join(here, "trick.mp4"));
-  const at = (line: object) => ({ cwd: here, ...line });
-  const path = start(at(says("The demo is `out/demo.mp4`, the voice is [here](out/my%20voice.mp3).")), at(says(`Again: ${here}/out/demo.mp4. Not there: out/gone.mp4, trick.mp4, https://example.com/out/late.webm`)), at(says("```bash\nplay out/code.wav\n```")),
-    { ...at({ type: "user", message: { content: "Look at out/yours.mp4" } }) }, at(call("t1", "Bash", { command: "ls out/code.wav" })), says("Without a folder: out/late.webm"));
-  const seen = async () => (await readResults(path)).media.map((m) => [m.path.slice(here.length + 1), m.sound]);
-  assert.deepEqual(await seen(), [["out/demo.mp4", false], ["out/my voice.mp3", true]]);
-  add(path, at(says("Now ./out/late.webm"))); assert.deepEqual((await seen())[0], ["out/late.webm", false]);
-});
 
 test("output as plain text", () => assert.equal(plainText("\x1b]0;title\x07a\x1b[1;31mb\x1b[0m\x00\r\nold\rnew\n"), "ab\nnew\n"));

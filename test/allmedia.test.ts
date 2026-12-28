@@ -1,0 +1,61 @@
+import "../scripts/fresh-state.ts";
+import assert from "node:assert/strict";
+import { existsSync, linkSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { dir, png, talk } from "../scripts/made-up-talk.ts";
+
+const STATE = process.env.DASHBOARD_STATE_DIR!, bin = join(dir, "claude"), homes = { acme: join(dir, "acme"), private: join(dir, "private") };
+writeFileSync(bin, "#!/bin/sh\necho '[]'\n", { mode: 0o755 }); process.env.DASHBOARD_CLAUDE_BIN = bin;
+writeFileSync(join(STATE, "profiles.json"), JSON.stringify({ profiles: Object.entries(homes).map(([id, home]) => ({ id, name: id, dir: home, colour: "pink" })) }));
+for (const home of Object.values(homes)) mkdirSync(join(home, "projects", "p"), { recursive: true });
+const { allMedia, cleanAll } = await import("../src/allmedia.ts"), { SOCKET } = await import("../src/socket.ts"), { restore } = await import("../src/trash.ts");
+
+/** The session service: only what is open. */
+let open: { id: string; profile: string }[] = [], broken = false;
+const host = createServer((_, res) => { res.writeHead(broken ? 500 : 200, { "content-type": "application/json" }).end(JSON.stringify(broken ? { error: "It is broken." } : { sessions: open, limits: [], moves: [] })); });
+before(() => new Promise<void>((done) => host.listen(SOCKET, done))); after(() => host.close());
+
+let n = 0;
+const saved = (profile: keyof typeof homes) => { const t = talk(), id = `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`; linkSync(t.path, join(homes[profile], "projects", "p", `${id}.jsonl`)); return { ...t, id, profile }; };
+const look = async () => { let r = allMedia(true); while (r.looks) { await new Promise((done) => setTimeout(done, 5)); r = allMedia(); } return r; };
+const files = (r: Awaited<ReturnType<typeof look>>, id: string) => { const t = r.talks.find((x) => x.id === id); return t && [...t.checks.map((c) => c.files), t.forYou.files]; };
+
+const a = saved("acme"), b = saved("private");
+a.you("Go"); const mine = a.file("mine.png"), check = a.file("check.png"), film = a.file("film.mp4", "x"), fresh = a.file("fresh.png", png(1, 1), Date.now() - 1000), both = a.file("both.png");
+a.says("I look at check.png film.mp4 fresh.png both.png", "tool_use"); a.says("mine.png");
+b.you("Go"); b.says(`I look at ${mine}`, "tool_use"); b.says(both);
+
+test("only pictures that no answer shows, in any session, count as checks", async () => {
+  const r = await look(); assert.equal(r.problem, "");
+  assert.deepEqual(files(r, a.id), [2, 1, 1, 1], "check.png and fresh.png of today. Not the video, and not both.png: the other session shows it");
+  assert.deepEqual(files(r, b.id), [0, 0, 0, 1], "mine.png is for you in the first session");
+  assert.deepEqual([r.total.files, r.checks.map((c) => c.files)], [5, [2, 1, 1]], "each file counts once");
+});
+
+test("only a conversation that changed is read again", async () => {
+  const at = join(STATE, "media.json"), was = JSON.parse(readFileSync(at, "utf8")), of = (id: string) => Object.keys(was.talks).find((k) => k.includes(id))!;
+  // What it remembers is made wrong, so you can see which one it reads.
+  const { allMedia: again } = await import(`../src/allmedia.ts?${"new"}`) as typeof import("../src/allmedia.ts");
+  was.talks[of(a.id)].files = []; was.talks[of(b.id)].files = []; writeFileSync(at, JSON.stringify(was)); b.says("More");
+  let r = again(true); while (r.looks) { await new Promise((done) => setTimeout(done, 5)); r = again(); }
+  assert.deepEqual([files(r, a.id), files(r, b.id)?.[3]], [undefined, 1]);
+});
+
+test("a delete needs the list that you saw, takes only the age that you chose, and can come back", async () => {
+  const old = (await look()).stamp, { stamp } = await look(), all = [{ profile: "acme", id: a.id }, { profile: "private", id: b.id }];
+  await assert.rejects(cleanAll(old, all, 0), /old/); assert.ok(existsSync(check));
+  broken = true; await assert.rejects(cleanAll(stamp, all, 0), "when nobody can say what is open, nothing goes"); assert.ok(existsSync(check)); broken = false;
+  const r = await cleanAll(stamp, all, 30); assert.deepEqual([r.files, r.kept, r.batches.length], [1, [], 1]);
+  assert.deepEqual([mine, check, film, fresh, both].map(existsSync), [true, false, true, true, true]);
+  await restore(r.batches[0]); assert.ok(existsSync(check));
+});
+
+test("a file of another open session stays, also when it opened after the look", async () => {
+  const c = saved("private"); c.you(`Use ${check}`);
+  const before = await look(); assert.equal(files(before, a.id)?.[2], 1);
+  open = [{ id: c.id, profile: "private" }];
+  const r = await cleanAll(before.stamp, [{ profile: "acme", id: a.id }], 30); assert.equal(r.files, 0); assert.match(r.kept[0].why, /open session/); assert.ok(existsSync(check));
+  assert.equal(files(await look(), a.id)?.[2], 0); open = [];
+});

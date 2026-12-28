@@ -23,15 +23,22 @@ import { Small } from "./ui.tsx";
 
 export function SessionView() {
   const visit = useView((v) => v.visit), id = useView((v) => v.id);
+  const waits = useWaits();
   useEffect(() => () => { hushSpeech(true); }, [id]); // its Stop button is gone
   return <>
     <Top />
-    <div id="log" aria-live="polite"><Earlier /><Blocks key={visit} /><Partial /></div>
+    <div id="log" className={waits ? "waits" : undefined} aria-live="polite"><Earlier /><Blocks key={visit} /><Partial /></div>
     <Newest />
     <QuoteButton />
     <Strip />
     <Foot />
   </>;
+}
+/** While a session opens, its pictures are not known yet, and each would push the text away when it comes. So the page waits for them, but never long. */
+function useWaits(): boolean {
+  const asks = useView((v) => v.gallery === undefined && v.log.blocks.some((b) => b.kind === "text" && b.page.sets.length > 0)), [late, setLate] = useState(false);
+  useEffect(() => { if (!asks) return; const timer = setTimeout(() => setLate(true), 300); return () => clearTimeout(timer); }, [asks]);
+  return asks && !late;
 }
 const STATE: Partial<Record<string, string>> = { busy: "Working", "needs-you": "Needs you" };
 function Top() {
@@ -98,7 +105,7 @@ function Partial() {
 const One = memo(function One({ b }: { b: Block }) {
   switch (b.kind) {
     case "user": return <User b={b} />;
-    case "text": return <><Page of={b.page} buttons={(code) => <RunButtons code={code} />} /><Speak b={b} /></>;
+    case "text": return <><Page of={b.page} uuid={b.uuid} buttons={(code) => <RunButtons code={code} />} /><Speak b={b} /></>;
     case "shell": return <Shell b={b} />;
     case "steps": return <Steps b={b} />;
     case "note": return <p className="note">{b.text}</p>;

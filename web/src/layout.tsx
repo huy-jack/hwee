@@ -40,6 +40,17 @@ export function keepStill(node: HTMLElement, draw: () => void) {
   l.style.overflowAnchor = "";
 }
 
+/** Something comes in between the parts of a text. When that text goes on above the top of the screen, the first part that you see stays at its place. */
+export function keepLine(text: HTMLElement, draw: () => void) {
+  const l = text.closest<HTMLElement>("#log"), top = l?.getBoundingClientRect().top ?? 0, box = text.getBoundingClientRect();
+  if (!l || isNear() || box.top >= top || box.bottom <= top) return keepStill(text, draw);
+  const node = [...text.children].find((n) => n.getBoundingClientRect().bottom > top && !n.matches(".setspot"))!, was = node.getBoundingClientRect().top;
+  l.style.overflowAnchor = "none";
+  draw();
+  l.scrollTop += node.getBoundingClientRect().top - was;
+  l.style.overflowAnchor = "";
+}
+
 /** Your press swaps a part for one of another height, and later back. At the end of the conversation a shorter part makes the browser scroll up. Gives how far: with this as `back`, the second press brings you to the same place. */
 export function swapPart(node: HTMLElement, draw: () => void, back = 0): number {
   const l = node.closest<HTMLElement>("#log, .panel");

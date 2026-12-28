@@ -2,15 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { attempt, call, message } from "./api.ts";
 import { changesPanel } from "./changes.tsx";
 import { openFile } from "./files.tsx";
+import { countOf, groupsOf, PictureCard } from "./gallery.tsx";
 import { Icon } from "./icons.tsx";
 import { isFocused, leaveReview, setSide } from "./layout.tsx";
-import { ago, dialog, fileName, joined, plural, shortPath, store } from "./lib.ts";
+import { ago, fileName, isCovered, joined, plural, shortPath, store } from "./lib.ts";
 import { Markdown } from "./markdown.tsx";
 import { copyPanel, mcpPanel, promptsPanel, searchPanel, TodoList } from "./panels.tsx";
 import { checksOf, Mark, Outside, prsPanel, stateOf } from "./prs.tsx";
 import { get, isCurrent, isSame, listed, pullsOf, useApp, useView, type View } from "./state.ts";
 import { hasTicket, TicketCard } from "./ticket.tsx";
-import type { Done, Output, Pr, Results, Work } from "./types.ts";
+import type { Done, Output, Pr, Work } from "./types.ts";
 import { CopyButton, ErrorLine, panel, Small, Soft } from "./ui.tsx";
 
 /* The right sidebar: what runs, what ended and what Claude made in this session. A row opens the whole of it in the same place, only wider. */
@@ -22,7 +23,7 @@ export function toggleSide() { if (get().review?.kind === "side") leaveReview();
 
 /** Wide enough for the list, the conversation and the sidebar together. */
 export const roomForSide = () => matchMedia("(min-width: 1360px)").matches;
-const hasMore = (v: View) => Boolean(v.work.length || v.todos.length || v.sum?.files || v.ticket?.main || pullsOf(v).length || v.results?.done.length || v.results?.shots.length || v.results?.links.length || v.results?.files.length || v.results?.media.length);
+const hasMore = (v: View) => Boolean(v.work.length || v.todos.length || v.sum?.files || v.ticket?.main || pullsOf(v).length || v.results?.done.length || countOf(groupsOf(v.gallery)) || v.results?.links.length || v.results?.files.length);
 let decided = 0, asked = 0, since = 0;
 /** Only while a session opens, and only when there is something to see. What comes later never moves the conversation. `last`: everything is loaded, so this was the last chance. */
 export function offerSide(v: View, last = false) {
@@ -30,7 +31,7 @@ export function offerSide(v: View, last = false) {
   if (asked !== v.key) { asked = v.key; since = Date.now(); }
   const now = get();
   if (Date.now() - since > 2000) decided = v.key; // a very long conversation took its time, and now you read
-  else if (now.review || dialog().open) decided = v.key; // you opened something yourself
+  else if (now.review || isCovered()) decided = v.key; // you opened something yourself
   else if (roomForSide() && store.get("panel:side", "open") !== "closed" && hasMore(now.view!)) { decided = v.key; sidePanel(true); }
   if (last) decided = v.key;
 }
@@ -57,18 +58,17 @@ const prMark = (p?: Pr) => (!p ? undefined : p.error ? p.connect && "Not loaded"
 
 function Side() {
   const s = useView((v) => v.session)!, work = useView((v) => v.work), todos = useView((v) => v.todos), sum = useView((v) => v.sum), branch = useView((v) => v.branch), prs = useView((v) => v.prs), results = useView((v) => v.results), ticket = useView((v) => v.ticket), known = useApp((s) => (s.view?.session ? listed(s.view) : null)), pulls = known ? pullsOf(get().view!) : NONE;
-  const running = new Set(work.map((w) => w.id)), done = (results?.done ?? NONE as Done[]).filter((d) => !running.has(d.id)), { shots = NONE, links = NONE, files = NONE, media = NONE as Played } = results ?? {}, ready = todos.filter((t) => t.status === "completed").length;
-  const some = ticket?.main || work.length || done.length || sum?.files || pulls.length || shots.length || links.length || files.length || media.length || todos.length;
+  const running = new Set(work.map((w) => w.id)), done = (results?.done ?? NONE as Done[]).filter((d) => !running.has(d.id)), { links = NONE, files = NONE } = results ?? {}, pictures = useView((v) => countOf(groupsOf(v.gallery))), ready = todos.filter((t) => t.status === "completed").length;
+  const some = ticket?.main || work.length || done.length || sum?.files || pulls.length || pictures || links.length || files.length || todos.length;
   return <div className="side" data-side>
     <Card name="Where"><p className="where" title={s.cwd}><Icon name="folder" /><span>{shortPath(s.cwd)}</span></p>{branch && <p className="where" title={branch}><Icon name="branch" /><span>{branch}</span></p>}</Card>
     {hasTicket(ticket) && <TicketCard t={ticket} />}
     {work.length > 0 && <Card name="Running">{work.map((w) => <Running key={w.id} w={w} />)}</Card>}
+    <PictureCard Row={Row} />
     {done.length > 0 && <Card name="Finished"><Short of={done}>{(d) => <Row key={d.id} go={`done ${d.id}`} sign={<span title={SAYS[d.state]}><Mark kind={MARK[d.state]} /></span>} label={d.title} end={joined(d.note, ago(d.at))} fn={() => outputPanel(d.id, d.title)} />}</Short></Card>}
     {sum && sum.files > 0 && <Card name="Changes"><Row go="diff" sign="diff" label={plural(sum.files, "file")} end={<><ins>{`+${sum.plus}`}</ins> <del>{`−${sum.minus}`}</del></>} fn={() => changesPanel()} /></Card>}
     {pulls.length > 0 && <Card name={pulls.length === 1 ? "Pull request" : "Pull requests"}><Short of={pulls}>{(n) => { const p = prs?.find((x) => isSame(n, x)), key = joined(n.on === "bitbucket" && n.repo, n.number); return <Row key={key} go={`pull ${key}`} sign="pull" label={<>{`#${n.number}`}{p && !p.error && ` ${p.title}`}</>} end={prMark(p)} fn={prsPanel} />; }}</Short></Card>}
-    {(shots.length > 0 || links.length > 0 || files.length > 0 || media.length > 0) && <Card name="Results">
-      {shots.length > 0 && <Row go="shots" sign="image" label={count(shots.length, "screenshot")} fn={shotsPanel} />}
-      {media.length > 0 && <Row go="media" sign={media.every((m) => m.sound) ? "sound" : "video"} label={count(media.length, playedWord(media))} fn={() => (media.length === 1 ? openFile(media[0].path, "/") : mediaPanel())} />}
+    {(links.length > 0 || files.length > 0) && <Card name="Results">
       {links.length > 0 && <Row go="links" sign="out" label={count(links.length, "link")} fn={linksPanel} />}
       {files.length > 0 && <Row go="docs" sign="read" label={count(files.length, "Markdown file")} fn={() => (files.length === 1 ? openFile(files[0].path, "/") : madePanel())} />}
     </Card>}
@@ -103,27 +103,6 @@ function OutputView({ id }: { id: string }) {
     {out.cut && <Soft>Only the end is shown.</Soft>}{error && <ErrorLine>{error}</ErrorLine>}
     {!out.text.trim() ? <Soft>{runs ? "It wrote nothing yet." : "It wrote nothing."}</Soft> : out.markdown ? <Markdown text={out.text} /> : <pre className="source">{out.text}</pre>}
   </>;
-}
-
-/* ---------- screenshots ---------- */
-const shotsPanel = () => void panel("Screenshots", <Shots />, { kind: "shots", doc: true });
-function Shots() {
-  const [v] = useState(() => get().view!), shots = useView((v) => v.results?.shots) ?? NONE, [open, setOpen] = useState(""), [full, setFull] = useState(false), head = useRef<HTMLDivElement>(null), at = shots.findIndex((s) => s.key === open);
-  const src = (key: string) => `${address(v, "shot?")}&key=${key}`, to = (key: string) => { setOpen(key); setFull(false); };
-  useLayoutEffect(() => { const s = head.current?.closest(".panel"); if (s && open) s.scrollTop = 0; }, [open]);
-  // The pictures come only for what is on the screen: one can be 1 MB.
-  if (at < 0) return <><div className="dochead" ref={head}><small>{`${count(shots.length, "screenshot")}, newest first`}</small></div><div className="shots">{shots.map((s, i) => <button key={s.key} type="button" aria-label={`Screenshot ${i + 1}, ${ago(s.at)}`} onClick={() => to(s.key)}><img src={src(s.key)} alt="" loading="lazy" decoding="async" /></button>)}</div></>;
-  return <><div className="dochead" ref={head}><Small label="All screenshots" sign="back" onClick={() => to("")} /><small>{`${at + 1} of ${shots.length} · ${ago(shots[at].at) === "now" ? "just now" : `${ago(shots[at].at)} ago`}`}</small><span><Small label="Previous" sign="back" disabled={at === 0} onClick={() => to(shots[at - 1].key)} /><Small label="Next" sign="right" disabled={at === shots.length - 1} onClick={() => to(shots[at + 1].key)} /></span></div>
-    <button className={full ? "picture full" : "picture"} type="button" title={full ? "Fit to the width" : "Show the full size"} onClick={() => setFull(!full)}><img src={src(open)} alt={`Screenshot ${at + 1}`} /></button></>;
-}
-
-/* ---------- sound and video ---------- */
-type Played = Results["media"];
-const playedWord = (of: Played) => (of.every((m) => m.sound) ? "sound file" : of.some((m) => m.sound) ? "sound and video file" : "video");
-const mediaPanel = () => void panel("Sound and video", <MediaList />, { kind: "page" });
-function MediaList() {
-  const media = useView((v) => v.results?.media) ?? NONE as Played;
-  return <><Soft>Files that Claude named in its answers.</Soft><div className="choices">{media.map((m) => <button key={m.path} type="button" onClick={() => openFile(m.path, "/", mediaPanel)}><Icon name={m.sound ? "sound" : "video"} /><b>{fileName(m.path)}</b><small>{joined(shortPath(m.path.replace(/\/[^/]*$/, "")), ago(m.at))}</small></button>)}</div></>;
 }
 
 /* ---------- links and Markdown files ---------- */
