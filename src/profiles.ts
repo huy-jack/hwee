@@ -45,7 +45,9 @@ export function saveProfile(body: Record<string, any>): Profile {
     const other = all.find((p) => p !== old && p.folders.includes(f));
     if (other) throw new HttpError(409, `${tilde(f)} belongs to the profile ${other.name} already.`);
   }
-  const more = { name, folders, colour: COLOURS.includes(body.colour) ? body.colour as Colour : (old?.colour ?? COLOURS[all.length % COLOURS.length]), keys: body.keys === true };
+  // A page from before this choice sends no list.
+  const sendsTo = Array.isArray(body.sendsTo) ? all.filter((p) => p !== old && body.sendsTo.includes(p.id)).map((p) => p.id) : (old?.sendsTo ?? []);
+  const more = { name, folders, sendsTo, colour: COLOURS.includes(body.colour) ? body.colour as Colour : (old?.colour ?? COLOURS[all.length % COLOURS.length]), keys: body.keys === true };
   if (old) { save(all.map((p) => (p === old ? { ...old, ...more } : p))); return old.id; }
 
   if (all.length >= MAX) throw new HttpError(409, `You have ${MAX} profiles. Remove one first.`);
@@ -63,7 +65,7 @@ export function removeProfile(id: unknown, open: Profile[]): void {
   if (!isId(id) || !findProfile(id)) throw new HttpError(404, "This profile does not exist any more.");
   if (all.length === 1) throw new HttpError(409, "This is your only profile, so it stays.");
   if (open.includes(id)) throw new HttpError(409, `Sessions of ${nameOf(id)} are open here. Close them first.`);
-  save(all.filter((p) => p.id !== id));
+  save(all.filter((p) => p.id !== id).map((p) => ({ ...p, sendsTo: p.sendsTo.filter((x) => x !== id) })));
 }
 
 export type LoginCheck = { ok: boolean; text: string };

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test } from "node:test";
-import { claudeEnv, dirOf, foundDirs, ownerOf, parseProfiles, profiles, wrongFolder } from "../src/profile.ts";
+import { claudeEnv, dirOf, foundDirs, ownerOf, parseProfiles, profiles, wrongFolder, findProfile, maySend } from "../src/profile.ts";
 import { details, loginCommand, removeProfile, saveProfile, shown } from "../src/profiles.ts";
 import { belonging } from "../src/sessions.ts";
 import { socketAt } from "../src/socket.ts";
@@ -43,7 +43,18 @@ test("a new profile: an id from its name, and nothing that another one uses", ()
 });
 test("a change keeps the id and the Claude folder", () => {
   assert.equal(saveProfile({ id: "acme", name: "Work", dir: "~/.claude-other", folders: [], colour: "green", keys: true }), "acme");
-  assert.deepEqual(profiles()[0], { id: "acme", name: "Work", dir: `${HOME}/.claude-acme`, folders: [], colour: "green", keys: true });
+  assert.deepEqual(profiles()[0], { id: "acme", name: "Work", dir: `${HOME}/.claude-acme`, folders: [], colour: "green", keys: true, sendsTo: [] });
+});
+test("sessions may leave a profile only where you turned it on, and one way", () => {
+  const save = (more: object) => saveProfile({ id: "acme", name: "Acme", folders: ["~/dev/acme"], ...more });
+  assert.deepEqual([maySend("acme", "private"), maySend("private", "acme"), maySend("acme", "acme")], [false, false, false], "all are off at first");
+  save({ sendsTo: ["private", "gone", "acme", "private", 5] }); assert.deepEqual(findProfile("acme")!.sendsTo, ["private"]);
+  assert.deepEqual([maySend("acme", "private"), maySend("private", "acme")], [true, false]);
+  save({ name: "Work" }); assert.ok(maySend("acme", "private"), "a page from before this sends no list, so yours stays"); assert.deepEqual(details().profiles[0].sendsTo, ["private"]);
+  save({ sendsTo: [] }); assert.ok(!maySend("acme", "private"));
+  saveProfile({ name: "Third", dir: "~/.claude-third", sendsTo: ["acme"] }); assert.ok(maySend("third", "acme") && !maySend("acme", "third"));
+  save({ sendsTo: ["third", "private"] }); removeProfile("third", []); assert.deepEqual(findProfile("acme")!.sendsTo, ["private"], "a new profile with that name must not get it");
+  write(JSON.stringify({ profiles: [{ id: "a", dir: null, sendsTo: "b" }, { id: "b", dir: "~/.claude-b", sendsTo: ["a", "x"] }] })); assert.deepEqual(profiles().map((p) => p.sendsTo), [[], ["a", "x"]]); assert.ok(!maySend("b", "x"), "one that is not there");
 });
 test("remove forgets a profile, but not one with open sessions, and not the last one", () => {
   assert.throws(() => removeProfile("acme", ["acme"]), /Close them first/);

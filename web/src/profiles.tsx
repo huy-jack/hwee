@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { attempt, call, copyText, message, refreshList } from "./api.ts";
 import { plural } from "./lib.ts";
-import { set, toast, useApp } from "./state.ts";
+import { nameOf, set, toast, useApp } from "./state.ts";
 import type { Detail, LoginCheck, ProfileInfo } from "./types.ts";
 import { Choice, closeDialog, confirmDialog, openDialog, Soft } from "./ui.tsx";
 
@@ -25,7 +25,7 @@ export function Profiles() {
   </>;
 }
 function Row({ p, only, edit, done }: { p: Detail; only: boolean; edit: () => void; done: () => Promise<void> }) {
-  const [is, setIs] = useState<LoginCheck | null>(null), again = useRef<HTMLButtonElement>(null);
+  const [is, setIs] = useState<LoginCheck | null>(null), again = useRef<HTMLButtonElement>(null), sendsTo = (p.sendsTo ?? []).map(nameOf).join(", ");
   const ask = () => call<LoginCheck>(`/api/profiles/check?profile=${p.id}`).then(setIs, (e) => setIs({ ok: false, text: message(e) }));
   useEffect(() => { setIs(null); void ask(); }, [p.id, p.keys]);
   const remove = () => confirmDialog(`Remove ${p.name}?`, `It is no longer shown here. The folder ${p.dir}, its login and its conversations stay on the computer.`, "Remove", () => attempt(null, async () => { await call("/api/profiles/remove", { id: p.id }); await done(); toast(`${p.name} is removed.`); }));
@@ -33,6 +33,7 @@ function Row({ p, only, edit, done }: { p: Detail; only: boolean; edit: () => vo
     <b>{p.name}</b><code>{p.dir}</code>
     <small className={is && !is.ok ? "bad" : undefined} role="status">{is ? is.text : "Asking Claude Code…"}</small>
     {p.folders.length > 0 && <small>{`Only this profile starts in ${p.folders.join(", ")}`}</small>}
+    {sendsTo && <small>{`Its sessions may continue in ${sendsTo}`}</small>}
     {is && !is.ok && !p.keys && <div className="how"><small>Log in with Claude Code itself. Run this in a terminal on the computer:</small><code>{p.login}</code><button className="btn" type="button" onClick={async () => toast(await copyText(p.login) ? "Copied." : "This browser did not allow the copy.")}>Copy</button></div>}
     <div className="chips"><button className="btn" type="button" aria-label={`Edit ${p.name}`} onClick={edit}>Edit</button>
       {is && !is.ok && <button ref={again} className="btn" type="button" onClick={() => attempt(again.current, ask)}>Check again</button>}
@@ -43,11 +44,12 @@ function Edit({ p, dir = "", done }: { p?: Detail; dir?: string; done: () => Pro
   const send = useRef<HTMLButtonElement>(null), guess = dir.replace(/^~\/\.claude-?/, "");
   const [name, setName] = useState(p?.name ?? (guess && guess[0].toUpperCase() + guess.slice(1))), [at, setAt] = useState(p?.dir ?? dir), [own, setOwn] = useState(!p && !dir);
   const [folders, setFolders] = useState(p?.folders.join("\n") ?? ""), [colour, setColour] = useState<ProfileInfo["colour"] | undefined>(p?.colour), [keys, setKeys] = useState(p?.keys ?? false);
+  const others = useApp((s) => s.profiles).filter((x) => x.id !== p?.id), [sendsTo, setSendsTo] = useState(p?.sendsTo ?? []);
   // The folder follows the name until you write one yourself.
   const write = (v: string) => { setName(v); if (own) { const word = v.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replaceAll("đ", "d").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""); setAt(word && `~/.claude-${word}`); } };
   const save = () => attempt(send.current, async () => {
     const list = folders.split("\n").map((f) => f.trim()).filter(Boolean);
-    const { profiles } = await call("/api/profiles/save", { ...(p ? { id: p.id } : { dir: at }), name, folders: list, colour, keys });
+    const { profiles } = await call("/api/profiles/save", { ...(p ? { id: p.id } : { dir: at }), name, folders: list, colour, keys, sendsTo });
     set({ profiles }); closeDialog(); await done();
     toast(p ? "Saved." : `${name.trim()} is added.${list.length ? ` ${plural(list.length, "folder")} belong${list.length === 1 ? "s" : ""} to it.` : ""}`);
   });
@@ -59,6 +61,8 @@ function Edit({ p, dir = "", done }: { p?: Detail; dir?: string; done: () => Pro
     <label>Its project folders<small>One on each line. Sessions in these folders start in this profile only. Can be empty.</small><textarea rows={3} value={folders} onChange={(e) => setFolders(e.target.value)} placeholder="~/dev/work" autoCapitalize="off" spellCheck={false} /></label>
     <fieldset><legend>Colour</legend><small>Shown when the colour mark is on, in Settings, Look.</small><div className="chips">{COLOURS.map((c) => <label key={c}><input type="radio" name="colour" checked={colour === c} onChange={() => setColour(c)} /><i className="sample who" data-who={c} aria-hidden="true" /><span>{c[0].toUpperCase() + c.slice(1)}</span></label>)}</div></fieldset>
     <div className="choices"><Choice sign="default" label="Use an API key or a cloud provider" name="Use an API key or a cloud provider" note="From the environment of the service (ANTHROPIC_… and CLAUDE_CODE_USE_…), not the login of this profile." on={keys} fn={() => setKeys(!keys)} /></div>
+    {others.length > 0 && <fieldset><legend>Its sessions may continue in</legend><small>{`For when ${name.trim() || "this account"} is out of its limit. The whole conversation then goes to the organization of that account, with code and command output. This cannot be undone.`}</small>
+      <div className="choices">{others.map((o) => <Choice key={o.id} sign="right" label={o.name} name={`Continue in ${o.name}`} on={sendsTo.includes(o.id)} fn={() => setSendsTo(sendsTo.includes(o.id) ? sendsTo.filter((x) => x !== o.id) : [...sendsTo, o.id])} />)}</div></fieldset>}
     <div className="actions"><button className="btn" type="button" onClick={closeDialog}>Cancel</button><button ref={send} className="btn primary" type="submit">{p ? "Save" : "Add"}</button></div>
   </form>;
 }

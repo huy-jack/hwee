@@ -19,11 +19,12 @@ export type ProfileInfo = {
   /** Projects in these folders start in this profile only. */ folders: string[];
   colour: Colour;
   /** Uses an API key or a cloud provider from the environment of the service, not the login. */ keys: boolean;
+  /** Your sessions here may go on in these profiles. Each one is off until you turn it on: the whole conversation goes to the organization of that account. */ sendsTo: Profile[];
 };
 export const FILE = "profiles.json";
 export const isId = (v: unknown): v is Profile => typeof v === "string" && /^[a-z0-9][a-z0-9-]{0,30}$/.test(v);
 /** What a new user has: one profile, with the normal folder. */
-const FIRST: ProfileInfo[] = [{ id: "main", name: "Claude", dir: null, folders: [], colour: "pink", keys: false }];
+const FIRST: ProfileInfo[] = [{ id: "main", name: "Claude", dir: null, folders: [], colour: "pink", keys: false, sendsTo: [] }];
 
 /** Null for one that cannot be used. A bad one must not stop the others. */
 function clean(p: any, at: number): ProfileInfo | null {
@@ -32,6 +33,7 @@ function clean(p: any, at: number): ProfileInfo | null {
     id: p.id, name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : p.id, dir: p.dir === null ? null : full(p.dir),
     folders: Array.isArray(p.folders) ? p.folders.filter((f: unknown): f is string => typeof f === "string" && isAbsolute(full(f))).map(full) : [],
     colour: COLOURS.includes(p.colour) ? p.colour : COLOURS[at % COLOURS.length], keys: p.keys === true,
+    sendsTo: Array.isArray(p.sendsTo) ? [...new Set<Profile>(p.sendsTo.filter(isId))] : [],
   };
 }
 export function parseProfiles(text: string): ProfileInfo[] {
@@ -52,6 +54,7 @@ export function profiles(): ProfileInfo[] {
 export const profileIds = (): Profile[] => profiles().map((p) => p.id);
 export const findProfile = (id: unknown): ProfileInfo | undefined => profiles().find((p) => p.id === id);
 export const nameOf = (id: Profile): string => findProfile(id)?.name ?? id;
+export const maySend = (from: Profile, to: Profile): boolean => from !== to && findProfile(to) !== undefined && findProfile(from)?.sendsTo.includes(to) === true;
 export const NORMAL_DIR = `${HOME}/.claude`;
 export function dirOf(id: Profile): string {
   const p = findProfile(id);
