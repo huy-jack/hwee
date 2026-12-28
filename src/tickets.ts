@@ -162,10 +162,10 @@ export const setStatus = (p: Profile, session: string, path: string | null, id: 
   // The name and not the id: in Jira the id is only the step to it.
   return { make: (at, t) => APIS[at.site.service].move(at, t, to.id), there: (now) => now.status.name === to.name, then: (now) => ({ ...now, status: { name: to.name, group: to.group } }) };
 });
-/** The services write a text in their own way: with other signs, and with a tag for the address of a ticket. So only the words count. */
+/** The services write a text in their own way: with other signs, with a tag for the address of a ticket, or all of it as HTML (Jira, when one comment has a table or a picture). So only the words count. */
 const TICKET_LINK = TICKETS.map((s) => new RegExp(`(?:https?:\\/\\/)?${APIS[s].LINK.source}[^\\s)\\]<>"]*`, "gi"));
 const words = (text: string): string => {
-  const flat = text.replace(/\[([^\]]*)\]\(([^)\s]*)[^)]*\)/g, (_, label: string, url: string) => (label === url || linksIn(url).length ? url : `${label} ${url}`)).replace(/<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?>/gi, " ");
+  const flat = text.replace(/<a\s[^<>]*?href="([^"]*)"[^<>]*>(.*?)<\/a>/gi, "[$2]($1)").replace(/\[([^\]]*)\]\(([^)\s]*)[^)]*\)/g, (_, label: string, url: string) => (label === url || linksIn(url).length ? url : `${label} ${url}`)).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?>/gi, " ").replace(/&(?:[a-z]+|#\d+|#x[\da-f]+);/gi, " ");
   return TICKET_LINK.reduce((t, link) => t.replace(link, "$2"), flat).replace(/[^\p{L}\p{N}]+/gu, "").toUpperCase() || text.trim();
 };
 /** Clocks are not the same everywhere. */

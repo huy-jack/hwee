@@ -22,26 +22,28 @@ export async function readSites(p: Profile, server: string): Promise<Site[]> {
 const GROUPS: Record<string, Group> = { indeterminate: "doing", done: "done" };
 const status = (s: any) => ({ name: String(s?.name ?? ""), group: GROUPS[s?.statusCategory?.key] ?? ("todo" as Group) }), time = (t: unknown) => Date.parse(String(t)) || 0;
 const toComment = (c: any): Comment => ({ id: String(c.id), who: String(c.author?.displayName ?? "someone"), at: time(c.created), text: String(c.body ?? "") });
+/** Only this view has the key of a status group, whose name is in the language of the person, and the kind of project. With `fields` it is not longer than the others. */
+const VIEW = { view: "full" }, FIELDS = ["summary", "description", "status", "priority", "assignee", "updated", "project"];
 /** It has no step to the status that it has already, so that one has a name of its own. */
 const NOW = "now", ORDER: Group[] = ["todo", "doing", "done", "dropped"];
 export async function readTicket({ p, server, site }: At, id: string): Promise<Ticket> {
   const is = { cloudId: site.ref, issueIdOrKey: id };
-  const [issue, comments, steps] = await Promise.all([ask(p, "Jira", server, "getJiraIssue", { ...is, view: "evidence" }), ask(p, "Jira", server, "listJiraIssueComments", { ...is, maxResults: 50, orderBy: "-created" }),
+  const [issue, comments, steps] = await Promise.all([ask(p, "Jira", server, "getJiraIssue", { ...is, ...VIEW, fields: FIELDS }), ask(p, "Jira", server, "listJiraIssueComments", { ...is, maxResults: 50, orderBy: "-created" }),
     run(p, server, site.ref, "listJiraIssueTransitions", { issueIdOrKey: id }).catch(() => null) /* without them you can still read it */]);
-  const raw = issue.issues.nodes[0], f = raw.fields, now = status(f.status), talk: Comment[] = comments.data.comments.map(toComment);
+  const raw = issue.data, f = raw.fields, now = status(f.status), talk: Comment[] = comments.data.comments.map(toComment);
   // Two steps can lead to the same status: the first counts.
   const targets = new Map([[now.name, { id: NOW, ...now }]]);
   for (const t of steps?.transitions ?? []) if (t.isAvailable !== false && t.to?.name && !targets.has(t.to.name)) targets.set(t.to.name, { id: String(t.id), ...status(t.to) });
   return {
-    service: "Jira", id: String(raw.key), ref: "", url: typeof raw.webUrl === "string" && raw.webUrl.startsWith("https://") ? raw.webUrl : addressOf(id, site.space), title: String(f.summary), status: now, statusId: NOW, statuses: [...targets.values()].sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group)),
+    service: "Jira", id: String(raw.key), ref: "", url: addressOf(String(raw.key), site.space), title: String(f.summary), status: now, statusId: NOW, statuses: [...targets.values()].sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group)),
     priority: f.priority?.name && f.priority.name !== "None" ? String(f.priority.name) : "", person: String(f.assignee?.displayName ?? ""), text: String(f.description ?? ""), changed: time(f.updated), desk: f.project?.projectTypeKey === "service_desk" || site.desks.includes(String(raw.key).split("-")[0]),
     pulls: [], talk: talk.sort((a, b) => a.at - b.at), older: Number(comments.data.total) > talk.length,
   };
 }
 /** One that Jira does not know is not in the answer. */
 export async function readTitles({ p, server, site }: At, ids: string[]): Promise<Title[]> {
-  const { issues } = await ask(p, "Jira", server, "searchJiraIssuesUsingJql", { cloudId: site.ref, jql: `key in (${ids.join(", ")})`, maxResults: 50, fields: ["summary", "status"] });
-  return issues.nodes.map((n: any) => ({ id: String(n.key), title: String(n.fields.summary), status: status(n.fields.status) }));
+  const { data } = await ask(p, "Jira", server, "searchJiraIssuesUsingJql", { ...VIEW, cloudId: site.ref, jql: `key in (${ids.join(", ")})`, maxResults: 50, fields: ["summary", "status"] });
+  return data.issues.map((n: any) => ({ id: String(n.key), title: String(n.fields.summary), status: status(n.fields.status) }));
 }
 export const move = ({ p, server, site }: At, t: Ticket, step: string): Promise<unknown> => ask(p, "Jira", server, "transitionJiraIssue", { cloudId: site.ref, issueIdOrKey: t.id, transition: { id: step } });
 /** A ticket of a service desk has a customer who gets every normal comment by mail. So there it is a note for your team. */

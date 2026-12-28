@@ -311,6 +311,12 @@ for (const [service, id, doing] of [["Linear", "ENG-85", stateId("In Progress")]
   assert.equal((await lookTicket("acme", "m4", path)).ticket!.status.name, "In Progress", "a failed change leaves the ticket as it was");
 });
 
+test("Jira sends all comments as HTML when one of them has a table or a picture: Hwee still finds its own one", async () => {
+  await connect("acme", LINEAR, JIRA); const path = start(user("SHOP-89")), text = 'Say "so" & see [the page](https://shop.example/a?b=1&c=2), it\'s **done** in `<div>`'; await lookTicket("acme", "m9", path); const n = writes().length;
+  say = (a) => (a.tool === "listJiraIssueComments" ? { data: { total: 1, isLast: true, appliedContentFormat: "html", comments: [{ id: "7", author: { displayName: "dev-one" }, created: new Date().toISOString(), body: "<p>Say &quot;so&quot; &amp; see <a href=\"https://shop.example/a?b=1&amp;c=2\" data-card-appearance=\"inline\">the page</a>, it&#039;s <strong>done</strong> in <code>&lt;div&gt;</code></p>" }] } } : undefined);
+  try { await addComment("acme", "m9", path, "SHOP-89", text, Date.now() - 1_000); assert.equal(writes().length, n, "it is there already, so nothing goes out"); await addComment("acme", "m9", path, "SHOP-89", "Another one", Date.now() - 1_000); assert.equal(writes().length, n + 1); } finally { say = null; }
+});
+
 test("a service that shows a change only later: you see it at once", async () => {
   await connect("acme", LINEAR, JIRA); const path = start(user("SHOP-88")); await lookTicket("acme", "m7", path); world.late = true;
   try { assert.equal((await setStatus("acme", "m7", path, "SHOP-88", "31")).ticket!.status.name, "Done"); const said = (await addComment("acme", "m7", path, "SHOP-88", "Hi", 0)).ticket!.talk.at(-1)!; assert.deepEqual([said.who, said.text], ["you", "Hi"]); } finally { world.late = false; }

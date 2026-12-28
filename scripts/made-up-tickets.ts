@@ -83,7 +83,11 @@ const jstate = (name: string) => { const [, group] = Object.values(JSTATES).find
 const jnow = (key: string) => jstate(world.late ? "In Review" : world.state[key] ?? "In Review");
 const at = (a: any, may: string[], must: string[] = []) => { only(a, ["cloudId", ...must], may); if (a.cloudId !== PLACES.cloud) throw new Error(JSON.stringify({ error: true, message: "Unknown site", statusCode: 404 })); };
 const exists = (key: string) => { if (/-404$/.test(key)) throw new Error(JSON.stringify({ error: true, message: `Issue "${key}" not found`, statusCode: 404 })); };
-const jnode = (key: string) => ({ key, webUrl: `https://${PLACES.site}/browse/${key}`, fields: { summary: "The basket is empty", description: "After **login**", status: jnow(key), priority: { name: "Medium" }, assignee: { displayName: "dev-one" }, updated: "2026-12-22T09:00:00.000+0100", project: { key: key.split("-")[0], projectTypeKey: PLACES.projects.find(([k]) => k === key.split("-")[0])?.[1] ?? "software" } } });
+/** The form since 28 December 2026. Only the view "full" has the key of a status group and the kind of project, and then only the fields that you ask for. */
+const jnode = (key: string, { view, fields }: { view?: string; fields?: string[] }) => {
+  const now = jnow(key), full = view === "full", all: Record<string, unknown> = { summary: "The basket is empty", description: "After **login**", status: full ? now : { name: now.name, statusCategory: { name: "In Progress" } }, priority: { name: "Medium" }, assignee: { displayName: "dev-one" }, updated: "2026-12-22T09:00:00.000+0100", ...(full && { project: { key: key.split("-")[0], projectTypeKey: PLACES.projects.find(([k]) => k === key.split("-")[0])?.[1] ?? "software" } }) };
+  return { id: "1", key, fields: Object.fromEntries(Object.entries(all).filter(([k]) => !fields || fields.includes(k))) };
+};
 const jira: Record<string, (a: any) => unknown> = {
   getAccessibleAtlassianResources: (a) => { only(a, []); return { data: { resources: [{ cloudId: uid(78), url: "https://docs-only.atlassian.net", products: [{ id: "confluence" }] }, { cloudId: PLACES.cloud, url: `https://${PLACES.site}`, products: [{ id: "jira" }, { id: "confluence" }] }] } }; },
   executeRead: (a) => {
@@ -93,9 +97,9 @@ const jira: Record<string, (a: any) => unknown> = {
     if (a.name === "listJiraIssueTransitions") { only(a.inputs, ["issueIdOrKey"]); exists(a.inputs.issueIdOrKey); return { data: { transitions: Object.entries(JSTATES).map(([id, [name]]) => ({ id, name: `To ${name}`, to: jstate(name), hasScreen: false, isAvailable: true })) } }; }
     return bad(`Unknown operation ${a.name}`);
   },
-  getJiraIssue: (a) => { at(a, ["view"], ["issueIdOrKey"]); exists(a.issueIdOrKey); return { issues: { nodes: [jnode(a.issueIdOrKey)] } }; },
+  getJiraIssue: (a) => { at(a, ["view", "fields"], ["issueIdOrKey"]); exists(a.issueIdOrKey); return { data: { appliedContentFormat: "markdown", ...jnode(a.issueIdOrKey, a) } }; },
   listJiraIssueComments: (a) => { at(a, ["maxResults", "orderBy"], ["issueIdOrKey"]); exists(a.issueIdOrKey); if (a.orderBy !== "-created") bad("orderBy"); const all = [{ id: "100", author: { displayName: "dev-two" }, body: "I see it too", created: "2026-12-21T08:00:00.000+0100" }, ...(world.late ? [] : world.talk[a.issueIdOrKey] ?? []).map((c) => ({ id: c.id, author: { displayName: "dev-one" }, body: c.text, created: c.at }))].reverse(); return { data: { total: all.length, isLast: true, comments: all.slice(0, a.maxResults) } }; },
-  searchJiraIssuesUsingJql: (a) => { at(a, ["maxResults", "fields"], ["jql"]); const keys = /^key in \(((?:[A-Z][A-Z0-9_]*-\d+(?:, )?)+)\)$/.exec(a.jql)?.[1].split(", ") ?? bad("jql"); return { issues: { nodes: keys.filter((k) => !/-404$/.test(k)).map(jnode) } }; },
+  searchJiraIssuesUsingJql: (a) => { at(a, ["maxResults", "fields", "view"], ["jql"]); const keys = /^key in \(((?:[A-Z][A-Z0-9_]*-\d+(?:, )?)+)\)$/.exec(a.jql)?.[1].split(", ") ?? bad("jql"); return { data: { isLast: true, appliedContentFormat: "markdown", issues: keys.filter((k) => !/-404$/.test(k)).map((k) => jnode(k, a)) } }; },
   transitionJiraIssue: (a) => { at(a, ["transition"], ["issueIdOrKey"]); only(a.transition, ["id"]); world.state[a.issueIdOrKey] = JSTATES[a.transition.id][0]; return { ok: true }; },
   addOrEditJiraIssueComment: (a) => { at(a, ["jsmCommentType"], ["issueIdOrKey", "commentBody"]); (world.talk[a.issueIdOrKey] ??= []).push({ id: String(200 + ++world.n), at: new Date().toISOString(), text: a.commentBody, internal: a.jsmCommentType === "internalNote" }); return { ok: true }; },
 };
