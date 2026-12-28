@@ -1,7 +1,8 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { existsSync, linkSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { dir, png, talk } from "../scripts/made-up-talk.ts";
@@ -10,7 +11,7 @@ const STATE = process.env.DASHBOARD_STATE_DIR!, bin = join(dir, "claude"), homes
 writeFileSync(bin, "#!/bin/sh\necho '[]'\n", { mode: 0o755 }); process.env.DASHBOARD_CLAUDE_BIN = bin;
 writeFileSync(join(STATE, "profiles.json"), JSON.stringify({ profiles: Object.entries(homes).map(([id, home]) => ({ id, name: id, dir: home, colour: "pink" })) }));
 for (const home of Object.values(homes)) mkdirSync(join(home, "projects", "p"), { recursive: true });
-const { allMedia, cleanAll } = await import("../src/allmedia.ts"), { SOCKET } = await import("../src/socket.ts"), { restore } = await import("../src/trash.ts");
+const { allMedia, cleanAll, isTemporary } = await import("../src/allmedia.ts"), { SOCKET } = await import("../src/socket.ts"), { restore } = await import("../src/trash.ts");
 
 /** The session service: only what is open. */
 let open: { id: string; profile: string }[] = [], broken = false;
@@ -58,4 +59,18 @@ test("a file of another open session stays, also when it opened after the look",
   open = [{ id: c.id, profile: "private" }];
   const r = await cleanAll(before.stamp, [{ profile: "acme", id: a.id }], 30); assert.equal(r.files, 0); assert.match(r.kept[0].why, /open session/); assert.ok(existsSync(check));
   assert.equal(files(await look(), a.id)?.[2], 0); open = [];
+});
+
+test("only a picture in a temporary folder goes. Everywhere else it stays, also in a folder that nobody knows", () => {
+  const h = homedir(), claude = [`${h}/.claude`];
+  for (const p of ["/tmp/a.png", "/tmp/claude-1000/x/scratchpad/a.png", `${h}/.cache/shots/a.png`, `${h}/dev/shop/.playwright-mcp/a.png`, `${h}/.playwright-artifacts/a.png`, `${h}/.claude/jobs/1/tmp/ph/a.png`]) assert.ok(isTemporary(p, claude), p);
+  for (const p of [`${h}/dev/shop/.private/evidence/a.png`, `${h}/dev/shop/out/a.png`, `${h}/dev/shop/tmp/a.png`, `${h}/.claude/shots/a.png`, "/tmp/../srv/a.png", "/tmpfiles/a.png", `${h}/Pictures/.playwright.png`, `${h}/.claude-other/tmp/a.png`]) assert.ok(!isTemporary(p, claude), p);
+});
+
+test("the list and the delete both keep to that", async () => {
+  const project = mkdtempSync("/var/tmp/hwee-project-"); after(() => rmSync(project, { recursive: true, force: true }));
+  const d = saved("acme"); d.you("Go"); const temporary = d.file("shot.png"), proof = join(project, "proof.png"); writeFileSync(proof, png(5, 5));
+  d.says(`I look at ${temporary} and ${proof}`, "tool_use"); d.says("Done.");
+  const r = await look(); assert.deepEqual(files(r, d.id), [1, 1, 1, 0]); assert.ok(existsSync(proof));
+  assert.equal((await cleanAll(r.stamp, [{ profile: "acme", id: d.id }], 0)).files, 1); assert.deepEqual([existsSync(temporary), existsSync(proof)], [false, true]);
 });

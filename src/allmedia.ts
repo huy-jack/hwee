@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
 import { setImmediate as pause } from "node:timers/promises";
 import { clean, inGit, locksOf, mentionsOf, type Cleaned } from "./clean.ts";
 import { makeGallery } from "./gallery.ts";
 import { openSessions } from "./link.ts";
 import { transcripts } from "./list.ts";
 import { writeSecret } from "./login.ts";
-import { DIR } from "./paths.ts";
-import { profileIds, type Profile } from "./profile.ts";
+import { CACHE, DIR } from "./paths.ts";
+import { dirOf, profileIds, type Profile } from "./profile.ts";
 import { bookOf, bookOnce } from "./results.ts";
 import { listRunning, saved } from "./sessions.ts";
 import { findTranscript } from "./transcript.ts";
@@ -23,6 +24,15 @@ export async function openNow(): Promise<{ id: string; paths: Set<string> }[]> {
   return (await Promise.all([...ids].map(async ([id, profile]) => { const path = await findTranscript(profile, id); return path ? [{ id, paths: mentionsOf((await bookOf(path)).seen) }] : []; }))).flat();
 }
 export const othersThan = async (id: string) => (await openNow()).filter((o) => o.id !== id).map((o) => o.paths);
+
+/**
+ * In a place for things that nobody keeps. Only these go without a look at each picture. In a project folder a picture can be
+ * proof for a ticket, or the work itself: no answer has to name it, and Git does not have to know it. A place that is not here stays.
+ */
+export function isTemporary(path: string, claude = profileIds().map(dirOf)): boolean {
+  const p = resolve(path), under = (root: string) => p.startsWith(resolve(root) + sep);
+  return ["/tmp", tmpdir(), CACHE].some(under) || p.split(sep).slice(0, -1).some((part) => part.startsWith(".playwright")) || claude.some((root) => under(root) && p.slice(resolve(root).length).split(sep).slice(0, -1).includes("tmp"));
+}
 
 /** One file of a conversation. `stays`: a rule that never changes keeps it. */
 type Kept = { id: string; path: string; image: boolean; forYou: boolean; stays: boolean; at: number };
@@ -40,7 +50,7 @@ async function lookInto(path: string): Promise<Kept[]> {
 
 export const AGES = [0, 7, 30] as const;
 type Sum = { files: number; bytes: number };
-export type Talk = { profile: Profile; id: string; title: string; at: number; /** Claude's checks that may go: all, older than 7 days, older than 30 days. */ checks: Sum[]; /** Files that an answer shows. They stay. */ forYou: Sum };
+export type Talk = { profile: Profile; id: string; title: string; at: number; /** Claude's checks in temporary folders, which may go: all, older than 7 days, older than 30 days. */ checks: Sum[]; /** Files that an answer shows. They stay. */ forYou: Sum };
 export type AllMedia = { /** While it looks: how far it is. */ looks: { done: number; of: number } | null; problem: string; /** Changes with each look: what you press must be about what you see. */ stamp: string; at: number; talks: Talk[]; /** All together, each file once. */ total: Sum; checks: Sum[] };
 type Check = { id: string; size: number; changed: number; age: number };
 let now: AllMedia = { looks: null, problem: "", stamp: "", at: 0, talks: [], total: { files: 0, bytes: 0 }, checks: AGES.map(() => ({ files: 0, bytes: 0 })) }, chosen = new Map<string, { path: string; checks: Check[] }>(), shown = new Set<string>();
@@ -67,7 +77,7 @@ async function look(): Promise<void> {
       if (!s) continue;
       if (!counted.has(f.path)) { counted.add(f.path); add(total, s.size); }
       if (f.forYou) { if (!mine.has(f.path)) add(forYou, s.size); mine.add(f.path); continue; }
-      if (!f.image || f.stays || shown.has(f.path) || inRepo.has(f.path) || unsure.has(f.path) || list.has(f.path) || open.some((o) => o.id !== t.id && o.paths.has(f.path))) continue;
+      if (!f.image || f.stays || !isTemporary(f.path) || shown.has(f.path) || inRepo.has(f.path) || unsure.has(f.path) || list.has(f.path) || open.some((o) => o.id !== t.id && o.paths.has(f.path))) continue;
       const age = (at - Math.max(f.at, s.mtimeMs)) / DAY; list.set(f.path, { id: f.id, size: s.size, changed: s.mtimeMs, age });
       AGES.forEach((days, i) => { if (age >= days) { add(checks[i], s.size); if (!checked.has(`${days} ${f.path}`)) { checked.add(`${days} ${f.path}`); add(sums[i], s.size); } } });
     }
@@ -82,14 +92,14 @@ export function allMedia(fresh = false): AllMedia {
   if (!now.looks && (fresh || !now.stamp)) { now = { ...now, looks: { done: 0, of: 0 } }; void look().catch((e: Error) => { console.error(`Pictures of all sessions: ${e.message}`); now = { ...now, looks: null, problem: e.message.split("\n")[0], stamp: now.stamp || "none" }; }); }
   return now;
 }
-/** Deletes Claude's checks of these sessions: only pictures, never what an answer shows. */
+/** Deletes Claude's checks of these sessions: only pictures in temporary folders, never what an answer shows. */
 export async function cleanAll(stamp: string, talks: { profile: string; id: string }[], days: number): Promise<Omit<Cleaned, "batch"> & { batches: string[] }> {
   if (now.looks || stamp !== now.stamp) throw new Error("The list is old. Look again first.");
   const open = await openNow(), out = { batches: [] as string[], files: 0, bytes: 0, kept: [] as Cleaned["kept"] };
   for (const { profile, id } of talks) {
     const c = chosen.get(`${profile} ${id}`), wanted = c?.checks.filter((x) => x.age >= days) ?? [];
     if (!c || !wanted.length) continue;
-    const { batch, files, bytes, kept } = await clean(c.path, wanted, now.talks.find((t) => t.id === id && t.profile === profile)?.title ?? "", open.filter((o) => o.id !== id).map((o) => o.paths), (p) => p.kind === "image" && !p.forYou && !shown.has(p.path));
+    const { batch, files, bytes, kept } = await clean(c.path, wanted, now.talks.find((t) => t.id === id && t.profile === profile)?.title ?? "", open.filter((o) => o.id !== id).map((o) => o.paths), (p) => p.kind === "image" && !p.forYou && isTemporary(p.path) && !shown.has(p.path));
     if (batch) out.batches.push(batch);
     out.files += files; out.bytes += bytes; out.kept.push(...kept);
   }

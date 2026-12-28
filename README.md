@@ -53,7 +53,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **Use a real terminal** | The terminal button, or ``Ctrl ` ``, opens a shell in the folder of the session, also on your phone. It goes on when you close the page. A command that asks for a password or needs a full screen goes there with one click, and you press Enter. **Ask Claude** puts what you see in the message box |
 | **See pictures in the answer** | Pictures, videos and sound show below the text that names them, with their full path. Click one to see it large, to go through all of them, or to save it on the device that you hold |
 | **Find a picture** | "Images and videos" keeps them in groups: one group for each message of yours. What Claude made for you is apart from what it only looked at for its own work |
-| **Free the disk** | Delete the pictures and videos of a session, or Claude's own checks of all sessions. A file that you gave, that is in Git or that another session uses stays. What you delete can come back for 7 days |
+| **Free the disk** | Delete the pictures and videos of a session, or, for all sessions together, the pictures in temporary folders that Claude only looked at. A file that you gave, that is in Git or that another session uses stays. What you delete can come back for 7 days |
 | **See diagrams** | A diagram in an answer is a picture. Zoom in, copy it or save it |
 | **Watch the browser** | See the page that Claude has open, and take over for a login |
 | **Keep work and private apart** | A profile for each Claude login, with its own folders |
