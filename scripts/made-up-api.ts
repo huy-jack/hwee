@@ -11,8 +11,8 @@ import { join, resolve } from "node:path";
  * test has a home folder of its own, a made-up key, and a proxy that is not there, so nothing can leave the computer.
  */
 export type Seen = { at: string; model: string; text: string; system: string };
-/** "read:<path>" reads that file with the Read tool, then answers. */
-export type Says = `read:${string}` | "ok" | "tool" | "403" | "429" | "long" | "hang" | "busy";
+/** "read:<path>" reads that file with the Read tool, then answers. "write:<path>" writes to it. */
+export type Says = `read:${string}` | `write:${string}` | "ok" | "tool" | "403" | "429" | "long" | "hang" | "busy";
 /** Each profile has a path of its own, so the API knows who asks and can answer each in another way. */
 export async function madeUpApi() {
   const seen: Seen[] = [], says: Record<string, Says> = {}, held: (() => void)[] = [];
@@ -23,15 +23,15 @@ export async function madeUpApi() {
     const b = JSON.parse(raw);
     if (!b.tools?.length) return error(400, "invalid_request_error", "only the main conversation is answered"); // for example the name of a session
     seen.push({ at, model: b.model, text: JSON.stringify(b.messages), system: JSON.stringify(b.system ?? "") });
-    const asked = says[at] ?? "ok", did = JSON.stringify(b.messages.slice(b.messages.findLastIndex((m: any) => m.role === "assistant") + 1)).includes('"tool_result"'), say = did && asked.startsWith("read:") ? "ok" : asked;
+    const asked = says[at] ?? "ok", did = JSON.stringify(b.messages.slice(b.messages.findLastIndex((m: any) => m.role === "assistant") + 1)).includes('"tool_result"'), say = did && /^(read|write):/.test(asked) ? "ok" : asked;
     if (say === "hang") await new Promise<void>((go) => held.push(go));
     if (say === "403") return error(403, "permission_error", "This organization is refused.");
     if (say === "429") return error(429, "rate_limit_error", "The limit is reached.");
     if (say === "long") return error(400, "invalid_request_error", "prompt is too long: 300000 tokens > 200000 maximum");
     if (say === "busy") return error(529, "overloaded_error", "Overloaded");
     const id = `msg_${randomUUID().replaceAll("-", "")}`, usage = { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 0, output_tokens: 5 };
-    const input = say === "tool" ? { command: "touch made-by-tool" } : say.startsWith("read:") ? { file_path: say.slice(5) } : null;
-    const part = input ? { type: "tool_use", id: `toolu_${randomUUID().replaceAll("-", "")}`, name: say === "tool" ? "Bash" : "Read", input: {} } : { type: "text", text: "" };
+    const input = say === "tool" ? { command: "touch made-by-tool" } : say.startsWith("read:") ? { file_path: say.slice(5) } : say.startsWith("write:") ? { file_path: say.slice(6), content: "changed" } : null;
+    const part = input ? { type: "tool_use", id: `toolu_${randomUUID().replaceAll("-", "")}`, name: say === "tool" ? "Bash" : say.startsWith("write:") ? "Write" : "Read", input: {} } : { type: "text", text: "" };
     res.writeHead(200, { "content-type": "text/event-stream" });
     const send = (type: string, o: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...o })}\n\n`);
     send("message_start", { message: { id, type: "message", role: "assistant", model: b.model, content: [], stop_reason: null, stop_sequence: null, usage } });
@@ -56,12 +56,13 @@ export async function until<T>(what: string, look: () => T | Promise<T>, ms = 15
     await new Promise((r) => setTimeout(r, 40));
   }
 }
-/** A home folder with the profiles "a" and "b", and the session service on it. */
+/** A home folder with the profiles "a" and "b", and more when `sends` names them, and the session service on it. */
 export async function home(api: Api, sends: Record<string, string[]> = { a: ["b"], b: ["a"] }, /** A real one only for a test with the page service. */ port = 1) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mv-"))), state = join(root, "state"), work = join(root, "work"), dir = (p: string) => join(root, p), bin = join(root, "claude");
   for (const d of [state, work, join(root, "run")]) mkdirSync(d);
-  for (const p of ["a", "b"]) { mkdirSync(dir(p)); writeFileSync(join(dir(p), "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: `${api.url}/${p}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CODE_MAX_RETRIES: "0" } })); }
-  const profiles = (more: Record<string, object> = {}, to = sends) => writeFileSync(join(state, "profiles.json"), JSON.stringify({ profiles: ["a", "b"].map((id) => ({ id, name: id.toUpperCase(), dir: dir(id), folders: [], colour: "pink", keys: true, sendsTo: to[id] ?? [], ...more[id] })) }));
+  const all = [...new Set(["a", "b", ...Object.keys(sends)])];
+  for (const p of all) { mkdirSync(dir(p)); writeFileSync(join(dir(p), "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: `${api.url}/${p}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_CODE_MAX_RETRIES: "0" } })); }
+  const profiles = (more: Record<string, object> = {}, to = sends) => writeFileSync(join(state, "profiles.json"), JSON.stringify({ profiles: all.map((id) => ({ id, name: id.toUpperCase(), dir: dir(id), folders: [], colour: "pink", keys: true, sendsTo: to[id] ?? [], ...more[id] })) }));
   profiles();
   // `claude agents --json`: nothing runs outside this service. `claude auth status --json`: every profile has a login.
   writeFileSync(bin, "#!/bin/sh\n[ \"$1\" = auth ] && echo '{\"loggedIn\":true}' || echo '[]'\n"); chmodSync(bin, 0o755);

@@ -8,7 +8,7 @@ import { HttpError } from "./http.ts";
 import { live, LiveSession, MAX_LIVE, type First, type Photo } from "./live.ts";
 import { folderOf, locate } from "./locate.ts";
 import type { Mode } from "./modes.ts";
-import { allMoves, cameFrom, dropMove, noteMove, wentTo, type Move } from "./moved.ts";
+import { allMoves, cameFrom, dropMove, heldBy, noteMove, wentTo, type Move } from "./moved.ts";
 import { dirOf, maySend, nameOf, wrongFolder, type Profile } from "./profile.ts";
 import { linkOf, projectOf, sameProjects } from "./project.ts";
 import { listRunning } from "./sessions.ts";
@@ -50,6 +50,8 @@ async function check(o: Order): Promise<{ title: string; cwd: string; file: stri
   if (o.to === o.profile) throw new HttpError(400, "This session is in that profile already.");
   dirOf(o.to);
   if (!maySend(o.profile, o.to)) throw new HttpError(403, `Sessions of ${nameOf(o.profile)} may not continue in ${nameOf(o.to)}: this is not turned on in Settings, Profiles.`);
+  const first = heldBy(o.id, o.to);
+  if (first) throw new HttpError(403, `This conversation came from ${nameOf(first)}, and sessions of ${nameOf(first)} may not continue in ${nameOf(o.to)}: this is not turned on in Settings, Profiles.`);
   if (o.text.startsWith("!")) throw new HttpError(400, "The first message goes to Claude, so it cannot be a command that starts with \"!\".");
   if (/^\/(clear|new|reset)\b/.test(o.text)) throw new HttpError(400, "The first message cannot be /clear: it would drop the conversation that you take along.");
   if (isLeaving(o.id) || isArriving(o.id)) throw new HttpError(409, "This session is on its way to another profile already.");
@@ -74,17 +76,26 @@ async function check(o: Order): Promise<{ title: string; cwd: string; file: stri
 async function start(o: Order): Promise<LiveSession> {
   const { title, cwd, file, folder } = await check(o), owned = live.get(o.id), before = dirname(file), beside = join(before, o.id), was = cameFrom(o.id);
   const whole = o.kind === "whole", id = randomUUID();
-  // It was refused before, and you try again: what you wrote then is in the box of the page, or still in the note.
-  const unread = owned ? await owned.handOver() : [];
-  const text = [...unread.map((u) => u.text), o.text].filter(Boolean).join("\n\n"), photos = [...unread.flatMap((u) => u.photos), ...o.photos];
+  // It was refused before, and you did not take back what you wrote then: this note takes the place of that one, so the text goes along.
+  const failed = wentTo(o.id), old = failed?.state === "failed" ? wrote(failed) : { text: "", photos: [] }, same = old.text === o.text || old.text.endsWith(`\n\n${o.text}`);
+  const all = (unread: { text: string; photos: Photo[] }[]) => ({ text: [old.text, ...unread.map((u) => u.text), same && !unread.length ? "" : o.text].filter(Boolean).join("\n\n"), photos: [...old.photos, ...unread.flatMap((u) => u.photos), ...o.photos] });
+  let { text, photos } = all([]);
   const note: Move = {
     from: { profile: o.profile, id: o.id }, to: { profile: o.to, id }, kind: o.kind, state: "starting", at: Date.now(), text, photos: photos.length, why: "",
     folder, made: !existsSync(folder), temp: whole ? randomUUID() : "", reads: whole ? [...(existsSync(beside) ? [beside] : []), ...(was?.reads ?? [])] : [], file: whole ? (was?.file ?? "") : file, told: false,
   };
-  noteMove(note);
+  // Before anything stops: without a note on the disk, a restart in the middle could not go back.
+  try { noteMove(note, true); } catch (e) { throw new HttpError(507, `Hwee could not save its note about this, so nothing changed: ${(e as Error).message}`); }
+  if (failed) kept.delete(failed.to.id);
   kept.set(id, photos);
   let next: LiveSession | undefined;
   try {
+    const unread = owned ? await owned.handOver() : [];
+    if (unread.length) {
+      ({ text, photos } = all(unread));
+      note.text = text; note.photos = photos.length;
+      kept.set(id, photos); noteMove(note);
+    }
     await owned?.quiet();
     note.at = Date.now();
     noteMove(note);
@@ -114,13 +125,12 @@ async function start(o: Order): Promise<LiveSession> {
 
 /** The other account answered. */
 function finish(note: Move): void {
-  live.get(note.from.id)?.close();
-  rmSync(join(note.folder, `${note.temp || "-"}.jsonl`), { force: true });
+  try { live.get(note.from.id)?.close(); rmSync(join(note.folder, `${note.temp || "-"}.jsonl`), { force: true }); } catch (e) { console.error(`Something of a move is still in ${note.folder}: ${(e as Error).message}`); }
   kept.delete(note.to.id); going.delete(note.from.id);
   noteMove({ ...note, state: "done", text: "", photos: 0 });
 }
 async function undo(note: Move, next: LiveSession | undefined, r: Exclude<First, { ok: true }>): Promise<void> {
-  await next?.end();
+  try { await next?.end(); } catch (e) { console.error(`The new session of a move did not close well: ${(e as Error).message}`); }
   try { await clean(note); } catch (e) { console.error(`Something of a move is still in ${note.folder}: ${(e as Error).message}`); }
   going.delete(note.from.id);
   noteMove({ ...note, state: "failed", why: r.why, ...(r.stop && { stop: r.stop }), ...(r.cancelled && { cancelled: true }) });
@@ -135,40 +145,45 @@ async function clean({ to, temp, folder, made }: Move): Promise<void> {
 }
 
 /** What a session from another profile may read there. The right to one file or one folder, never to the whole project. */
-export function rights(m: Pick<Move, "reads" | "file"> | undefined): { reads: string[]; allow: string[] } {
-  return { reads: (m?.reads ?? []).filter((p) => existsSync(p)), allow: m?.file ? [`Read(/${m.file})`] : [] };
+export function rights(m: Pick<Move, "reads" | "file"> | undefined): { allow: string[] } {
+  // Only a rule for reading: a folder that is added to the session can also be written to when edits need no question.
+  return { allow: [...(m?.reads ?? []).map((p) => `Read(/${p}/**)`), ...(m?.file ? [`Read(/${m.file})`] : [])] };
 }
 
 export function cancelMove(id: string): void {
   const m = isLeaving(id) ?? isArriving(id);
   if (!m || !live.get(m.to.id)?.cancelFirst()) throw new HttpError(409, m ? "This is starting or ending just now. Look again in a few seconds." : "Too late: this move has ended already.");
 }
-/** You have seen that it did not work. Gives back what you wrote. */
-export function dropFailed(id: string): { text: string; photos: Photo[] } {
-  const m = wentTo(id);
-  if (m?.state !== "failed") throw new HttpError(409, "There is nothing to put back.");
+/** What you wrote for a move that did not work. */
+function wrote(m: Move): { text: string; photos: Photo[] } {
   const photos = kept.get(m.to.id) ?? [];
-  kept.delete(m.to.id);
-  dropMove(m);
   return { text: m.photos > photos.length ? `${m.text}\n(${m.photos} photos were not kept)`.trim() : m.text, photos };
+}
+/** You have seen that it did not work. Gives back what you wrote, and forgets it only when the page says that it has it: `got` is the id from the first answer. */
+export function dropFailed(id: string, got?: unknown): { id?: string; text?: string; photos?: Photo[] } {
+  const m = wentTo(id);
+  if (got !== undefined) {
+    if (m?.state === "failed" && m.to.id === got) { kept.delete(m.to.id); dropMove(m); }
+    return {};
+  }
+  if (m?.state !== "failed") throw new HttpError(409, "There is nothing to put back.");
+  return { id: m.to.id, ...wrote(m) };
 }
 export function carried(id: string): void {
   const m = cameFrom(id);
   if (m?.state === "done" && !m.told) noteMove({ ...m, told: true });
 }
 
-/** After a restart in the middle. Gives the sessions that must not open again. */
-export async function settleMoves(): Promise<Set<string>> {
-  const skip = new Set<string>();
+/** After a restart in the middle. `skip` hears at once which session must not open again: this service can stop before all are looked at. */
+export async function settleMoves(skip: (id: string) => void): Promise<void> {
   for (const m of allMoves().filter((o) => o.state === "starting")) {
     try {
       // The process of the new session can still write for a moment.
       for (let i = 0; i < 10 && (await listRunning(m.to.profile, 0).catch(() => [])).some((s) => s.sessionId === m.to.id); i++) await new Promise((r) => setTimeout(r, 1_000));
       const path = await findTranscript(m.to.profile, m.to.id), { lines } = path ? await readTail(path) : { lines: [] };
-      if (lines.some((l) => isGood(l) && Date.parse(l.timestamp) > m.at)) { finish(m); skip.add(m.from.id); continue; }
+      if (lines.some((l) => isGood(l) && Date.parse(l.timestamp) > m.at)) { skip(m.from.id); finish(m); continue; }
     } catch (e) { console.error(`The move of session ${m.from.id.slice(0, 8)} was not checked: ${(e as Error).message}`); }
-    skip.add(m.to.id);
+    skip(m.to.id);
     await undo(m, undefined, { ok: false, why: "Hwee restarted before Claude had answered.", stop: null }).catch((e) => console.error((e as Error).message));
   }
-  return skip;
 }

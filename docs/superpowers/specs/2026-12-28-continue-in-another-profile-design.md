@@ -62,6 +62,7 @@ Tested on 28 December 2026 with Agent SDK 0.3.357 and Haiku 5.5, on one short co
 - Settings, Profiles, Edit has a new part "Sessions may continue in": one switch for each other profile. **All are off.** A new profile starts with all off too.
 - The text at the switch: "The whole conversation goes to the organization of that account, with code and command output. This cannot be undone."
 - A direction counts one way. Acme to Private does not turn on Private to Acme.
+- A conversation keeps the limits of every profile that it came from. After a move from A to B, it goes on to C only when A to C is on too. A copy of it follows the same rule. Going back to A needs only B to A.
 - It is saved in the entry of the source profile in `profiles.json`. When a profile is removed, it leaves the lists of the others.
 - The session service checks it at each move, for a full copy and for a brief. The page alone is not enough.
 - A direction that is off still shows in the dialog, without its button, with a link to the setting.
@@ -157,7 +158,7 @@ flowchart TB
 | Model, effort, permission mode | Yes | Yes |
 | Task list | Yes | Open tasks, as text |
 | Records of subagents | Yes | No |
-| Large tool results saved beside the conversation | They stay in the source folder. The new session may read that one folder | No |
+| Large tool results saved beside the conversation | They stay in the source folder. The new session may read that one folder, and it asks before it changes something there | No |
 | Folder, branch and changed files | The same files on the computer | Same |
 | Undo history of files, "always allow" answers | No | No |
 | Running commands, background work | No. They stop | No |

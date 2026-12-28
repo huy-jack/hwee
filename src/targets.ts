@@ -1,8 +1,10 @@
 import { existsSync } from "node:fs";
 import { makeBrief } from "./brief.ts";
+import type { Leaves } from "./link.ts";
 import { HttpError, standingFolder } from "./http.ts";
 import { dirOf, maySend, nameOf, profileIds, wrongFolder, type Profile } from "./profile.ts";
 import { checkProfile, type LoginCheck } from "./profiles.ts";
+import { heldBy } from "./moved.ts";
 import { linkOf, sameProjects } from "./project.ts";
 import { NOTHING, roomOf, type Model, type Room, type Window } from "./room.ts";
 import { describe } from "./sessions.ts";
@@ -17,16 +19,18 @@ export type Target = {
   windows: Window[]; known: boolean;
   /** The model of the session, as this account names it. Empty: it does not have it, so you choose one. */ model: string; models: Model[];
 };
-export type Targets = { title: string; cwd: string; /** Null: not known. */ tokens: { whole: number | null; brief: number }; targets: Target[] };
+export type Targets = { title: string; cwd: string; /** Null: not known. */ tokens: { whole: number | null; brief: number }; targets: Target[]; /** Not there when it is closed. */ open?: Leaves };
 type Look = { room: (p: Profile) => Promise<Room>; login: (p: Profile) => Promise<LoginCheck> };
 
 const NONE = { why: "", warn: "", paid: false, windows: [], known: false, model: "", models: [] };
 const time = (at: string | null) => (at ? `, until ${new Date(at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "");
 const lower = (w: Window) => w.name.toLowerCase();
 
-async function one(from: Profile, to: Profile, cwd: string, path: string, wanted: string, look: Look): Promise<Target> {
+async function one(id: string, from: Profile, to: Profile, cwd: string, path: string, wanted: string, look: Look): Promise<Target> {
   const base = { profile: to, name: nameOf(to), ...NONE }, no = (block: Block, why: string, more: Partial<Target> = {}): Target => ({ ...base, block, why, ...more });
   if (!maySend(from, to)) return no("off", "Not turned on");
+  const first = heldBy(id, to);
+  if (first) return no("off", `Not turned on for ${nameOf(first)}, where this conversation came from.`);
   const wrong = wrongFolder(to, cwd);
   if (wrong) return no("folder", wrong);
   if (!existsSync(dirOf(to))) return no("login", "Not logged in yet.");
@@ -57,6 +61,6 @@ export async function targetsOf(profile: Profile, id: string, { model }: { model
   const [{ title, cwd }, { lines }, brief] = await Promise.all([describe(path), readTail(path), makeBrief(profile, id, path)]);
   const last = lines.findLast((l) => l?.type === "assistant" && !l.isSidechain && l.message?.usage && l.message.model !== "<synthetic>")?.message, u = last?.usage;
   const whole = u ? ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"].reduce((n, k) => n + (Number(u[k]) || 0), 0) : null, here = standingFolder(cwd);
-  const targets = await Promise.all(profileIds().filter((p) => p !== profile).map((p) => one(profile, p, here, path, model || last?.model || "default", look)));
+  const targets = await Promise.all(profileIds().filter((p) => p !== profile).map((p) => one(id, profile, p, here, path, model || last?.model || "default", look)));
   return { title: title || id.slice(0, 8), cwd: here, tokens: { whole, brief: Math.ceil(brief.length / 4) }, targets };
 }

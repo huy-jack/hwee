@@ -8,11 +8,11 @@ import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from 
 import { catalog, dropMoves, isUnused, live, LiveSession, moves, whatStops, type LiveEvent, type Photo } from "./src/live.ts";
 import { prepareGroups } from "./src/contain.ts";
 import { promptAt } from "./src/earlier.ts";
-import type { Open } from "./src/link.ts";
+import type { Leaves, Open } from "./src/link.ts";
 import { folderOf, locate } from "./src/locate.ts";
 import { EFFORTS, MODES, type Mode } from "./src/modes.ts";
 import { carried, cancelMove, carry, dropFailed, isArriving, isLeaving, leaveMoves, rights, settleMoves } from "./src/move.ts";
-import { cameFrom, moveOf, onMove } from "./src/moved.ts";
+import { cameFrom, moveOf, noteCopy, onMove } from "./src/moved.ts";
 import { sessionPart } from "./src/part.ts";
 import { FILES_DIR, gitTop, nameOf, type Profile, wrongFolder } from "./src/profile.ts";
 import { reopenAll, saveOpen, waits } from "./src/reopen.ts";
@@ -88,7 +88,9 @@ async function copyOf(profile: Profile, id: string, upTo: string, mode: Mode): P
   const { session } = await locate(profile, id, 3_000), path = await findTranscript(profile, id);
   const items = path ? (await readTail(path)).items : [], end = items.findIndex((i) => i.kind === "text" && i.uuid === upTo);
   if (end < 0) throw new HttpError(404, "This answer is not saved yet, or it is too far back.");
-  return new LiveSession({ profile, cwd: folderOf(session.cwd), title: `Copy: ${session.title.slice(0, 90)}`, mode, copy: { of: id, upTo }, ...rights(cameFrom(id)), history: [...items.slice(0, end + 1), { kind: "note", text: "This is a copy. The first conversation stays as it is. Files on the computer are the same for both." }] });
+  const next = new LiveSession({ profile, cwd: folderOf(session.cwd), title: `Copy: ${session.title.slice(0, 90)}`, mode, copy: { of: id, upTo }, ...rights(cameFrom(id)), history: [...items.slice(0, end + 1), { kind: "note", text: "This is a copy. The first conversation stays as it is. Files on the computer are the same for both." }] });
+  noteCopy(id, { profile, id: next.id }, true);
+  return next;
 }
 
 /**
@@ -109,6 +111,7 @@ async function editOf(profile: Profile, id: string, uuid: string, mode: Mode, { 
     history: [...at.before, { kind: "note", text: "You edited your message here. The conversation from before is in the list. Files on the computer stay as they are." }],
   });
   try { await next.ready(); } catch (e) { next.close(); throw new HttpError(502, `The new session did not start, so nothing changed here: ${(e as Error).message}`); }
+  noteCopy(id, { profile, id: next.id }, Boolean(at.parent));
   const back = owned ? await owned.giveUp() : [];
   next.say(text, photos);
   return { session: next.summary(), back };
@@ -202,6 +205,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     await Promise.all(all.map(async (s) => s.takeName(await savedNames(s.profile, s.id).catch(() => ({ name: "", made: "" })))));
     return json(res, 200, { sessions: all.map((s) => ({ ...s.summary(), browser: s.browser, used: s.browserUsed })), limits: all.map((s) => ({ profile: s.profile, fiveHour: s.meter.fiveHour })), moves, part: PART, started: STARTED, waits: waits(), carries: true } satisfies Open);
   }
+  // What a move of this session stops, and what goes along by itself.
+  if (req.method === "GET" && url.pathname === "/leaves") {
+    const s = live.get(url.searchParams.get("id") ?? "");
+    return json(res, 200, s ? { work: s.workNow.map((w) => w.title), unread: s.halted ? s.halted.unsent.length : s.items.filter((i) => i.kind === "user" && i.queued).length, model: s.model } satisfies Leaves : {});
+  }
   if (req.method === "GET" && url.pathname === "/memory") return json(res, 200, { sessions: [...live.values()].map((s) => s.memory()).filter((m) => m !== null) });
   if (req.method === "GET" && url.pathname === "/api/catalog") return json(res, 200, await catalog(parseProfile(url.searchParams.get("profile")), parseFolder(url.searchParams.get("cwd"))));
   const match = url.pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})\/(\w+)$/);
@@ -262,11 +270,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     case "move": {
       const { text, photos } = parseMessage(body);
       if (body.kind !== "whole" && body.kind !== "brief") throw new HttpError(400, "Say what goes along.");
-      const next = await carry({ id, profile: parseProfile(body.profile), to: parseProfile(body.to), kind: body.kind, brief: body.kind === "brief" ? parseText(body.brief).slice(0, 20_000) : "", text, photos, mode: body.own === true && owned ? owned.mode : parseMode(body.mode), model: body.model ? parseModel(body.model) : undefined, effort: body.effort ? parseEffort(body.effort) : undefined });
+      const next = await carry({ id, profile: parseProfile(body.profile), to: parseProfile(body.to), kind: body.kind, brief: body.kind === "brief" ? parseText(body.brief).slice(0, 20_000) : "", text, photos, mode: owned ? owned.mode : parseMode(body.mode), model: body.model ? parseModel(body.model) : undefined, effort: body.effort ? parseEffort(body.effort) : undefined });
       return json(res, 201, next.summary());
     }
     case "cancelmove": cancelMove(id); return json(res, 200, {});
-    case "dropmove": return json(res, 200, dropFailed(id));
+    case "dropmove": return json(res, 200, dropFailed(id, body.id));
     case "message": {
       const { text, photos } = parseMessage(body);
       const session = owned ?? (await resumeHere(parseProfile(body.profile), id, parseMode(body.mode)));
@@ -361,7 +369,7 @@ export const listen = (): Promise<void> => holdSocket(server, SOCKET, "session",
 /** Opens the sessions of the last run again. */
 export function begin(): void {
   setInterval(() => { for (const s of live.values()) s.tellEnded(); }, 3_000);
-  void settleMoves().then((skip) => reopenAll((o) => resumeHere(o.profile, o.id, o.mode, { model: o.model === "default" ? undefined : o.model, effort: o.effort || undefined, halted: o.busy || o.unsent.length ? { unsent: o.unsent } : null }), readState("settings.json", { reopen: true }).reopen !== false, skip)).catch(console.error);
+  void reopenAll((o) => resumeHere(o.profile, o.id, o.mode, { model: o.model === "default" ? undefined : o.model, effort: o.effort || undefined, halted: o.busy || o.unsent.length ? { unsent: o.unsent } : null }), readState("settings.json", { reopen: true }).reopen !== false, settleMoves).catch(console.error);
 }
 export function stop(): void {
   leaveMoves();

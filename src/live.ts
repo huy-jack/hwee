@@ -165,7 +165,7 @@ type Start = { profile: Profile; cwd: string; title: string; mode: Mode; model?:
   /** A new conversation that starts as a copy of another one, up to one answer or whole. */ copy?: { of: string; upTo?: string };
   /** For a new conversation whose id must be known before. */ id?: string; /** The title stays, as with a copy. */ named?: boolean;
   /** It comes from another profile: `first` says if its account works. */ first?: boolean;
-  /** More folders that it may read. */ reads?: string[]; /** More rules for what it may do without a question. */ allow?: string[];
+  /** More rules for what it may do without a question. */ allow?: string[];
   /** Claude Code makes a worktree with this name and works in it. */ worktree?: string };
 
 /** As Claude Code itself saves a "!" command. */
@@ -278,7 +278,7 @@ export class LiveSession {
         // Without their names here, an SDK session has no task list.
         allowedTools: ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", ...(o.allow ?? [])],
         // The files you attach are here. Without this, Claude asks before it reads one.
-        additionalDirectories: [FILES_DIR, ...(o.reads ?? [])],
+        additionalDirectories: [FILES_DIR],
         includePartialMessages: true,
         promptSuggestions: true,
         hooks: this.#browserHooks(),

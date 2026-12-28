@@ -46,6 +46,9 @@ export async function openSessions(): Promise<Open> {
 }
 /** The memory of each open session, measured by its own group. */
 export const openMemory = (): Promise<{ sessions: { id: string; pid: number; mb: number | null; limitGb: number }[] }> => ask("GET", "/memory");
+/** Of an open session. An older service does not know it, and a closed one has nothing: then it is null. */
+export type Leaves = { work: string[]; unread: number; /** What it runs with now. */ model: string };
+export const leaves = (id: string): Promise<Leaves | null> => ask("GET", `/leaves?id=${id}`).then((r) => (r.work ? r : null), () => null);
 /** The session service itself looks if one is unused, so none is closed that just got a message. */
 export const closeUnused = (hours: number): Promise<void> => ask("POST", "/close-unused", { hours });
 

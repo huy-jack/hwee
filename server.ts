@@ -14,7 +14,7 @@ import { isHttps, isPublic, sourceOf } from "./src/gate.ts";
 import { isKnown, ownNames, refusal } from "./src/hosts.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, history, startHealth } from "./src/health.ts";
-import { closeTerminal, closeUnused, forward, joinTerminal, newTerminal, openSessions, openTerminals, refuseLine, relay, renewTerminals, wholeBody } from "./src/link.ts";
+import { closeTerminal, closeUnused, forward, joinTerminal, leaves, newTerminal, openSessions, openTerminals, refuseLine, relay, renewTerminals, wholeBody } from "./src/link.ts";
 import { askInvite, cancelInvite, newInvite, shownInvite, useInvite } from "./src/invites.ts";
 import { isKey, once } from "./src/once.ts";
 import { withAsking } from "./src/asking.ts";
@@ -167,7 +167,7 @@ async function moveOne({ profile, to, kind, text, mode }: { profile: Profile; to
   if (!target || target.block) throw new HttpError(409, target?.why ?? "This session is in that profile already.");
   if (!target.model && target.models.length) throw new HttpError(409, `${target.name} cannot use the model of this session now. Continue it alone, then you can choose another one.`);
   await admit(new URL("http://x/"));
-  const { status, body } = await relay(`/api/sessions/${id}/move`, Buffer.from(JSON.stringify({ profile, to, kind, text, mode, own: true, ...(kind === "brief" && { brief: await briefOf(profile, id) }) }))), answer = JSON.parse(String(body));
+  const { status, body } = await relay(`/api/sessions/${id}/move`, Buffer.from(JSON.stringify({ profile, to, kind, text, mode, ...(kind === "brief" && { brief: await briefOf(profile, id) }) }))), answer = JSON.parse(String(body));
   if (status !== 201) throw new HttpError(status, answer.error);
   return answer.id;
 }
@@ -308,7 +308,10 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     }
     const profile = parseProfile(url.searchParams.get("profile"));
     const path = await findTranscript(profile, id);
-    if (what === "targets") return json(res, 200, await targetsOf(profile, id, { model: (url.searchParams.get("model") ?? "").slice(0, 80) }));
+    if (what === "targets") {
+      const open = await leaves(id), model = (url.searchParams.get("model") ?? "").slice(0, 80) || (open && open.model !== "default" ? open.model : "");
+      return json(res, 200, { ...(await targetsOf(profile, id, { model })), ...(open && { open }) });
+    }
     if (what === "brief") {
       const text = await briefOf(profile, id);
       if (!text) throw new HttpError(409, "This session has saved nothing yet. Try again in a few seconds.");

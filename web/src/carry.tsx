@@ -20,10 +20,13 @@ export const canMove = (s: Which, x: State = get()): boolean => x.carries && x.p
 
 /** What you wrote for a move that did not work goes into the message box again, with its photos. */
 export async function takeBack(id: string): Promise<void> {
-  const back = await call<{ text: string; photos: { data: string; thumb: string }[] }>(`/api/sessions/${id}/dropmove`, {}), { view } = get();
-  if (back.text === GO_ON && !back.photos.length) return;
-  if (view?.id === id) giveBack(view, [back]); else setAside(id, [back]);
+  const path = `/api/sessions/${id}/dropmove`, back = await call<{ id: string; text: string; photos: { data: string; thumb: string }[] }>(path, {}), { view } = get();
+  if (!has.has(back.id) && (back.text !== GO_ON || back.photos.length)) { if (view?.id === id) giveBack(view, [back]); else setAside(id, [back]); }
+  has.add(back.id);
+  await call(path, { id: back.id }); // only now it goes away there: the answer before this one could get lost on the way
 }
+/** What is in the box already, when that last call did not work and you press again. */
+const has = new Set<string>();
 export async function carryPanel(s: Which): Promise<void> {
   if (get().moves[s.id]?.went?.state === "failed") await takeBack(s.id); // else a second try would lose it
   panel("Continue in another profile", <Carry s={s} />);
@@ -48,8 +51,8 @@ function Carry({ s }: { s: Which }) {
   useEffect(() => { if (needsBrief) call<{ text: string }>(`/api/sessions/${s.id}/brief?profile=${s.profile}`).then((r) => setBrief(r.text), (e) => { setKind("whole"); toast(message(e)); }); }, [needsBrief]);
   if (!all) return problem ? <><ErrorLine>{problem}</ErrorLine><div className="actions"><button className="btn" type="button" onClick={() => void load()}>Try again</button></div></> : <Soft>Loading…</Soft>;
 
-  const target = all.targets.find((t) => t.profile === to && !t.block), unread = view?.log.blocks.filter((b) => b.kind === "user" && b.queued).length ?? 0, { whole } = all.tokens;
-  const chooses = Boolean(target && !target.model && target.models.length), stops = { status: s.status, work: view?.work.map((w) => w.title) ?? [] };
+  const target = all.targets.find((t) => t.profile === to && !t.block), unread = view?.log.blocks.filter((b) => b.kind === "user" && b.queued).length ?? all.open?.unread ?? 0, { whole } = all.tokens;
+  const chooses = Boolean(target && !target.model && target.models.length), stops = { status: s.status, work: view?.work.map((w) => w.title) ?? all.open?.work ?? [] };
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!target) return toast("Choose a profile first.");

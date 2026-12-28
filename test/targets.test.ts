@@ -72,3 +72,10 @@ test("what came along does not count as use of the new account", async () => {
   noteMove({ from: { profile: "a", id: ID }, to: { profile: "b", id: NEW }, kind: "whole", state: "done", at: time, text: "", photos: 0, why: "", folder: dir, made: true, temp: "", reads: [], file: "", told: true });
   assert.deepEqual((await tokenUse("b", 0)).total, { fresh: 7, output: 1, cached: 0 });
 });
+test("a conversation that came from a profile that may not send there", async () => {
+  const c = async () => (await targetsOf("b", NEW, {}, look(windows(1, 1)))).targets.find((t) => t.profile === "c")!, all = (a: string[]) => writeFileSync(join(state, "profiles.json"), JSON.stringify({ profiles: [{ id: "a", name: "Aurora", dir: A, folders: [], sendsTo: a }, { id: "b", name: "Boreal", dir: B, folders: [], sendsTo: ["a", "c"] }, { id: "c", name: "Cinder", dir: join(root, "c"), folders: [] }] }));
+  mkdirSync(join(root, "c"), { recursive: true }); mkdirSync(at(B), { recursive: true }); writeFileSync(at(B, `${NEW}.jsonl`), said("user", "Hello"));
+  noteMove({ from: { profile: "a", id: ID }, to: { profile: "b", id: NEW }, kind: "whole", state: "done", at: 1, text: "", photos: 0, why: "", folder: at(B), made: true, temp: "", reads: [], file: "", told: true });
+  all(["b"]); const no = await c(); assert.equal(no.block, "off"); assert.match(no.why, /for Aurora, where this conversation came from/); assert.equal((await targetsOf("b", NEW, {}, look(windows(1, 1)))).targets.find((t) => t.profile === "a")!.block, "", "home again");
+  all(["b", "c"]); assert.equal((await c()).block, "");
+});
