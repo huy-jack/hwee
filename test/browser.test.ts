@@ -30,6 +30,19 @@ test("a browser file that is broken, or of a closed browser, shows nothing", asy
   assert.deepEqual(s, { id: "1" });
 });
 
+test("the second browser of a session is found too: Playwright gives it a number", async () => {
+  const file = (title: string, endpoint: string) => JSON.stringify({ title, endpoint, playwrightLib: "/y", browser: { browserName: "chromium", userDataDir: "/z" } });
+  const names = (title: string) => parseShared(file(title, "/x"))!.name;
+  assert.equal(names("dashboard-ab (2)"), "dashboard-ab"); assert.equal(names("dashboard-ab (12)"), "dashboard-ab"); assert.equal(names("dashboard-ab"), "dashboard-ab");
+  assert.equal(names("a (b)"), "a (b)", "only a number at the end");
+  const at = join(DIR, "second.sock"), open = createServer(); await listen(open, at);
+  try {
+    writeFileSync(join(DIR, "first"), file("dashboard-again", join(DIR, "none.sock"))); writeFileSync(join(DIR, "second"), file("dashboard-again (2)", at));
+    assert.deepEqual((await sharedBrowsers(new Set(["dashboard-again"]))).map((b) => b.endpoint), [at]);
+    assert.equal((await withBrowsers([{ id: "1", browser: "dashboard-again" } as any]))[0].browsing, true);
+  } finally { open.closeAllConnections(); open.close(); }
+});
+
 test("while you have the browser Claude waits, and what you left open stays closed for it", () => {
   const h = new Hold(), P = "mcp__plugin_playwright_playwright__browser_", ask = (tool: string, now: number, input: object = {}) => h.refuses(P + tool, input, now);
   assert.equal(ask("network_request", 0, { index: 1 }), null);

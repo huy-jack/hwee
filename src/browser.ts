@@ -45,8 +45,10 @@ export function parseShared(text: string): Shared | null {
   try {
     const d = JSON.parse(text), kind = d.browser?.browserName;
     if (![d.title, d.endpoint, d.playwrightLib].every((x) => typeof x === "string" && x) || !["chromium", "firefox", "webkit"].includes(kind)) return null;
+    // Claude closed a browser and opened another one: the same server shares that one as "name (2)". It is still the browser of this session.
+    const name = d.title.replace(/ \(\d+\)$/, "");
     // Playwright notes how it started a browser. Nothing noted means that it only joined one.
-    return { name: d.title, endpoint: d.endpoint, lib: d.playwrightLib, kind, remote: !d.browser.userDataDir && !Object.keys(d.browser.launchOptions ?? {}).length };
+    return { name, endpoint: d.endpoint, lib: d.playwrightLib, kind, remote: !d.browser.userDataDir && !Object.keys(d.browser.launchOptions ?? {}).length };
   } catch { return null; }
 }
 const answers = (path: string) => new Promise<boolean>((done) => {
