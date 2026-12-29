@@ -284,7 +284,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.on.set(`POST /api/sessions/${id}/message`, {}); await ask("shop.test/orders, check my last order"); await t.snap("asked");
     t.check(sent().length === 1 && sent()[0].includes("Use your browser for this: shop.test/orders, check my last order. If the page needs something that only I can do, such as a login, ask me and I do it in the Browser panel."), `Claude gets it: ${sent()}`);
     t.check((await t.page.locator(box).inputValue()) === "My own words", "what you wrote in the message box stays");
-    t.fx.send(at, about({ hidden: true }), none); await t.snap("cannot-find"); await t.click('.guide button:text-is("Ask Claude to open it again")'); await t.settle(300); t.check(sent().length === 2 && sent()[1].includes("browser_close"), "Claude opens it again");
+    t.fx.send(at, about({ hidden: true }), none); await t.snap("cannot-find"); t.fx.send(at, { type: "control", control: "you" }); await t.settle(300); await t.click('.guide button:text-is("Ask Claude to open it again")'); await t.settle(300); t.check(sent().length === 2 && sent()[1].includes("browser_close"), "Claude opens it again"); t.check(t.fx.log.filter((l) => l.startsWith("POST")).slice(-2)[0].includes('"control":false'), "your control of a browser that is gone ends first"); t.fx.send(at, { type: "control", control: "claude" });
 
     // After a restart, with logins. Then Chrome on the Mac, which another session uses too.
     t.fx.get(id).lost = data.NOW - 3 * 60 * 60_000; await t.settle(5100); t.fx.send(at, about({ logins: true }), none); await t.snap("after-restart");

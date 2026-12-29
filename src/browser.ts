@@ -106,7 +106,12 @@ export const isShown = (name: string) => [...views.values()].some((v) => v.name 
 /** Few variables on purpose: with DEBUG set, Playwright would write every key you press to the log. */
 export const VIEW_ENV = () => Object.fromEntries(["PATH", "HOME", "USER", "LANG", "XDG_RUNTIME_DIR", "TMPDIR"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
 /** Its browser is closed, so there is nothing to control. Else a panel would keep Claude away from the next one. */
-export function endControl(name: string): void { for (const v of views.values()) if (v.name === name && v.control !== "claude") { v.control = "claude"; v.tell({ type: "control", control: "claude" }); } }
+export function endControl(name: string): void { for (const v of views.values()) if (v.name === name && v.control !== "claude") {
+  v.control = "claude"; v.tell({ type: "control", control: "claude" });
+  if (v.fits) { v.fits = false; if (v.child.connected) v.child.send({ type: "own" } satisfies ToView); } // else the next browser gets the size of your phone
+} }
+/** Claude opened a browser, and did not close it. The first step is noted before the browser is there, so a short time without one is normal. */
+export const isMissing = (name: string, now = Date.now()): boolean => { const n = notedBrowser(name); return n?.open === true && now - n.used > 10_000; };
 /** What the panel says about the browser, next to its picture. */
 async function about(name: string, mine: Shared[]): Promise<ScreenEvent> {
   const remote = mine.some((b) => b.remote), others: string[] = [];
@@ -114,9 +119,7 @@ async function about(name: string, mine: Shared[]): Promise<ScreenEvent> {
     const open = (await openSessions()).sessions.filter((s) => s.browser && s.browser !== name), there = await sharedBrowsers(new Set(open.map((s) => s.browser!)));
     others.push(...open.filter((s) => there.some((b) => b.remote && b.name === s.browser)).map((s) => s.title));
   }
-  // The first step in a browser is noted before the browser is there, so a short time without one is normal.
-  const noted = mine.length ? undefined : notedBrowser(name), hidden = noted?.open === true && Date.now() - noted.used > 10_000;
-  return { type: "about", logins: await hasProfile(name), remote, others, hidden };
+  return { type: "about", logins: await hasProfile(name), remote, others, hidden: !mine.length && isMissing(name) };
 }
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

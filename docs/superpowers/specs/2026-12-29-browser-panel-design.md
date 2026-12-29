@@ -84,6 +84,10 @@ Close Claude's browser, Clear logins. On a phone, Back and Reload are in the men
 
 - The page service already knows who has control. New: the process of a panel can give the page another size, and notes the size it had.
 - The order when you give back: look for a password, put the size back, release the browser, answer the question.
+- The browser of Playwright's MCP server has no fixed size that Playwright knows. There Chrome's debug protocol sets the size, for the
+  connection of the panel only.
+- When the browser closes, the size of the phone is forgotten, so Claude's next browser has its own size.
+- After each change of the size the pictures start again, because a page that stands still often sends no new one.
 - The size also goes back when the connection breaks, when you close the panel and when the page service stops.
   While that happens Claude is still kept out, because your control lasts 2 minutes without a sign of life.
 - Only one panel at a time can change the size: a second one would note the changed size as the own size of the page.

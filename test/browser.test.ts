@@ -137,9 +137,13 @@ test("you see Claude's browser, log in there, and give it back", async (t) => {
   await have({ post, control }); await act(phone); await until("the size of the phone", async () => (await sizes())[0] === "390x700"); await until("its picture, also of a page that stands still", async () => { await act({ t: "seen" }); return of("frame").at(-1)!.width === 390; });
   await act({ t: "own" }); await until("as on a computer", async () => { await act({ t: "seen" }); return (await sizes())[0] === "800x600" && of("frame").at(-1)!.width === 800; }); await act(phone);
   await page.evaluate(() => { window.open("/two"); }); await until("the new window gets it too", async () => (await sizes()).join() === "390x700,390x700");
+  // The browser of Playwright's MCP server is one without a size of its own.
+  const bare = await (await browser.newContext({ viewport: null })).newPage(), bareSize = () => bare.evaluate(() => `${innerWidth}x${innerHeight}`), before = await bareSize(); await bare.setContent("<title>Bare</title>still");
+  const bareTab = () => of("tabs").at(-1)!.tabs.find((x) => x.title === "Bare"); await until("the page without a size", bareTab); await act({ t: "tab", id: bareTab()!.id });
+  await until("it gets the size of the phone", async () => { await act({ t: "seen" }); return (await bareSize()) === "390x700" && of("frame").at(-1)!.width === 390; }); assert.notEqual(before, "390x700");
   const later = new AbortController(), second = panel(later); await until("a second panel", () => second.of("tabs").at(-1)?.tabs.length); await have(second);
   assert.equal((await second.act(phone)).status, 409, "a second device would note the wrong size"); await second.post({ control: false }); later.abort();
-  await post({ control: false }); assert.equal((await sizes()).join(), "800x600,800x600", "before Claude can look"); await context.pages()[1].close();
+  await post({ control: false }); assert.equal((await sizes()).join(), "800x600,800x600", "before Claude can look"); assert.equal(await bareSize(), before); await bare.context().close(); await context.pages()[1].close();
   await have({ post, control }); await act(phone); await until("the size again", async () => (await sizes())[0] === "390x700");
 
   // Closing the panel leaves the browser as it is, also when the connection breaks while you have control.

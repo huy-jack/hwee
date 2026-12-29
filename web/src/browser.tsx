@@ -33,7 +33,9 @@ const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: "numeri
 function tell(button: HTMLButtonElement | null, text: string, then?: () => void): void {
   const v = get().view!, s = v.session!;
   if (v.pending.length) return toast("Answer Claude first. Then try again.");
-  askFirst(s, () => attempt(button, async () => { await call(`/api/sessions/${v.id}/message`, { profile: s.profile, mode: s.control === "full" ? v.mode : store.get("mode", "default"), text }); answeredIn(v.id); then?.(); }));
+  askFirst(s, () => attempt(button, async () => {
+    await freeBrowser(v.id); // its browser can be gone while you had control, and Claude could not open the next one
+    await call(`/api/sessions/${v.id}/message`, { profile: s.profile, mode: s.control === "full" ? v.mode : store.get("mode", "default"), text }); answeredIn(v.id); then?.(); }));
 }
 /** No browser is open: what this is for, and a start. */
 function Guide({ title, text }: { title: string; text: string }) {

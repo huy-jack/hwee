@@ -15,7 +15,7 @@ import { DIR } from "../src/state.ts";
 const SHARED = (process.env.PWTEST_SERVER_REGISTRY = mkdtempSync(join(tmpdir(), "dashboard-shared-")));
 const { freshName, knownBrowser, OWN_NAME, ownServers, PROFILES, rememberBrowser } = await import("../src/own.ts");
 const { clearLogins, closeBrowser, closeQuiet, deleteProfile, hasProfile, sweepProfiles } = await import("../src/tidy.ts");
-const { isShown, parseShared, sharedBrowsers, showScreen, touchScreen } = await import("../src/browser.ts");
+const { isMissing, isShown, parseShared, sharedBrowsers, showScreen, touchScreen } = await import("../src/browser.ts");
 void SHARED;
 
 test("a test run never looks in your real profiles", () => assert.equal(PROFILES, join(DIR, "browsers")));
@@ -109,8 +109,14 @@ test("a browser closes when you say so, or when nobody used it, and never while 
     await until("the panel", () => events.some((e) => e.type === "tabs" && e.tabs.length)); assert.ok(isShown(NAME));
     log.length = 0; await closeQuiet(); assert.ok(await isOpen(), "a browser that you watch stays open"); assert.deepEqual(log, []);
     await touchScreen("s1", { view: events.find((e) => e.type === "open").view, control: true }); await until("control", () => control() === "you");
+    await touchScreen("s1", { view: events.find((e) => e.type === "open").view, events: [{ t: "fit", width: 390, height: 700 }] });
     await closeBrowser(NAME); await until("control ends", () => control() === "claude"); await until("the guide", () => events.findLast((e) => e.type === "tabs").tabs.length === 0);
     assert.deepEqual(events.findLast((e) => e.type === "about"), { type: "about", logins: true, remote: false, others: [], hidden: false });
+    // Claude's next browser has its own size, and not the one of your phone.
+    browser = await open(); const next = browser.contexts()[0].pages()[0]; await until("the next browser", () => events.findLast((e) => e.type === "tabs").tabs.length === 1); await new Promise((r) => setTimeout(r, 500)); assert.equal(await next.evaluate(() => innerWidth), 1280);
+    rememberBrowser("s1", NAME, true, Date.now() - 20_000); assert.ok(isMissing(NAME)); assert.equal(events.findLast((e) => e.type === "about").hidden, false, "it is there"); await browser.close();
+    await until("it says that it cannot find it", () => events.findLast((e) => e.type === "about").hidden === true);
+    rememberBrowser("s1", NAME, true); assert.equal(isMissing(NAME), false, "it starts"); rememberBrowser("s1", NAME, false, Date.now() - 20_000); assert.equal(isMissing(NAME), false, "Claude closed it"); assert.equal(isMissing("dashboard-none"), false);
     stop.abort(); front.closeAllConnections(); front.close();
     // One without a profile folder, as with --isolated.
     browser = await chromium.launch(); await browser.newContext(); await browser.bind(NAME); assert.ok(await isOpen()); await closeBrowser(NAME); assert.ok(!(await isOpen()) && !browser.isConnected());

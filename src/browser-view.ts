@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
+import type { Browser, BrowserContext, CDPSession, Frame, Page } from "playwright-core";
 import type { FromView, Shared, ToView, Touch } from "./browser.ts";
 
 /*
@@ -22,19 +22,26 @@ let casting: Tab | null = null;
 /** The size that your phone gives to the page you look at, and the own size of each page that has it now. */
 let fit: Size | null = null;
 const own = new Map<Page, Size>();
+/** The browser of Playwright's MCP server has no size that Playwright knows: its page is as large as its window. Then Chrome itself gives the page another size, for this connection only, so it also ends with it. */
+const lent = new Map<Page, Promise<CDPSession>>(), /** Chrome on your Mac. Its size is yours. */ remote = new Set<Browser>();
 async function resize(page: Page | undefined): Promise<void> {
   if (!fit || !page || page.isClosed()) return;
-  const size = page.viewportSize(); // null: a real window, as Chrome on your Mac. Its size is yours.
-  if (!size) return;
-  if (!own.has(page)) own.set(page, size);
-  await page.setViewportSize(fit);
+  const size = page.viewportSize(), browser = page.context().browser();
+  if (size) { if (!own.has(page)) own.set(page, size); await page.setViewportSize(fit); }
+  else if (browser && !remote.has(browser) && browser.browserType().name() === "chromium") {
+    const asked = lent.get(page) ?? page.context().newCDPSession(page); lent.set(page, asked); // one for each page, also when two changes come at once
+    const session = await asked;
+    if (!fit) return; // you gave it back meanwhile
+    await session.send("Emulation.setDeviceMetricsOverride", { ...fit, deviceScaleFactor: 0, mobile: false });
+  } else return;
   void recast();
 }
 async function ownSizes(): Promise<void> {
   fit = null;
-  const all = [...own]; own.clear();
+  const all = [...own], sessions = [...lent]; own.clear(); lent.clear();
+  await Promise.all(sessions.map(async ([page, asked]) => { const s = await asked.catch(() => null); if (!s || page.isClosed()) return; await s.send("Emulation.clearDeviceMetricsOverride").catch(() => {}); await s.detach().catch(() => {}); }));
   await Promise.all(all.map(([page, size]) => (page.isClosed() ? undefined : page.setViewportSize(size).catch(() => {}))));
-  if (all.length) void recast();
+  if (all.length || sessions.length) void recast();
 }
 
 const tell = (m: FromView) => { if (process.connected) process.send!(m); };
@@ -90,8 +97,8 @@ async function join(all: Shared[]): Promise<void> {
     joined.set(b.endpoint, null);
     try {
       const browser: Browser = await require(b.lib)[b.kind].connect(b.endpoint, { timeout: 8_000 });
-      joined.set(b.endpoint, browser);
-      browser.on("disconnected", () => { joined.delete(b.endpoint); });
+      joined.set(b.endpoint, browser); if (b.remote) remote.add(browser);
+      browser.on("disconnected", () => { joined.delete(b.endpoint); remote.delete(browser); });
     } catch { joined.delete(b.endpoint); } // it closed a moment ago, or the next look tries again
   }
   const before = tabs.length;
