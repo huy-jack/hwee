@@ -51,6 +51,13 @@ describe("a session goes on in another profile", { concurrency: 4 }, () => {
     watching.close(); next.close(); old.close();
   });
 
+  test("the list knows what still runs after Claude's answer, and when it ended", async () => {
+    const p = await place(), one = await p.session("a", "Hello"), mine = async () => (await p.list()).find((s) => s.id === one)!; assert.equal((await mine()).runs, undefined); p.api.set("a", "run:while [ ! -e go ]; do sleep 0.1; done");
+    await p.post(one, "message", { profile: "a", text: "Test it", photos: [], mode: "default" }); const asked = await until("the request", async () => (await mine()).ask); await p.post(one, "answer", { requestId: asked.requestId, decision: "allow" });
+    const s = await until("the answer, with the command still there", async () => { const x = await mine(); return x.status === "idle" && x.runs ? x : null; }); assert.deepEqual(s.runs, ["Run the long test"]);
+    p.api.set("a", "ok"); writeFileSync(join(s.cwd, "go"), ""); await until("the end of it", async () => { const x = await mine(); return x.status === "idle" && !x.runs; });
+  });
+
   for (const how of ["403", "429", "long", "busy"] as const) test(`the other account answers ${how}: the first session stays, and nothing is left`, async () => {
     const p = await place(), one = await p.session("a", "The word is KIWI."); p.api.set("b", how);
     const watching = await p.watch("a", one), { status, body } = await p.move(one, { text: "Please go on" }); assert.equal(status, 201, body.error);

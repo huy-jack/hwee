@@ -48,6 +48,8 @@ export type Session = {
   stop?: Stop;
   /** A restart of the dashboard stopped its work. */
   halted?: true;
+  /** What still runs in the background, by name. Claude goes on by itself when it ends. Only a session open here can say. */
+  runs?: string[];
   /** The name under which its browsers are shared. Only between the two services: the page gets `browsing`. */
   browser?: string;
   /** When Claude last did a step in a browser. Only between the two services. */

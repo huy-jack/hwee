@@ -11,8 +11,8 @@ import { join, resolve } from "node:path";
  * test has a home folder of its own, a made-up key, and a proxy that is not there, so nothing can leave the computer.
  */
 export type Seen = { at: string; model: string; text: string; system: string };
-/** "read:<path>" reads that file with the Read tool, then answers. "write:<path>" writes to it. */
-export type Says = `read:${string}` | `write:${string}` | "ok" | "tool" | "403" | "429" | "long" | "hang" | "busy";
+/** "read:<path>" reads that file with the Read tool, then answers. "write:<path>" writes to it. "run:<command>" runs it in the background. */
+export type Says = `read:${string}` | `write:${string}` | `run:${string}` | "ok" | "tool" | "403" | "429" | "long" | "hang" | "busy";
 /** Each profile has a path of its own, so the API knows who asks and can answer each in another way. */
 export async function madeUpApi() {
   const seen: Seen[] = [], says: Record<string, Says> = {}, held: (() => void)[] = [];
@@ -23,15 +23,15 @@ export async function madeUpApi() {
     const b = JSON.parse(raw);
     if (!b.tools?.length) return error(400, "invalid_request_error", "only the main conversation is answered"); // for example the name of a session
     seen.push({ at, model: b.model, text: JSON.stringify(b.messages), system: JSON.stringify(b.system ?? "") });
-    const asked = says[at] ?? "ok", did = JSON.stringify(b.messages.slice(b.messages.findLastIndex((m: any) => m.role === "assistant") + 1)).includes('"tool_result"'), say = did && /^(read|write):/.test(asked) ? "ok" : asked;
+    const asked = says[at] ?? "ok", did = JSON.stringify(b.messages.slice(b.messages.findLastIndex((m: any) => m.role === "assistant") + 1)).includes('"tool_result"'), say = did && /^(read|write|run):/.test(asked) ? "ok" : asked;
     if (say === "hang") await new Promise<void>((go) => held.push(go));
     if (say === "403") return error(403, "permission_error", "This organization is refused.");
     if (say === "429") return error(429, "rate_limit_error", "The limit is reached.");
     if (say === "long") return error(400, "invalid_request_error", "prompt is too long: 300000 tokens > 200000 maximum");
     if (say === "busy") return error(529, "overloaded_error", "Overloaded");
     const id = `msg_${randomUUID().replaceAll("-", "")}`, usage = { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 0, output_tokens: 5 };
-    const input = say === "tool" ? { command: "touch made-by-tool" } : say.startsWith("read:") ? { file_path: say.slice(5) } : say.startsWith("write:") ? { file_path: say.slice(6), content: "changed" } : null;
-    const part = input ? { type: "tool_use", id: `toolu_${randomUUID().replaceAll("-", "")}`, name: say === "tool" ? "Bash" : say.startsWith("write:") ? "Write" : "Read", input: {} } : { type: "text", text: "" };
+    const input = say === "tool" ? { command: "touch made-by-tool" } : say.startsWith("read:") ? { file_path: say.slice(5) } : say.startsWith("write:") ? { file_path: say.slice(6), content: "changed" } : say.startsWith("run:") ? { command: say.slice(4), description: "Run the long test", run_in_background: true } : null;
+    const part = input ? { type: "tool_use", id: `toolu_${randomUUID().replaceAll("-", "")}`, name: say === "tool" || say.startsWith("run:") ? "Bash" : say.startsWith("write:") ? "Write" : "Read", input: {} } : { type: "text", text: "" };
     res.writeHead(200, { "content-type": "text/event-stream" });
     const send = (type: string, o: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...o })}\n\n`);
     send("message_start", { message: { id, type: "message", role: "assistant", model: b.model, content: [], stop_reason: null, stop_sequence: null, usage } });

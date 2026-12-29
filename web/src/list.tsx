@@ -16,14 +16,16 @@ import { RecallLines, recalls } from "./recall.tsx";
 import { focusHome, pickables } from "./route.ts";
 import { sendOnce, wentOut } from "./send.ts";
 import { useSwipe } from "./swipe.ts";
-import { get, isNew, isOldPart, isOpen, isPinned, needing, needsYou, place, pullsIn, set, setNow, toast, useApp, type Pull } from "./state.ts";
+import { get, isNew, isOldPart, isOpen, isPinned, isWorking, needing, needsYou, place, pullsIn, set, setNow, toast, useApp, type Pull } from "./state.ts";
 import type { Ask, Option, Session } from "./types.ts";
 import { Choice, confirmDialog, panel, Soft, useMedia } from "./ui.tsx";
 
 type DotKind = "need" | "busy" | "new" | "";
 const NEED = "Needs you", EARLIER = "Earlier", OLD = "Before /clear", DOT = { need: NEED, busy: "Working", new: "New answer" };
 export const Dot = ({ kind }: { kind: DotKind }) => (kind ? <span className={`dot ${kind}`} role="img" aria-label={DOT[kind]} /> : <span className="dot" />);
-export const dotOf = (s: Session): DotKind => (s.status === "busy" ? "busy" : isNew(s) ? "new" : "");
+export const dotOf = (s: Session): DotKind => (s.status === "busy" ? "busy" : isNew(s) ? "new" : isWorking(s) ? "busy" : ""); // an answer that you did not read shows, also while more runs
+/** Claude said its last word for now, so what runs says more. */
+const lineOf = (s: Session) => (s.status === "idle" && isWorking(s) ? `Runs in the background: ${s.runs!.join(", ")}` : s.line);
 
 /** Cards that just moved do not take a tap for a moment: it was meant for another one. */
 let moved = 0;
@@ -45,9 +47,9 @@ export function List() {
   /** With the first label, every row gets a place for one, so all names start at the same place. */
   const labels = useApp((s) => s.labels), tagged = sessions.some((x) => labels[x.id]);
   useApp((s) => s.cleared); useApp((s) => s.view?.id); useApp((s) => s.seen); // for `isOldPart`, `isOpen` and `isNew`
-  const shown = sessions.filter((x) => !q || `${x.title} ${x.cwd} ${labels[x.id]?.text ?? ""}`.toLowerCase().includes(q)), by = (status: Session["status"]) => shown.filter((x) => x.status === status), old = shown.filter(isOldPart), away = new Set(old), rest = (status: Session["status"]) => by(status).filter((x) => !isPinned(x.id) && !away.has(x) && !needsYou(x));
+  const shown = sessions.filter((x) => !q || `${x.title} ${x.cwd} ${labels[x.id]?.text ?? ""}`.toLowerCase().includes(q)), old = shown.filter(isOldPart), away = new Set(old), free = shown.filter((x) => !isPinned(x.id) && !away.has(x) && !needsYou(x)), rest = (status: Session["status"]) => free.filter((x) => x.status === status && !isWorking(x));
   // Working rows are in order of name: their time changes every second, and a row must not move under a finger.
-  const need = needing(shown), pinned = pins.flatMap((id) => shown.filter((x) => x.id === id && !needsYou(x) && !away.has(x))), work = rest("busy").sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  const need = needing(shown), pinned = pins.flatMap((id) => shown.filter((x) => x.id === id && !needsYou(x) && !away.has(x))), work = free.filter(isWorking).sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   const order = JSON.stringify(need.map((x) => [x.id, x.ask?.requestId]));
   useLayoutEffect(() => { moved = Date.now(); }, [order]);
 
@@ -96,7 +98,7 @@ const numbers = (pulls: Pull[]) => pulls.map((p) => `#${p.number}`).join(", ");
 function Row({ s, on, phone }: { s: Session; on: boolean; phone: boolean }) {
   const where = place(s.cwd), kind = dotOf(s), move = moveLine(s, useApp((x) => x.moves[s.id])), pulls = pullsIn(s), end = s.control === "background" ? "Stop" : "Close", labelled = useApp((x) => Boolean(x.labels[s.id])), swipe = useSwipe(canEnd(s) ? () => endSession(s) : null);
   return <div className={["row", s.status === "stopped" && kind !== "new" && "old", on && "picked"].filter(Boolean).join(" ")} id={`s-${s.id}`} data-id={s.id} data-swipe={canEnd(s) ? end : undefined} {...swipe}>
-    <a href={hrefOf(s)} aria-current={isOpen(s) ? "page" : undefined} {...recalls(s.id)}><Dot kind={kind} /><TagOf id={s.id} /><span className="t">{s.title}</span><span className="l">{move ? move[0] : s.stop ? stopLine(s.stop) : s.line}</span>{phone && (move || s.stop) && <small className="held">{move ? move[1] : stopSign(s.stop!)}</small>}{s.control === "view" ? <small className="held" title={holderOf(s)}>{holderSign(s.held)}</small> : s.also && <small className="held also" title={`Open here and in ${appOf(s.also)}`}>{`Also ${holderSign(s.also).replace("In", "in")}`}</small>}{where && <span className="p">{where}</span>}
+    <a href={hrefOf(s)} aria-current={isOpen(s) ? "page" : undefined} {...recalls(s.id)}><Dot kind={kind} /><TagOf id={s.id} /><span className="t">{s.title}</span><span className="l">{move ? move[0] : s.stop ? stopLine(s.stop) : lineOf(s)}</span>{phone && (move || s.stop) && <small className="held">{move ? move[1] : stopSign(s.stop!)}</small>}{s.control === "view" ? <small className="held" title={holderOf(s)}>{holderSign(s.held)}</small> : s.also && <small className="held also" title={`Open here and in ${appOf(s.also)}`}>{`Also ${holderSign(s.also).replace("In", "in")}`}</small>}{where && <span className="p">{where}</span>}
       {pulls.length > 0 && <span className="pr" title={numbers(pulls)}>{pulls.length === 1 ? numbers(pulls) : `${pulls.length} PRs`}</span>}{kind !== "busy" && <time>{ago(s.updatedAt)}</time>}</a>
     <span className="do"><button className="ico more" type="button" aria-label={`More: ${s.title}`} title="More" onClick={() => rowPanel(s)}><Icon name="dots" /></button>{/* on a phone, instead of the buttons */}
       {s.control !== "view" ? <Mini s={s} sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Mini s={s} sign="take" label="Take over" fn={() => takeOver(s)} />}{canEnd(s) && <Mini s={s} sign={s.control === "background" ? "stop" : "close"} label={end} fn={() => endSession(s)} />}</span>
@@ -106,7 +108,7 @@ function Row({ s, on, phone }: { s: Session; on: boolean; phone: boolean }) {
 const Mini = ({ s, sign, label, fn }: { s: Session; sign: string; label: string; fn: () => void }) => <button className="mini" type="button" aria-label={`${label}: ${s.title}`} title={label} onClick={fn}><Icon name={sign} /><span>{label}</span></button>;
 function rowPanel(s: Session) {
   const stop = s.control === "background", move = moveLine(s, get().moves[s.id]);
-  panel(s.title, <><Soft>{joined(holderOf(s), place(s.cwd), numbers(pullsIn(s)))}</Soft>{move ? <p>{move[0]}</p> : s.stop ? <p>{stopLine(s.stop)}</p> : s.line && <p>{s.line}</p>}
+  panel(s.title, <><Soft>{joined(holderOf(s), place(s.cwd), numbers(pullsIn(s)))}</Soft>{move ? <p>{move[0]}</p> : s.stop ? <p>{stopLine(s.stop)}</p> : lineOf(s) && <p>{lineOf(s)}</p>}
     <RecallLines s={s} />
     <div className="choices">
       {s.control !== "view" ? <Choice sign="reply" label="Reply" fn={() => openReply(s.id)} /> : s.held && <Choice sign="take" label="Take over" note="Close it there and open it here" fn={() => takeOver(s)} />}

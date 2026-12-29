@@ -1687,6 +1687,11 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
       const line = t.fx.get(ID.idle).line; await t.click(`${row(ID.idle)} .more`); t.check(line && (await t.page.locator("#dialog").textContent())!.includes(line), "the line is behind the three dots"); await t.snap("more"); await shutAny(t);
     }
     await t.click(`${card} button:text-is("Reply")`); await t.settle(); t.check(await visible(".reply textarea"), "you can answer from the list"); await t.snap("reply"); await t.click('.reply button:text-is("Cancel")');
+    // Claude's turn is over, and its command still runs.
+    const under = (id: string) => t.page.locator(row(id)).evaluate((n) => { for (let x = n.previousElementSibling; x; x = x.previousElementSibling) if (x.matches("h2")) return x.textContent; return ""; }), idle = t.fx.get(ID.idle);
+    t.check(await under(ID.idle) === "Ready", "nothing runs"); Object.assign(idle, { runs: ["Full test run"], answeredAt: 1 }); await t.settle(5100); await t.snap("runs"); t.check(await under(ID.idle) === "Working" && await t.page.locator(`${row(ID.idle)} .dot.busy`).count() === 1, `it works in the background: ${await under(ID.idle)}`);
+    if (!t.phone) t.check((await t.page.locator(`${row(ID.idle)} .l`).innerText()) === "Runs in the background: Full test run", "and the line says what");
+    Object.assign(idle, { asks: true, question: "Which one?" }); await t.settle(5100); t.check(await isCard(ID.idle) === 1, "a question comes first, also while something runs"); Object.assign(idle, { asks: undefined, question: undefined, runs: undefined }); await t.settle(5100); t.check(await under(ID.idle) === "Ready", "it ended");
     t.fx.get(ID.prs).status = "busy"; t.fx.health = data.health("warn"); await t.settle(5100); await t.snap("low"); t.check(await isCard(ID.prs) === 0 && (await need.textContent()) === "Needs you6", "it works again, so it asks nothing"); t.check(await visible("#server") && !await visible("#meter"), "low memory brings the line back");
     t.fx.health = data.health("ok", { stale: 720 }); await t.settle(5100); t.check(await visible("#server") && !await visible("#meter"), "old numbers do not look fine");
   },

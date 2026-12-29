@@ -117,6 +117,8 @@ export function isOldPart(s: Session): boolean {
 /** The ones that need you, the oldest first. */
 /** It asks for something, or its last answer ends with a question and you wrote nothing after it. */
 export const needsYou = (s: Session) => s.status === "needs-you" || (s.asks === true && s.status === "idle");
+/** Claude works, or something of it still runs in the background and wakes it up. What needs you comes first. */
+export const isWorking = (s: Session) => s.status === "busy" || (s.status === "idle" && Boolean(s.runs?.length) && !s.stop && !needsYou(s));
 export const needing = (sessions: Session[]) => sessions.filter(needsYou).sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id));
 /** Where you go from here: the first other one that needs you. One that is open in another program comes last, because you cannot answer it here. */
 export function nextNeed(s: State): Session | undefined { const all = needing(s.sessions).filter((x) => x.id !== s.view?.id); return all.find((x) => x.control !== "view") ?? all[0]; }

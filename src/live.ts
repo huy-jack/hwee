@@ -305,7 +305,7 @@ export class LiveSession {
   get pending(): Pending[] { return [...this.#waiting.values()].map((w) => w.pending); }
   get status(): Session["status"] { return this.#waiting.size || this.halted ? "needs-you" : this.busy || this.#shells.size ? "busy" : "idle"; }
   summary(): Session {
-    return { id: this.id, profile: this.profile, title: this.title, cwd: this.cwd, control: "full", status: this.status, updatedAt: this.updatedAt, answeredAt: this.answeredAt, ask: listAsk(this.pending), line: this.#line, prs: [], ...(this.stopped ? { stop: this.stopped } : {}), ...(this.halted ? { halted: true } : {}), ...(this.#lost ? { lost: STARTED } : {}) };
+    return { id: this.id, profile: this.profile, title: this.title, cwd: this.cwd, control: "full", status: this.status, updatedAt: this.updatedAt, answeredAt: this.answeredAt, ask: listAsk(this.pending), line: this.#line, prs: [], ...(this.stopped ? { stop: this.stopped } : {}), ...(this.halted ? { halted: true } : {}), ...(this.workNow.length ? { runs: this.workNow.map((w) => w.title.slice(0, 200)) } : {}), ...(this.#lost ? { lost: STARTED } : {}) };
   }
   /** For the next start of the dashboard. */
   saved(): Open {
