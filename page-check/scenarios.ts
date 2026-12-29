@@ -1675,18 +1675,19 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await open(IPHONE, { can: false }); await t.snap("no-passkeys"); t.check(await title() === "Open this in your browser" && await main.locator('button:text-is("Copy the link")').count() === 1, "a browser inside another app says where to go");
     t.fx.fail("POST /api/phone/ask", "This code does not work.", 403); await open(IPHONE); await t.snap("dead"); t.check(await title() === "This code does not work" && !(await main.innerText()).includes("Go on"), "a dead code says so at once"); t.fx.on.clear();
   },
-  /** A phone shows only the name of a session, and a dot when its last answer ends with a question. The server is a sign in the header until something is wrong. */
+  /** An answer that ends with a question needs you, as a request does. A phone shows only the name of a session. The server is a sign in the header until something is wrong. */
   async short(t) {
-    const visible = (at: string) => t.page.locator(at).isVisible(), dot = (id: string) => t.page.locator(`${row(id)} .dot`).getAttribute("class");
-    t.fx.health = data.health(); Object.assign(t.fx.get(ID.prs), { asks: true, line: "Shall I merge both?" }); Object.assign(t.fx.get(ID.stopped), { asks: true }); await t.go(); await unfold(t); await t.snap("list");
-    t.check(await visible(`${row(ID.prs)} .l`) === !t.phone, "the status line is not on a phone"); t.check(await dot(ID.prs) === (t.phone ? "dot asks" : "dot"), `only a phone needs the dot: ${await dot(ID.prs)}`); t.check(await dot(ID.stopped) === "dot", "an old question has no dot");
-    t.check(await visible("#meter") === t.phone && await visible("#server") === !t.phone, "all is fine: a sign on a phone, else the line");
+    const visible = (at: string) => t.page.locator(at).isVisible(), isCard = (id: string) => t.page.locator(`.card${row(id)}`).count(), need = t.page.locator('#list h2 button:has-text("Needs you")'), card = `.card${row(ID.prs)}`;
+    t.fx.health = data.health(); Object.assign(t.fx.get(ID.prs), { asks: true, question: "Shall I merge both?", line: "Both are ready" }); Object.assign(t.fx.get(ID.stopped), { asks: true, question: "Old?" }); await t.go(); await unfold(t); await t.snap("list");
+    t.check(await isCard(ID.prs) === 1 && (await need.textContent()) === "Needs you7" && (await t.page.title()).startsWith("(7)"), "it is with the ones that need you, and counts"); t.check(await t.page.locator(row(ID.prs)).count() === 1, "and only there");
+    const said = await t.page.locator(card).innerText(); t.check(said.includes("Shall I merge both?") && !said.includes("Both are ready"), `the card shows the question: ${said}`); t.check(await isCard(ID.stopped) === 0, "an old question does not need you");
+    t.check(await visible(`${row(ID.idle)} .l`) === !t.phone, "the status line is not on a phone"); t.check(await visible("#meter") === t.phone && await visible("#server") === !t.phone, "all is fine: a sign on a phone, else the line");
     if (t.phone) {
       const high = await t.page.locator(".row").evaluateAll((all) => all.map((n) => Math.round(n.getBoundingClientRect().height))); t.check(high.every((h) => h === 48), `every row is one line: ${high}`);
-      await t.click(`${row(ID.prs)} .more`); t.check((await t.page.locator("#dialog").textContent())!.includes("Shall I merge both?"), "the line is behind the three dots"); await t.snap("more"); await shutAny(t);
+      const line = t.fx.get(ID.idle).line; await t.click(`${row(ID.idle)} .more`); t.check(line && (await t.page.locator("#dialog").textContent())!.includes(line), "the line is behind the three dots"); await t.snap("more"); await shutAny(t);
     }
-    const head = t.page.locator('#list h2 button:has-text("Ready")'); await head.click(); await t.settle(); await t.snap("folded"); t.check(await head.locator(".dot.asks").count() === (t.phone ? 1 : 0), "a folded group says that one asks"); await head.click();
-    t.fx.get(ID.prs).status = "busy"; t.fx.health = data.health("warn"); await t.settle(5100); await t.snap("low"); t.check(await dot(ID.prs) === "dot busy", "it works again, so it asks nothing"); t.check(await visible("#server") && !await visible("#meter"), "low memory brings the line back");
+    await t.click(`${card} button:text-is("Reply")`); await t.settle(); t.check(await visible(".reply textarea"), "you can answer from the list"); await t.snap("reply"); await t.click('.reply button:text-is("Cancel")');
+    t.fx.get(ID.prs).status = "busy"; t.fx.health = data.health("warn"); await t.settle(5100); await t.snap("low"); t.check(await isCard(ID.prs) === 0 && (await need.textContent()) === "Needs you6", "it works again, so it asks nothing"); t.check(await visible("#server") && !await visible("#meter"), "low memory brings the line back");
     t.fx.health = data.health("ok", { stale: 720 }); await t.settle(5100); t.check(await visible("#server") && !await visible("#meter"), "old numbers do not look fine");
   },
   /** The groups of the list fold, and stay so. */

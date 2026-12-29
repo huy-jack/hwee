@@ -17,7 +17,8 @@ import { savedPanel } from "./saved.tsx";
 import { serverPanel } from "./server.tsx";
 import { keysPanel, openPick, pickOf } from "./shortcuts.tsx";
 import { toggleSide } from "./side.tsx";
-import { get, isOldPart, isOpen, isPinned, nextNeed, place, pullsIn, pullsOf } from "./state.ts";
+import { get, isOldPart, isOpen, isPinned, needsYou, nextNeed, place, pullsIn, pullsOf } from "./state.ts";
+import type { Session } from "./types.ts";
 import { labelDialog, TagOf } from "./label.tsx";
 import { hasTicket, openTicket } from "./ticket.tsx";
 import { closeDialog, openDialog, Soft } from "./ui.tsx";
@@ -30,9 +31,9 @@ export function togglePalette() {
   $("#dialog .find input")!.focus();
 }
 const act = (group: string, sign: string, label: string, run: () => void, more = ""): Entry => ({ group, sign: <Icon name={sign} />, label, note: "", more, run });
-const ORDER = { "needs-you": 0, busy: 1, idle: 2, stopped: 3 };
-const sessionEntries = (): Entry[] => get().sessions.filter((s) => !isOpen(s)).sort((a, b) => Number(isOldPart(a)) - Number(isOldPart(b)) || ORDER[a.status] - ORDER[b.status] || Number(isPinned(b.id)) - Number(isPinned(a.id)) || b.updatedAt - a.updatedAt)
-  .map((s) => ({ group: "Sessions", sign: <Dot kind={s.status === "needs-you" ? "need" : dotOf(s)} />, tag: <TagOf id={s.id} />, label: s.title, note: place(s.cwd), more: `${s.cwd} ${get().labels[s.id]?.text ?? ""} ${pullsIn(s).map((p) => `#${p.number}`).join(" ")}`, run: () => go(`#/s/${s.profile}/${s.id}`) }));
+const ORDER = { "needs-you": 0, busy: 1, idle: 2, stopped: 3 }, orderOf = (s: Session) => (needsYou(s) ? 0 : ORDER[s.status]);
+const sessionEntries = (): Entry[] => get().sessions.filter((s) => !isOpen(s)).sort((a, b) => Number(isOldPart(a)) - Number(isOldPart(b)) || orderOf(a) - orderOf(b) || Number(isPinned(b.id)) - Number(isPinned(a.id)) || b.updatedAt - a.updatedAt)
+  .map((s) => ({ group: "Sessions", sign: <Dot kind={needsYou(s) ? "need" : dotOf(s)} />, tag: <TagOf id={s.id} />, label: s.title, note: place(s.cwd), more: `${s.cwd} ${get().labels[s.id]?.text ?? ""} ${pullsIn(s).map((p) => `#${p.number}`).join(" ")}`, run: () => go(`#/s/${s.profile}/${s.id}`) }));
 function hereEntries(): Entry[] {
   const v = get().view, s = v?.session, here = (sign: string, label: string, run: () => void, more = "") => act("This session", sign, label, run, more);
   if (!v || !s) return [];

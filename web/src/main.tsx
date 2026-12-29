@@ -17,14 +17,14 @@ import { Meter, MeterButton } from "./server.tsx";
 import { UpdateRow } from "./update.tsx";
 import { SessionView } from "./session.tsx";
 import { SettingsPage } from "./settings.tsx";
-import { get, isProfile, nameOf, set, setNow, toast, useApp } from "./state.ts";
+import { get, isProfile, nameOf, needsYou, set, setNow, toast, useApp } from "./state.ts";
 import { Dialog, panel, Soft, useMedia } from "./ui.tsx";
 import { Viewer } from "./viewer.tsx";
 import "what-input"; // says on the root element if you use the mouse, a finger or the keys, so `public/app.css` marks the focus only for the keys
 import "./keys.ts";
 
 function App() {
-  const profile = useApp((s) => s.profile), colour = useApp((s) => s.profiles.find((p) => p.id === s.profile)?.colour), waiting = useApp((s) => s.sessions.filter((x) => x.status === "needs-you").length);
+  const profile = useApp((s) => s.profile), colour = useApp((s) => s.profiles.find((p) => p.id === s.profile)?.colour), waiting = useApp((s) => s.sessions.filter(needsYou).length);
   useEffect(() => { if (colour) document.documentElement.dataset.who = colour; }, [colour]);
   // The server chose another profile: this device is new, or the profile was removed on another one.
   useEffect(() => { const { home, view, setPage } = get(); if (home && home.profile !== profile && !view && !setPage) route(); }, [profile]);

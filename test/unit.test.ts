@@ -23,7 +23,7 @@ import { earlierPrompts, fileName, pasted, rankFiles, searchConversation } from 
 import { findImage, imagesBeside, searchAll } from "../src/extras.ts";
 import { foldersIn, parseChanges, readChanges, readDiff, readPrFile, toPr, toPrFile, trace, type FileDiff } from "../src/work.ts";
 import { prLink } from "../src/prlinks.ts";
-import { endsAsking, isAsking } from "../src/asking.ts";
+import { askedIn, openQuestion } from "../src/asking.ts";
 import { RUNS_ON, readFrom, readTail, statusLine, toItems, toolDiff } from "../src/transcript.ts";
 
 test("a folder rule sends a project to one profile", () => {
@@ -301,13 +301,17 @@ test("a name from /rename is kept apart from one that Claude made", async () => 
 });
 
 test("a session asks when Claude's last message ends with a question and you did not answer", async () => {
-  for (const yes of ["Done.\n\nShall I merge it?", "**Shall I merge it?**", "Shall I merge it? It takes an hour.", "Shall I run this?\n\n```bash\nnpm test\n```", "Two ways.\n\nWhich one?\n- A\n- B", "Look.\n\nneeds input: your word on #12"]) assert.equal(endsAsking(yes), true, yes);
-  for (const no of ["", "Done.", "Why did it fail?\n\nThe path was wrong. I fixed it.", "See https://x.io/a?b=1 for more.", "Done.\n\n```ts\nconst a = b ? c : d;\n```"]) assert.equal(endsAsking(no), false, no);
+  for (const yes of ["Done.\n\nShall I merge it?", "**Shall I merge it?**", "Shall I merge it? It takes an hour.", "Shall I run this?\n\n```bash\nnpm test\n```", "Two ways.\n\nWhich one?\n- A\n- B", "Look.\n\nneeds input: your word on #12"]) assert.notEqual(askedIn(yes), "", yes);
+  for (const no of ["", "Done.", "Why did it fail?\n\nThe path was wrong. I fixed it.", "See https://x.io/a?b=1 for more.", "Done.\n\n```ts\nconst a = b ? c : d;\n```"]) assert.equal(askedIn(no), "", no);
+  for (const [text, question] of [
+    ["All done.\n\n**Shall I merge it?** It takes `an hour`.", "Shall I merge it? It takes an hour."], ["I pushed it. The tests pass. Shall I merge it?", "Shall I merge it?"], ["Two ways.\n\nWhich one?\n- A\n- B", "Which one? A B"],
+    ["Look.\n\n**needs input:** your word on [#12](https://x.io).\n\nMore text.", "your word on #12. More text."], ["Is it right?\n\nneeds input:\n\n1. Is it \"review\"?\n2. Shall I post it?", '1. Is it "review"? 2. Shall I post it?'], ["needs input:", "Needs your input"],
+  ]) assert.equal(askedIn(text), question);
   const path = join(mkdtempSync(join(tmpdir(), "dash-")), "s.jsonl"), add = (l: object) => appendFileSync(path, `${JSON.stringify(l)}\n`), says = (text: string) => add({ type: "assistant", message: { content: [{ type: "text", text }] } });
-  add({ type: "user", cwd: "/work", message: { content: "Go" } }); says("Shall I merge it?"); assert.equal(await isAsking(path), true);
-  add({ type: "user", isMeta: true, message: { content: "hidden" } }); add({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t", content: "out" }] } }); assert.equal(await isAsking(path), true, "not an answer of yours");
-  add({ type: "user", message: { content: "Yes" } }); assert.equal(await isAsking(path), false, "you answered");
-  says("Merged."); assert.equal(await isAsking(path), false);
+  add({ type: "user", cwd: "/work", message: { content: "Go" } }); says("Shall I merge it?"); assert.equal(await openQuestion(path), "Shall I merge it?");
+  add({ type: "user", isMeta: true, message: { content: "hidden" } }); add({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t", content: "out" }] } }); assert.equal(await openQuestion(path), "Shall I merge it?", "not an answer of yours");
+  add({ type: "user", message: { content: "Yes" } }); assert.equal(await openQuestion(path), "", "you answered");
+  says("Merged."); assert.equal(await openQuestion(path), "");
 });
 
 test("a password is saved as a hash, and wrong tries are limited", () => {
@@ -564,6 +568,13 @@ test("in quiet hours nothing is told, and what still waits is told after them", 
   const night = news(known, [s("a", "needs-you"), s("b", "idle", 5), s("c", "needs-you")], true);
   assert.deepEqual(night.news, []);
   assert.deepEqual(news(night.known, [s("a", "needs-you"), s("b", "idle", 5), s("c", "idle", 6)]).news.filter((n) => n.kind === "need").map((n) => n.note.title), ["a"]);
+});
+
+test("an answer that ends with a question rings like a request, once", () => {
+  const s = (status: Session["status"], more: object = {}) => ({ id: "a", profile: "acme", title: "a", cwd: "/x", control: "full" as const, status, updatedAt: 0, answeredAt: 0, line: "", prs: [], ...more }), asks = { asks: true as const, question: "Shall I delete the secret table?" };
+  const one = news(news(null, [s("busy")]).known, [s("idle", asks)]), two = news(one.known, [s("idle", asks)]), three = news(two.known, [s("idle", asks)]);
+  assert.deepEqual([one.news.length, two.news.map((n) => [n.kind, n.over, n.note.body.split(" · ")[0]]), three.news.length], [0, [["need", true, "Has a question"]], 0]); assert.ok(!JSON.stringify(two.news).includes("secret"), "the question stays off the lock screen");
+  const other = { ...asks, control: "view" as const }; assert.deepEqual(news(news(news(null, [s("busy", other)]).known, [s("idle", other)]).known, [s("idle", other)]).news, [], "you sit at that other program");
 });
 
 test("a session is unused only when nothing runs or waits", async () => {

@@ -18,7 +18,7 @@ import { User } from "./prompt.tsx";
 import { isTooLong, RunButtons, ShellButtons } from "./runs.tsx";
 import { sidePanel } from "./side.tsx";
 import { hushSpeech, Speak } from "./speak.tsx";
-import { get, nextNeed, place, useApp, useView } from "./state.ts";
+import { get, needsYou, nextNeed, place, useApp, useView } from "./state.ts";
 import type { Session } from "./types.ts";
 import { Small } from "./ui.tsx";
 
@@ -45,7 +45,7 @@ const STATE: Partial<Record<string, string>> = { busy: "Working", "needs-you": "
 function Top() {
   const s = useView((v) => v.session), lost = useView((v) => v.lost), where = useApp(() => (s ? place(s.cwd) : "")), state = STATE[s?.status ?? ""] ?? "";
   /** The other sessions that need you. With the list hidden, nothing else on the page says it. */
-  const waiting = useApp((x) => x.sessions.filter((y) => y.status === "needs-you" && y.id !== x.view?.id).length), says = `Show the session list${waiting ? `, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : ""}`;
+  const waiting = useApp((x) => x.sessions.filter((y) => needsYou(y) && y.id !== x.view?.id).length), says = `Show the session list${waiting ? `, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : ""}`;
   return <div className="top">
     <button className="ico show" type="button" aria-label={says} title={`${says} (${KEY}B)`} onClick={() => showList(true)}><Icon name="side" />{waiting > 0 && <small>{waiting}</small>}</button>
     <a className="ico back" href="#/" aria-label="Back to all sessions" title="Back to all sessions (← or Esc)"><Icon name="back" /></a>

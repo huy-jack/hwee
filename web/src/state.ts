@@ -115,7 +115,9 @@ export function isOldPart(s: Session): boolean {
   return !been.has(to) && state.sessions.some((x) => x.id === to);
 }
 /** The ones that need you, the oldest first. */
-export const needing = (sessions: Session[]) => sessions.filter((s) => s.status === "needs-you").sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id));
+/** It asks for something, or its last answer ends with a question and you wrote nothing after it. */
+export const needsYou = (s: Session) => s.status === "needs-you" || (s.asks === true && s.status === "idle");
+export const needing = (sessions: Session[]) => sessions.filter(needsYou).sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id));
 /** Where you go from here: the first other one that needs you. One that is open in another program comes last, because you cannot answer it here. */
 export function nextNeed(s: State): Session | undefined { const all = needing(s.sessions).filter((x) => x.id !== s.view?.id); return all.find((x) => x.control !== "view") ?? all[0]; }
 /** What the list knows about a pull request before its platform answers. */
