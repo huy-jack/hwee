@@ -110,7 +110,7 @@ test("a browser closes when you say so, or when nobody used it, and never while 
     log.length = 0; await closeQuiet(); assert.ok(await isOpen(), "a browser that you watch stays open"); assert.deepEqual(log, []);
     await touchScreen("s1", { view: events.find((e) => e.type === "open").view, control: true }); await until("control", () => control() === "you");
     await closeBrowser(NAME); await until("control ends", () => control() === "claude"); await until("the guide", () => events.findLast((e) => e.type === "tabs").tabs.length === 0);
-    assert.deepEqual(events.findLast((e) => e.type === "about"), { type: "about", logins: true, remote: false, others: [] });
+    assert.deepEqual(events.findLast((e) => e.type === "about"), { type: "about", logins: true, remote: false, others: [], hidden: false });
     stop.abort(); front.closeAllConnections(); front.close();
     // One without a profile folder, as with --isolated.
     browser = await chromium.launch(); await browser.newContext(); await browser.bind(NAME); assert.ok(await isOpen()); await closeBrowser(NAME); assert.ok(!(await isOpen()) && !browser.isConnected());

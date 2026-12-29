@@ -6,6 +6,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { HttpError } from "./http.ts";
 import { holdBrowser, openSessions } from "./link.ts";
+import { notedBrowser } from "./own.ts";
 import type { Session } from "./sessions.ts";
 import { hasProfile } from "./tidy.ts";
 import { CACHE, EXT } from "./paths.ts";
@@ -30,13 +31,15 @@ export type Tab = { id: number; url: string; title: string };
 export type Touch =
   | { t: "seen" } | { t: "tab"; id: number }
   | { t: "move"; x: number; y: number } | { t: "down" | "up"; x: number; y: number; right: boolean; count: number } | { t: "wheel"; x: number; y: number; dx: number; dy: number }
-  | { t: "type"; text: string } | { t: "key"; key: string } | { t: "go"; url: string } | { t: "nav"; to: "back" | "forward" | "reload" } | /** Is the cursor in a text field now? The answer is a "field". */ { t: "field" };
-export type ToView = { type: "browsers"; browsers: Shared[] } | { type: "check" } | { type: "touch"; events: Touch[] } | /** Closes these browsers, and then itself. */ { type: "end"; browsers: Shared[] };
+  | { t: "type"; text: string } | { t: "key"; key: string } | { t: "go"; url: string } | { t: "nav"; to: "back" | "forward" | "reload" } | /** Is the cursor in a text field now? The answer is a "field". */ { t: "field" }
+  | /** The page gets this size until you give the browser back, for a phone. "own": its own size again. */ { t: "fit"; width: number; height: number } | { t: "own" };
+export type ToView = { type: "browsers"; browsers: Shared[] } | { type: "check" } | /** Every page gets its own size back. */ { type: "own" } | { type: "touch"; events: Touch[] } | /** Closes these browsers, and then itself. */ { type: "end"; browsers: Shared[] };
 export type FromView = { type: "frame"; data: string; width: number; height: number } | { type: "tabs"; tabs: Tab[]; shown: number } | { type: "problem"; text: string } | { type: "field"; on: boolean };
 /** Can there be text in a password field? Never the text. */
 type Checked = { type: "checked"; secret: boolean };
+type Owned = { type: "owned" };
 /** What the page gets. `control`: "wait" means Claude first finishes its step. */
-export type ScreenEvent = FromView | { type: "open"; view: string } | /** `logins`: the session has a profile. `others`: sessions that use the same Chrome on your Mac. */ { type: "about"; logins: boolean; remote: boolean; others: string[] } | { type: "control"; control: "claude" | "wait" | "you"; text?: string };
+export type ScreenEvent = FromView | { type: "open"; view: string } | /** `logins`: the session has a profile. `others`: sessions that use the same Chrome on your Mac. `hidden`: Claude has a browser open, but it is not found. */ { type: "about"; logins: boolean; remote: boolean; others: string[]; hidden: boolean } | { type: "control"; control: "claude" | "wait" | "you"; text?: string };
 
 /* ---------- which browsers there are ---------- */
 /** One such file never changes: a new browser gets a new one. Old ones stay there for weeks, so each is read once. */
@@ -77,10 +80,12 @@ export async function withBrowsers(sessions: Session[]): Promise<Session[]> {
 /* ---------- what you do in it ---------- */
 const KEY = /^((Control|Alt|Shift)\+){0,3}([a-z0-9]|Enter|Tab|Backspace|Delete|Escape|Home|End|PageUp|PageDown|Arrow(Up|Down|Left|Right)|F([1-9]|1[0-2]))$/;
 const isAt = (e: any) => [e.x, e.y].every((n) => Number.isFinite(n) && n >= 0 && n <= 20_000);
+const isSide = (n: unknown) => Number.isInteger(n) && (n as number) >= 240 && (n as number) <= 2_000;
 /** Null when it is not something the page sends. The answer never repeats what came in: it can be a password. */
 export function parseTouch(e: any): Touch | null {
   switch (e?.t) {
-    case "seen": case "field": return { t: e.t };
+    case "seen": case "field": case "own": return { t: e.t };
+    case "fit": return isSide(e.width) && isSide(e.height) ? { t: "fit", width: e.width, height: e.height } : null;
     case "tab": return Number.isInteger(e.id) ? { t: "tab", id: e.id } : null;
     case "move": return isAt(e) ? { t: "move", x: e.x, y: e.y } : null;
     case "down": case "up": return isAt(e) ? { t: e.t, x: e.x, y: e.y, right: e.right === true, count: [2, 3].includes(e.count) ? e.count : 1 } : null;
@@ -94,7 +99,7 @@ export function parseTouch(e: any): Touch | null {
 }
 
 /* ---------- the open panels ---------- */
-type View = { id: string; /** The address it was opened with. After /clear the session has another one. */ session: string; name: string; child: ChildProcess; control: "claude" | "wait" | "you"; tell: (e: ScreenEvent) => void; closed: boolean };
+type View = { id: string; /** The address it was opened with. After /clear the session has another one. */ session: string; name: string; child: ChildProcess; control: "claude" | "wait" | "you"; /** It gave the page another size. */ fits: boolean; tell: (e: ScreenEvent) => void; closed: boolean };
 const views = new Map<string, View>();
 /** A panel shows the browsers with this name now. */
 export const isShown = (name: string) => [...views.values()].some((v) => v.name === name);
@@ -109,14 +114,16 @@ async function about(name: string, mine: Shared[]): Promise<ScreenEvent> {
     const open = (await openSessions()).sessions.filter((s) => s.browser && s.browser !== name), there = await sharedBrowsers(new Set(open.map((s) => s.browser!)));
     others.push(...open.filter((s) => there.some((b) => b.remote && b.name === s.browser)).map((s) => s.title));
   }
-  return { type: "about", logins: await hasProfile(name), remote, others };
+  // The first step in a browser is noted before the browser is there, so a short time without one is normal.
+  const noted = mine.length ? undefined : notedBrowser(name), hidden = noted?.open === true && Date.now() - noted.used > 10_000;
+  return { type: "about", logins: await hasProfile(name), remote, others, hidden };
 }
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function showScreen(res: ServerResponse, session: string, name: string): Promise<void> {
   if (views.size >= MAX_VIEWS) throw new HttpError(409, `The browser is open in ${MAX_VIEWS} places already. Close one first.`);
   const child = fork(join(import.meta.dirname, `browser-view${EXT}`), [], { env: VIEW_ENV(), execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
-  const view: View = { id: randomUUID(), session, name, child, control: "claude", closed: false, tell: (e) => { if (!view.closed) res.write(`data: ${JSON.stringify(e)}\n\n`); } };
+  const view: View = { id: randomUUID(), session, name, child, control: "claude", fits: false, closed: false, tell: (e) => { if (!view.closed) res.write(`data: ${JSON.stringify(e)}\n\n`); } };
   views.set(view.id, view);
   let said = "";
   const look = async () => {
@@ -134,7 +141,7 @@ export async function showScreen(res: ServerResponse, session: string, name: str
   const end = () => { if (view.closed) return; view.closed = true; timers.forEach(clearInterval); views.delete(view.id); if (child.connected) child.disconnect(); res.end(); };
   res.on("close", end);
   child.on("error", end); child.on("exit", end); // the page connects again by itself
-  child.on("message", (m: FromView | Checked) => { if (m.type !== "checked") view.tell(m); });
+  child.on("message", (m: FromView | Checked | Owned) => { if (m.type !== "checked" && m.type !== "owned") view.tell(m); });
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
   view.tell({ type: "open", view: view.id });
   await look().catch(() => {}); // again in 2 seconds
@@ -142,13 +149,15 @@ export async function showScreen(res: ServerResponse, session: string, name: str
 
 /** Else you still have it on another device. */
 const release = async (view: View) => { if (![...views.values()].some((v) => v.name === view.name && v.control !== "claude")) await holdBrowser(view.name, false); };
-/** Claude can read every field of a page, so you hear it before you give the browser back. */
-const holdsSecret = (view: View) => new Promise<boolean>((done) => {
-  if (!view.child.connected) return done(false);
-  const end = (secret: boolean) => { clearTimeout(timer); view.child.off("message", hear); done(secret); }, hear = (m: FromView | Checked) => { if (m.type === "checked") end(m.secret); };
-  const timer = setTimeout(end, 3_000, true); // not known, so you hear it
-  view.child.on("message", hear); view.child.send({ type: "check" } satisfies ToView);
+/** Asks the process of a panel. Null: no answer in 3 seconds. */
+const ask = <T extends Checked | Owned>(view: View, what: "check" | "own", type: T["type"]) => new Promise<T | null>((done) => {
+  if (!view.child.connected) return done(null);
+  const end = (m: T | null) => { clearTimeout(timer); view.child.off("message", hear); done(m); }, hear = (m: FromView | Checked | Owned) => { if (m.type === type) end(m as T); };
+  const timer = setTimeout(end, 3_000, null);
+  view.child.on("message", hear); view.child.send({ type: what } satisfies ToView);
 });
+/** Claude can read every field of a page, so you hear it before you give the browser back. Not known counts as yes. */
+const holdsSecret = async (view: View) => view.child.connected && (await ask<Checked>(view, "check", "checked"))?.secret !== false;
 /** While you have control, Claude's browser tools are refused. A password that is still in its field would else be in Claude's next look at the page. */
 async function takeControl(view: View): Promise<void> {
   const put = (control: View["control"], text?: string) => { view.control = control; view.tell({ type: "control", control, text }); };
@@ -171,6 +180,7 @@ export async function touchScreen(session: string, body: Record<string, any>): P
   if (body.control === true) { void takeControl(view); return {}; }
   if (body.control === false) {
     if (view.control === "you" && body.anyway !== true && (await holdsSecret(view))) return { secret: true };
+    if (view.fits) { await ask<Owned>(view, "own", "owned"); view.fits = false; } // before Claude can look at it
     view.control = "claude"; view.tell({ type: "control", control: "claude" });
     await release(view);
     return {};
@@ -178,6 +188,11 @@ export async function touchScreen(session: string, body: Record<string, any>): P
   const events = Array.isArray(body.events) && body.events.length <= 200 ? body.events.map(parseTouch) : [null];
   if (events.some((e) => e === null)) throw new HttpError(400, "The browser cannot do that.");
   if (view.control !== "you" && events.some((e) => e!.t !== "seen" && e!.t !== "tab")) throw new HttpError(409, "Take control first.");
+  for (const e of events) if (e!.t === "fit" || e!.t === "own") {
+    // A second panel would note the changed size as the own size of the page.
+    if ([...views.values()].some((v) => v !== view && v.name === view.name && v.fits)) throw new HttpError(409, "The page has the size of another device now.");
+    view.fits = e!.t === "fit";
+  }
   if (view.child.connected) view.child.send({ type: "touch", events: events as Touch[] } satisfies ToView);
   return {};
 }

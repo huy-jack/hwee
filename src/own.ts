@@ -38,6 +38,8 @@ let known: Record<string, Known> | null = null;
 const all = () => (known ??= readState<{ of: Record<string, Known> }>(FILE, { of: {} }).of);
 export const freshName = () => `dashboard-${randomBytes(9).toString("hex")}`;
 export const knownBrowser = (id: string): Known | undefined => (Object.hasOwn(all(), id) && OWN_NAME.test(all()[id].name) ? all()[id] : undefined);
+/** The same by the name of the browser, and always from the file: the page service only reads what the session service writes. */
+export const notedBrowser = (name: string): Known | undefined => Object.values(readState<{ of: Record<string, Known> }>(FILE, { of: {} }).of).filter((k) => k.name === name).sort((a, b) => b.used - a.used)[0];
 export function rememberBrowser(id: string, name: string, open: boolean, now = Date.now()): void {
   known = Object.fromEntries(Object.entries({ ...all(), [id]: { name, used: now, open } }).filter(([, k]) => now - k.used < KEEP_MS));
   try { writeState(FILE, { of: known }); } catch (e) { console.error(`The browser of a session was not noted: ${(e as Error).message}`); } // a full disk must not stop Claude's step

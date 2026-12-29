@@ -179,20 +179,26 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     const tabs = [{ id: 1, url: "https://shop.test/account/login?next=%2Forders%2F2026%2Fdecember%2Fall", title: "Log in to Shop" }], frame = { type: "frame", data: picture, width: 780, height: 493 };
     const ready = async () => { t.fx.send(at, { type: "open", view: "v1" }, { type: "tabs", tabs, shown: 1 }, frame); await t.settle(300); };
     const control = async (c: string, text?: string) => { t.fx.send(at, { type: "control", control: c, text }); await t.settle(300); };
-    const lead = (name: string) => t.click(`.lead button:text-is("${name}")`);
+    const lead = (name: string) => t.click(`.lead button:text-is("${name}")`), more = async (line?: string) => { await t.click('[aria-label="More for this page"]'); if (line) await t.click(`.webmenu button:has-text("${line}")`); };
+    const says = () => t.page.locator(".lead p").innerText();
 
     const state = () => t.page.locator(`${t.phone ? "#strip" : "#views"} [data-kind=web]`).getAttribute("data-state");
     await t.go(session(id)); t.check((await state()) === "off", "the button is there without a browser");
     t.fx.get(id).browsing = true; await t.settle(5100); await t.snap("button"); t.check((await state()) === "on", "a page is open");
     if (t.phone) { await menu(t); await t.snap("menu"); await t.click(".tiles [data-kind=web]"); } else await t.click("#views [data-kind=web]");
     await t.snap("connecting");
-    t.fx.send(at, { type: "open", view: "v1" }, { type: "about", logins: true, remote: false, others: [] }, { type: "tabs", tabs: [], shown: 0 }); await t.snap("no-browser");
+    t.fx.send(at, { type: "open", view: "v1" }, { type: "about", logins: true, remote: false, others: [], hidden: false }, { type: "tabs", tabs: [], shown: 0 }); await t.snap("no-browser");
     await ready(); await t.snap("watching"); t.check(posts('"t":"seen"') === 1, "the page says that the picture arrived");
     await t.page.locator("#screen img").click({ position: { x: 20, y: 20 } }); t.check(!posts('"t":"down"'), "without control a click does nothing");
+    t.check((await t.page.locator(".address").innerText()).startsWith("shop.test/account") && !(await t.page.locator("button.address").count()), "the site is there to read"); t.check(!(await t.page.locator(".webtabs").count()), "one tab needs no list");
     await lead("Take control"); t.check(posts('"control":true') === 1, "control is asked for");
     await control("wait"); await t.snap("waiting");
     await control("claude", "Claude still works in the browser. Try again, or press Stop first."); await t.snap("not-now");
     await control("you"); await t.snap("control");
+    const fits = t.fx.log.filter((l) => l.includes('"t":"fit"')); t.check(fits.length === (t.phone ? 1 : 0) && (!t.phone || fits[0].includes(`"width":${t.size.width}`)), "only a phone gives the page its own size");
+    await more(); await t.snap("more"); await t.key("ArrowDown", "Escape"); await t.settle(); t.check(!(await t.page.locator(".webmenu").count()) && (await t.page.locator("#screen").isVisible()), "Escape closes the menu, and not the panel");
+    await t.click("button.address"); await t.settle(); await t.snap("address"); await t.key("Escape"); await t.settle(); t.check((await t.page.locator("button.address").count()) && (await t.page.locator("#screen").isVisible()), "Escape keeps the address");
+    await t.click("button.address"); await t.page.keyboard.type("shop.test/orders"); await t.key("Enter"); await t.settle(); t.check(posts('"url":"https://shop.test/orders"') === 1, "another address goes to the browser");
 
     // The middle of the picture is the middle of the page, at each size.
     const box = (await t.page.locator("#screen img").boundingBox())!, middle: [number, number] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -218,7 +224,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
       await t.click('.screen button:text-is("Tab")'); t.check(await isOpen(), "the keyboard stays open for the next field");
       await tap(); t.fx.send(at, { type: "field", on: false }); await t.settle(300); t.check(!(await isOpen()), "it closes when you tap a button of the page");
       await tap(); await tap(); t.fx.send(at, { type: "field", on: false }); await t.settle(300); t.check(await isOpen(), "the answer to an older tap does not close it"); t.fx.send(at, { type: "field", on: false }); await t.settle(300);
-      await t.click('.screen button:has-text("Keyboard")'); t.check(await isOpen(), "you can open it yourself");
+      await t.click('.screen button[aria-label="Keyboard"]'); t.check(await isOpen(), "you can open it yourself");
     }
     if (!t.phone) {
       t.check(await t.page.evaluate(() => document.activeElement?.id === "screen"), "a mouse needs no hidden field");
@@ -229,49 +235,70 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
       t.check(await t.page.locator("#screen").isVisible(), "Escape does not close the panel");
       await t.key("Shift+Escape"); t.check(await t.page.evaluate(() => document.activeElement?.textContent === "Give back"), "Shift+Escape leaves the page");
     }
-    await t.page.locator("input[name=typed]").fill("S3cret word"); await t.click('.screen button:text-is("Type it")');
-    t.check(posts('"text":"S3cret word"') === 1 && (await t.page.locator("input[name=typed]").inputValue()) === "", "the text is sent, and the field is empty again");
-    await t.click('.screen button:text-is("Down")'); t.check(posts('"key":"ArrowDown"') === 1, "a phone has the keys for a list too");
-    await t.click('.screen button:has-text("Hide text")'); await t.page.locator("input[name=typed]").fill("hidden"); await t.snap("hidden-text"); await t.page.locator("input[name=typed]").fill("");
-    await t.click('.screen button:has-text("Larger")'); await t.snap("larger"); t.check(await t.page.locator("#screen").evaluate((n) => Math.abs(n.scrollLeft - (n.scrollWidth - n.clientWidth) / 2) <= 1 && n.scrollLeft > 50), "larger starts in the middle"); await t.click('.screen button:has-text("Fit")');
+    if (t.phone) {
+      const text = t.page.locator("input[name=typed]"); await more("Write the text first"); await text.fill("S3cret word"); await t.click('.screen button:text-is("Type it")');
+      t.check(posts('"text":"S3cret word"') === 1 && (await text.inputValue()) === "", "the text is sent, and the field is empty again");
+      await t.click('.screen button[aria-label="Down"]'); t.check(posts('"key":"ArrowDown"') === 1, "a phone has the keys for a list too");
+      await t.click('.screen button[aria-label="Hide text"]'); await text.fill("hidden"); await t.snap("hidden-text"); await text.fill(""); await more("Hide the text field"); t.check(!(await text.count()), "the field is away again");
+      await more("as on a computer"); t.check(posts('"t":"own"') === 1, "the page has its own size again"); await more("as on a phone");
+    } else t.check(!(await t.page.locator(".screen .keys").count()), "a computer has its own keys");
+    await more("Larger"); await t.snap("larger"); t.check(await t.page.locator("#screen").evaluate((n) => Math.abs(n.scrollLeft - (n.scrollWidth - n.clientWidth) / 2) <= 1 && n.scrollLeft > 50), "larger starts in the middle"); await more("Fit");
     t.fx.send(at, { type: "tabs", tabs: [...tabs, { id: 2, url: "https://accounts.test/choose", title: "Choose an account" }], shown: 2 }); await t.snap("two-tabs");
 
     t.fx.on.set(`POST /api/sessions/${id}/touch`, (b: any) => (b.control === false && !b.anyway ? { secret: true } : {}));
-    await lead("Give back"); await t.snap("password-left"); t.check(await t.page.locator(".lead b").isVisible(), "you still have control");
-    await t.click('.screen button:text-is("Keep control")');
+    await lead("Give back"); await t.snap("password-left"); t.check((await says()).startsWith("A password may still be"), "it says why you still have control");
+    await lead("Back to the page"); t.check((await says()).startsWith("You have control"), "you go on");
     // The connection breaks, and you have control again after it.
     const had = posts('"control":true');
     t.fx.drop(); await t.settle(300); await t.snap("lost"); await t.settle(2_100); await ready(); t.check(posts('"control":true') === had + 1, "control is asked for again"); await control("you");
-    await lead("Give back"); await t.click('.screen button:text-is("Give back anyway")'); t.check(posts('"anyway":true') === 1, "given back anyway"); await control("claude"); await t.snap("given-back");
-    await shut(t); await t.settle(300); t.check(!(await t.page.locator("#screen").count()), "the panel is closed");
+    await lead("Give back"); await lead("Give back anyway"); t.check(posts('"anyway":true') === 1, "given back anyway"); await control("claude"); await t.snap("given-back");
+    // What Claude does there, in words.
+    t.fx.send(id, { type: "status", status: "busy" }, ...[["navigate", { url: "https://shop.test/orders" }], ["type", { element: "Search", text: "S3cret" }]].map(([tool, input], n) => ({ type: "item", item: { kind: "tool", id: `w${n}`, name: `mcp__playwright__browser_${tool}`, summary: "", detail: JSON.stringify(input) } })));
+    await t.settle(300); await t.snap("works"); t.check((await says()).replace(/\s+/g, " ") === "Claude types in “Search” Before that: opened shop.test", `the step of Claude: ${await says()}`);
+    t.fx.send(id, { type: "status", status: "idle" }); await t.settle(300); t.check((await says()).startsWith("You are watching"), "and that it is done");
+    const close = async () => { await t.click('.webbar [aria-label="Close"]'); await t.settle(300); };
+    await close(); t.check(!(await t.page.locator("#screen").count()), "the panel is closed");
 
-    // Claude asks for a login: the way to its browser is in the question.
-    t.fx.send(id, { type: "pending", pending: [{ ...data.question, input: { questions: [{ question: "Please log in to Shop in the Browser panel.", header: "Login", multiSelect: false, options: [{ label: "Done", description: "I am logged in" }, { label: "Skip this", description: "Go on without it" }] }] } }] });
-    await t.snap("question"); if (!t.phone) t.check((await state()) === "need", "the button says that Claude waits"); await t.click("#foot .ask .tobrowser button, #foot .ask button.tobrowser"); await ready(); await t.snap("from-question");
+    // Claude asks for a login. Two presses: Take control, and Done.
+    const asks = (n: number, labels: string[]) => { t.fx.send(id, { type: "pending", pending: [{ ...data.question, requestId: `h${n}`, input: { questions: [{ question: "shop.test needs your login.", header: "Login", multiSelect: false, options: labels.map((label) => ({ label, description: "" })) }] } }] }); return t.settle(300); };
+    const answers = () => t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${id}/answer`)), card = (name: string) => t.click(`#foot .handoff button:text-is("${name}")`), took = posts('"control":true');
+    t.fx.on.set(`POST /api/sessions/${id}/answer`, {}); await asks(1, ["Done", "Skip this"]); await t.snap("question"); if (!t.phone) t.check((await state()) === "need", "the button says that Claude waits");
+    await card("Take control"); await ready(); t.check(posts('"control":true') === took + 1, "the panel opens, and control is asked for"); await control("you"); await t.snap("your-turn");
+    await lead("Done, continue"); await t.settle(300); t.check(!answers().length, "with a password in the page Claude gets no answer"); await t.snap("your-turn-password"); await lead("Back to the page");
+    t.fx.on.set(`POST /api/sessions/${id}/touch`, {}); await lead("Done, continue"); await t.settle(300);
+    const last = t.fx.log.filter((l) => l.startsWith("POST") && !l.includes('"seen"')).slice(-2); t.check(last[0].includes('"control":false') && last[1].includes('"answers":{"shop.test needs your login.":"Done"}'), `first the browser, then the answer: ${last.join(" ")}`);
+    t.fx.send(id, { type: "pending", pending: [] }); await control("claude");
+    await asks(2, ["Done", "Skip this"]); await t.snap("asks-in-panel"); t.check((await says()).startsWith("shop.test needs your login."), "an open panel says it too"); await lead("Skip this"); await t.settle(300); t.check(answers().length === 2 && answers()[1].includes('"Skip this"'), "skipped from the panel");
+    t.fx.send(id, { type: "pending", pending: [] }); await t.settle(300); await close();
+    await asks(3, ["Done", "Skip this"]); await card("Write an answer"); await t.settle(); t.check(await t.page.locator("#foot form.ask fieldset").isVisible(), "you can answer in your own words");
+    // Another question while a browser is open: the normal card, with the way to the browser.
+    await asks(4, ["Red", "Blue"]); t.check(!(await t.page.locator("#foot .handoff").count()), "a normal question stays a normal question"); await t.click("#foot .ask .tobrowser"); await ready(); await t.snap("from-question");
   },
   /** No page is open yet: each kind of session says what to do. Then the two ways to end a browser. */
   async browserStart(t) {
-    const id = ID.idle, at = `screen ${id}`, none = { type: "tabs", tabs: [], shown: 0 }, about = (more = {}) => ({ type: "about", logins: false, remote: false, others: [], ...more });
+    const id = ID.idle, at = `screen ${id}`, none = { type: "tabs", tabs: [], shown: 0 }, about = (more = {}) => ({ type: "about", logins: false, remote: false, others: [], hidden: false, ...more });
     const web = async () => { await quiet(t); if (t.phone) { await menu(t); await t.click(".tiles [data-kind=web]"); } else await t.click("#views [data-kind=web]"); };
-    const fill = async (site: string, what: string) => { await t.page.locator(".guide [name=site]").fill(site); await t.page.locator(".guide [name=what]").fill(what); await t.click('.guide button:text-is("Put in message box")'); };
-    await t.go(session(id)); await web(); t.fx.send(at, { type: "open", view: "v1" }, about(), none); await t.snap("guide");
+    const ask = async (what: string) => { await t.page.locator(".guide [name=what]").fill(what); await t.click('.guide button:text-is("Ask Claude")'); await t.settle(300); }, sent = () => t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${id}/message`));
+    await t.go(session(id)); await t.page.locator(box).fill("My own words"); await web(); t.fx.send(at, { type: "open", view: "v1" }, about(), none); await t.snap("guide");
     t.check(!(await t.page.locator(".ends").count()), "nothing to close or to clear");
-    const sent = t.fx.log.filter((l) => l.startsWith("POST")).length;
-    await fill("shop.test/orders", "Check that my last order was sent"); await t.snap("in-the-box");
-    t.check((await t.page.locator(box).inputValue()) === "Open shop.test/orders in your browser. Check that my last order was sent. If it needs a login, ask me and I do it in the Browser panel.", "the message is in the box"); t.check(t.fx.log.filter((l) => l.startsWith("POST")).length === sent, "nothing is sent");
-    if (!t.wide) await web(); t.fx.send(at, { type: "open", view: "v1" }, about(), none); await t.settle(300);
-    await fill("a.test", ""); t.check(/Browser panel\.\n\nOpen a\.test in your browser\. If/.test(await t.page.locator(box).inputValue()), "what you wrote before stays");
+    t.fx.on.set(`POST /api/sessions/${id}/message`, {}); await ask("shop.test/orders, check my last order"); await t.snap("asked");
+    t.check(sent().length === 1 && sent()[0].includes("Use your browser for this: shop.test/orders, check my last order. If the page needs something that only I can do, such as a login, ask me and I do it in the Browser panel."), `Claude gets it: ${sent()}`);
+    t.check((await t.page.locator(box).inputValue()) === "My own words", "what you wrote in the message box stays");
+    t.fx.send(at, about({ hidden: true }), none); await t.snap("cannot-find"); await t.click('.guide button:text-is("Ask Claude to open it again")'); await t.settle(300); t.check(sent().length === 2 && sent()[1].includes("browser_close"), "Claude opens it again");
 
     // After a restart, with logins. Then Chrome on the Mac, which another session uses too.
-    t.fx.get(id).lost = data.NOW - 3 * 60 * 60_000; await t.settle(5100); if (!t.wide) await web(); t.fx.send(at, { type: "open", view: "v1" }, about({ logins: true }), none); await t.snap("after-restart");
+    t.fx.get(id).lost = data.NOW - 3 * 60 * 60_000; await t.settle(5100); t.fx.send(at, about({ logins: true }), none); await t.snap("after-restart");
     const shop = { type: "tabs", tabs: [{ id: 1, url: "https://shop.test/", title: "Shop" }], shown: 1 };
-    t.fx.send(at, about({ remote: true, others: ["Fix the checkout of the shop", "Open in the terminal"] }), shop); await t.snap("shared-mac"); t.check(!(await t.page.locator(".ends").count()), "Chrome on the Mac is not closed from here");
+    t.fx.send(at, about({ remote: true, others: ["Fix the checkout of the shop", "Open in the terminal"] }), shop); await t.snap("shared-mac");
+    const more = async (line?: string) => { await quiet(t); await t.click('[aria-label="More for this page"]'); if (line) await t.click(`.webmenu button:has-text("${line}")`); };
+    await more(); t.check(!(await t.page.locator(".webmenu [data-end]").count()), "Chrome on the Mac is not closed from here"); await t.key("Escape");
 
     const ends = (what: string) => t.fx.log.filter((l) => l === `POST /api/sessions/${id}/browser {"do":"${what}"}`).length;
-    t.fx.on.set(`POST /api/sessions/${id}/browser`, {}); t.fx.send(at, about({ logins: true }), shop); await t.snap("can-close");
-    await t.click('.ends button:has-text("Close browser")'); t.check(ends("close") === 1, "closed at once"); await t.snap("closed");
-    await quiet(t); await t.click('.ends button:has-text("Clear logins")'); await t.snap("clear-asks"); t.check(!ends("clear"), "clearing asks first");
+    t.fx.on.set(`POST /api/sessions/${id}/browser`, {}); t.fx.send(at, about({ logins: true }), shop); await t.settle(300);
+    await more("Close Claude's browser"); t.check(ends("close") === 1, "closed at once"); await t.snap("closed");
+    await more("Clear logins"); await t.snap("clear-asks"); t.check(!ends("clear"), "clearing asks first");
     await t.click('#dialog button:text-is("Clear logins"), dialog button:text-is("Clear logins")'); t.check(ends("clear") === 1, "cleared after your yes"); await t.snap("cleared");
+    if (t.wide && (await t.page.locator(".webbar").count())) await t.click('.webbar [aria-label="Close"]');
 
     for (const [name, other] of [["terminal", ID.terminal], ["background", ID.background], ["stopped", ID.stopped]] as const) { await t.go(session(other)); await web(); await t.snap(name); if (t.wide) await shut(t); else await shutAny(t); }
   },

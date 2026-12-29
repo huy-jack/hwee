@@ -11,12 +11,31 @@ const require = createRequire(import.meta.url);
 /** The largest picture. A smaller page comes in its own size. */
 const SIDE = 1600, QUALITY = 65;
 type Tab = { id: number; page: Page };
+type Size = { width: number; height: number };
 
 const joined = new Map<string, Browser | null>(), contexts = new Set<BrowserContext>();
 let tabs: Tab[] = [], shown: Tab | null = null, last = 0;
 /** Set while the page has not seen the newest picture. The browser makes the next one only after that. */
 let seen: (() => void) | null = null;
 let casting: Tab | null = null;
+
+/** The size that your phone gives to the page you look at, and the own size of each page that has it now. */
+let fit: Size | null = null;
+const own = new Map<Page, Size>();
+async function resize(page: Page | undefined): Promise<void> {
+  if (!fit || !page || page.isClosed()) return;
+  const size = page.viewportSize(); // null: a real window, as Chrome on your Mac. Its size is yours.
+  if (!size) return;
+  if (!own.has(page)) own.set(page, size);
+  await page.setViewportSize(fit);
+  void recast();
+}
+async function ownSizes(): Promise<void> {
+  fit = null;
+  const all = [...own]; own.clear();
+  await Promise.all(all.map(([page, size]) => (page.isClosed() ? undefined : page.setViewportSize(size).catch(() => {}))));
+  if (all.length) void recast();
+}
 
 const tell = (m: FromView) => { if (process.connected) process.send!(m); };
 const inTime = <T>(p: Promise<T>, other: T) => Promise.race([p.catch(() => other), new Promise<T>((r) => setTimeout(() => r(other), 1_000))]);
@@ -35,7 +54,7 @@ function add(page: Page): Tab {
   return tab;
 }
 /** A login often opens a second window, so a new tab shows by itself. */
-function show(tab: Tab | null): void { shown = tab; void tellTabs(); void cast(); }
+function show(tab: Tab | null): void { shown = tab; void tellTabs(); void cast(); void resize(tab?.page).catch(() => {}); }
 
 async function cast(): Promise<void> {
   const tab = shown, was = casting;
@@ -54,6 +73,15 @@ async function cast(): Promise<void> {
       },
     });
   } catch { if (casting === tab) tell({ type: "problem", text: "This tab cannot be shown. Choose another tab, or open the panel again." }); }
+}
+
+/** A page that stands still often sends no picture after a change of its size. Your clicks would then go to the wrong place, so the pictures start again. */
+async function recast(): Promise<void> {
+  const tab = casting;
+  if (!tab) return;
+  casting = null; seen?.(); seen = null;
+  if (!tab.page.isClosed()) await tab.page.screencast.stop().catch(() => {});
+  if (!casting) await cast();
 }
 
 async function join(all: Shared[]): Promise<void> {
@@ -111,6 +139,8 @@ async function asksField(page: Page): Promise<boolean> {
 async function touch(e: Touch): Promise<void> {
   if (e.t === "seen") { seen?.(); seen = null; return; }
   if (e.t === "tab") { const tab = tabs.find((t) => t.id === e.id); if (tab) show(tab); return; }
+  if (e.t === "own") return ownSizes();
+  if (e.t === "fit") { fit = { width: e.width, height: e.height }; return resize(shown?.page); }
   const page = shown?.page;
   if (!page) return;
   switch (e.t) {
@@ -143,11 +173,12 @@ process.on("message", (m: ToView) => {
   if (m.type === "browsers") { void join(m.browsers); return; }
   if (m.type === "end") { void end(m.browsers); return; }
   if (m.type === "check") { void line.then(check).then((secret) => process.send!({ type: "checked", secret })); return; }
+  if (m.type === "own") { void line.then(ownSizes).then(() => process.send!({ type: "owned" })); return; }
   for (const e of m.events) {
     if (e.t === "seen") void touch(e); // never behind a click that waits: the picture would stand still
     else line = line.then(() => touch(e)).catch(() => tell({ type: "problem", text: "The browser did not take that. Try it again." }));
   }
 });
-// Only the connection ends. The browser and its tabs belong to Claude.
-process.on("disconnect", () => process.exit(0));
+// Only the connection ends. The browser and its tabs belong to Claude, so the pages get their own size back first.
+process.on("disconnect", () => { setTimeout(() => process.exit(0), 2_000); void ownSizes().finally(() => process.exit(0)); });
 for (const bad of ["uncaughtException", "unhandledRejection"] as const) process.on(bad, () => { console.error("Browser panel: its process stopped after an error."); process.exit(1); });

@@ -16,8 +16,8 @@ const DIR = (process.env.PWTEST_SERVER_REGISTRY = mkdtempSync(join(tmpdir(), "da
 const { parseShared, parseTouch, sharedBrowsers, showScreen, touchScreen, withBrowsers } = await import("../src/browser.ts");
 
 test("only what the page sends is let through, and never an address of a file", () => {
-  for (const good of [{ t: "seen" }, { t: "field" }, { t: "tab", id: 2 }, { t: "move", x: 1, y: 0 }, { t: "wheel", x: 1, y: 1, dx: 0, dy: -40 }, { t: "type", text: "pässword 1" }, { t: "key", key: "Control+a" }, { t: "key", key: "Shift+Tab" }, { t: "go", url: "https://a.b/?token=1" }, { t: "nav", to: "back" }]) assert.deepEqual(parseTouch(good), good);
-  for (const bad of [null, {}, { t: "run" }, { t: "tab", id: "2" }, { t: "move", x: -1, y: 0 }, { t: "move", x: NaN, y: 0 }, { t: "type", text: "" }, { t: "type", text: "a".repeat(5_001) }, { t: "key", key: "Meta+q" }, { t: "key", key: "Enter\n" }, { t: "go", url: "file:///etc/passwd" }, { t: "go", url: "javascript:alert(1)" }, { t: "nav", to: "home" }]) assert.equal(parseTouch(bad), null, JSON.stringify(bad));
+  for (const good of [{ t: "seen" }, { t: "field" }, { t: "tab", id: 2 }, { t: "move", x: 1, y: 0 }, { t: "wheel", x: 1, y: 1, dx: 0, dy: -40 }, { t: "type", text: "pässword 1" }, { t: "key", key: "Control+a" }, { t: "key", key: "Shift+Tab" }, { t: "go", url: "https://a.b/?token=1" }, { t: "nav", to: "back" }, { t: "fit", width: 390, height: 700 }, { t: "own" }]) assert.deepEqual(parseTouch(good), good);
+  for (const bad of [null, {}, { t: "run" }, { t: "tab", id: "2" }, { t: "move", x: -1, y: 0 }, { t: "move", x: NaN, y: 0 }, { t: "type", text: "" }, { t: "type", text: "a".repeat(5_001) }, { t: "key", key: "Meta+q" }, { t: "key", key: "Enter\n" }, { t: "go", url: "file:///etc/passwd" }, { t: "go", url: "javascript:alert(1)" }, { t: "nav", to: "home" }, { t: "fit", width: 0, height: 700 }, { t: "fit", width: 390 }, { t: "fit", width: 390.5, height: 700 }, { t: "fit", width: 9_000, height: 700 }]) assert.equal(parseTouch(bad), null, JSON.stringify(bad));
 });
 
 test("a browser file that is broken, or of a closed browser, shows nothing", async () => {
@@ -88,10 +88,13 @@ test("you see Claude's browser, log in there, and give it back", async (t) => {
   await browser.bind(NAME);
   assert.equal((await withBrowsers([{ id: "1", browser: NAME } as any]))[0].browsing, true);
 
+  const panel = (stop: AbortController) => {
   const got: ScreenEvent[] = [], of = <T extends ScreenEvent["type"]>(type: T) => got.filter((e): e is Extract<ScreenEvent, { type: T }> => e.type === type);
   void (async () => { let text = ""; const d = new TextDecoder(); for await (const c of (await fetch(base, { signal: stop.signal })).body!) { text += d.decode(c, { stream: true }); for (let i; (i = text.indexOf("\n\n")) >= 0; text = text.slice(i + 2)) if (text.startsWith("data: ")) got.push(JSON.parse(text.slice(6, i))); } })().catch(() => {});
   const post = async (body: object) => { const r = await fetch(base, { method: "POST", body: JSON.stringify({ view: of("open")[0].view, ...body }) }); return { status: r.status, body: await r.json() as any }; };
-  const act = (...events: Touch[]) => post({ events }), control = () => of("control").at(-1)?.control;
+  return { got, of, post, act: (...events: Touch[]) => post({ events }), control: () => of("control").at(-1)?.control };
+  };
+  const { got, of, post, act, control } = panel(stop);
   await until("a picture", () => of("frame").length);
   assert.deepEqual([of("frame")[0].width, of("frame")[0].height, Buffer.from(of("frame")[0].data, "base64").subarray(0, 2).toString("hex")], [800, 600, "ffd8"]);
   assert.equal(of("tabs").at(-1)!.tabs[0].title, "Login");
@@ -127,7 +130,19 @@ test("you see Claude's browser, log in there, and give it back", async (t) => {
   assert.deepEqual((await post({ control: false })).body, {}); await until("given back", () => control() === "claude" && held.at(-1) === false);
   assert.ok(!JSON.stringify(got.filter((e) => e.type !== "tabs")).includes("S3cret"), "what you type comes back nowhere");
 
-  // Closing the panel leaves the browser as it is.
-  stop.abort(); await new Promise((r) => setTimeout(r, 400));
+  // A phone gives the page its own size while you have control. Claude always finds the size from before.
+  const sizes = () => Promise.all(context.pages().map((p) => p.evaluate(() => `${innerWidth}x${innerHeight}`))), phone: Touch = { t: "fit", width: 390, height: 700 };
+  const have = async (p: { post: (b: object) => unknown; control: () => unknown }) => { await p.post({ control: true }); await until("control", () => p.control() === "you"); };
+  assert.equal((await act(phone)).status, 409, "not without control");
+  await have({ post, control }); await act(phone); await until("the size of the phone", async () => (await sizes())[0] === "390x700"); await until("its picture, also of a page that stands still", async () => { await act({ t: "seen" }); return of("frame").at(-1)!.width === 390; });
+  await act({ t: "own" }); await until("as on a computer", async () => { await act({ t: "seen" }); return (await sizes())[0] === "800x600" && of("frame").at(-1)!.width === 800; }); await act(phone);
+  await page.evaluate(() => { window.open("/two"); }); await until("the new window gets it too", async () => (await sizes()).join() === "390x700,390x700");
+  const later = new AbortController(), second = panel(later); await until("a second panel", () => second.of("tabs").at(-1)?.tabs.length); await have(second);
+  assert.equal((await second.act(phone)).status, 409, "a second device would note the wrong size"); await second.post({ control: false }); later.abort();
+  await post({ control: false }); assert.equal((await sizes()).join(), "800x600,800x600", "before Claude can look"); await context.pages()[1].close();
+  await have({ post, control }); await act(phone); await until("the size again", async () => (await sizes())[0] === "390x700");
+
+  // Closing the panel leaves the browser as it is, also when the connection breaks while you have control.
+  stop.abort(); await until("the own size", async () => (await sizes())[0] === "800x600"); await new Promise((r) => setTimeout(r, 400));
   assert.ok(browser.isConnected()); assert.equal(context.pages().length, 1); assert.equal(await page.evaluate(() => 1 + 1), 2);
 });

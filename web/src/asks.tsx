@@ -1,8 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { answeredIn, attempt, call, refreshList } from "./api.ts";
-import { browserPanel, freeBrowser } from "./browser.tsx";
+import { browserPanel, freeBrowser, takeBrowser } from "./browser.tsx";
 import { Code, Coloured, useColours } from "./colour.tsx";
+import { handoffOf, SKIP } from "./handoff.ts";
 import { KEY, shortPath, toolName } from "./lib.ts";
 import { askMoved, sawAll } from "./shortcuts.tsx";
 import { Icon } from "./icons.tsx";
@@ -47,6 +48,11 @@ function QuestionCard({ id, of, questions, reply, folds }: { id: string; /** The
     if (open >= 0) { e.currentTarget.querySelectorAll("fieldset")[open].querySelector("input")!.focus(); return toast("Answer every question, or press Skip."); }
     void answer(send.current!, { decision: "allow", answers });
   };
+  const [own, setOwn] = useState(false), drives = useApp((s) => s.drives === of), handoff = folds && browsing && !own ? handoffOf({ tool: "AskUserQuestion", input: { questions } }) : "";
+  // Claude waits for you in its browser. The panel says the same, and answers for you when you are done.
+  if (handoff) return <section className="ask handoff" data-request={id}><p className="who"><Icon name="web" />{drives ? "You have the browser. Claude waits." : "Claude waits for you in its browser"}</p>
+    {!drives && <><h4>{handoff}</h4><div className="actions"><button className="copy" type="button" onClick={() => setOwn(true)}>Write an answer</button><button className="btn" type="button" onClick={(e) => void answer(e.currentTarget, { decision: "allow", answers: { [handoff]: SKIP } })}>{SKIP}</button><button className="btn primary" type="button" onClick={takeBrowser}>Take control</button></div></>}
+  </section>;
   return <form className={folded ? "ask shut" : "ask"} data-request={id} onSubmit={submit}>
     {folds && <button className="fold" type="button" aria-expanded={!folded} title={folded ? "Show the question" : "Hide the question, to read the conversation"} onClick={fold}><span>{folded ? <><b>Claude asks:</b> {questions[0].question}</> : "Claude asks"}</span>{folded ? "Show" : "Hide"}<Icon name="down" /></button>}
     {browsing && <button className="btn tobrowser" type="button" onClick={browserPanel}><Icon name="web" />Open Claude's browser</button>}
