@@ -46,7 +46,8 @@ test("a saved conversation is stopped when its last answer is a refusal", async 
 
 const session = (id: string, status: Session["status"], stop?: Session["stop"]): Session => ({ id, profile: "acme", title: id, cwd: "/x", control: "full", status, updatedAt: 0, answeredAt: 0, line: "", prs: [], ...(stop ? { stop } : {}) });
 const five = { why: "fiveHour" as const, resets: new Date(2026, 11, 28, 14, 0).getTime(), text: "" };
-test("the notification says why it stopped", () => {
+test("the notification says why it stopped", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: five.resets - 3_600_000 }); // after the reset it says something else
   const run = (...looks: Session[][]) => { let known: any = news(null, looks[0]).known; return looks.slice(1).flatMap((l) => { const r = news(known, l); known = r.known; return r.news; }); };
   const [n] = run([session("a", "busy")], [session("a", "idle", five)], [session("a", "idle", five)]);
   assert.equal(n.kind, "stop"); assert.match(n.note.body, /^Stopped: 5-hour limit, resets .*(14:00|2:00.PM) · Acme$/); assert.equal(n.stop, `acme fiveHour ${five.resets}`);

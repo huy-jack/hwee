@@ -35,9 +35,9 @@ export function SessionView() {
     <Foot />
   </>;
 }
-/** While a session opens, its pictures are not known yet, and each would push the text away when it comes. So the page waits for them, but never long. */
+/** While a session opens, its pictures and files are not known yet, and each picture and card would push the text away when it comes. So the page waits for them, but never long. */
 function useWaits(): boolean {
-  const asks = useView((v) => v.gallery === undefined && v.log.blocks.some((b) => b.kind === "text" && b.page.sets.length > 0)), [late, setLate] = useState(false);
+  const asks = useView((v) => (v.gallery === undefined && v.log.blocks.some((b) => b.kind === "text" && b.page.sets.length > 0)) || (v.files === undefined && v.log.blocks.some((b) => b.kind === "text" && b.page.finished))), [late, setLate] = useState(false);
   useEffect(() => { if (!asks) return; const timer = setTimeout(() => setLate(true), 300); return () => clearTimeout(timer); }, [asks]);
   return asks && !late;
 }

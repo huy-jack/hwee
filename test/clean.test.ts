@@ -119,3 +119,10 @@ test("a request that does not say what it saw deletes nothing", async () => {
   const t = talk(); t.you("Go"); const a = t.file("a.png"); t.says("a.png"); const p = (await t.gallery()).groups[0].pieces[0];
   for (const w of [{ size: p.file!.size, changed: NaN }, { size: NaN, changed: p.file!.changed }]) assert.equal((await clean(t.path, [{ id: p.id, ...w }], "", [])).files, 0); assert.ok(existsSync(a));
 });
+
+test("a picture that can hold keys stays, and its lock says nothing of it", async () => {
+  const t = talk(); t.you("Go"); const key = t.file(".ssh/pic.png"), size = statSync(key).size, changed = statSync(key).mtimeMs; t.says(".ssh/pic.png");
+  const p = (await t.gallery()).groups[0].pieces[0], r = await clean(t.path, [{ id: p.id, size, changed }], "", []);
+  assert.deepEqual([r.batch, r.files, r.bytes, r.kept, existsSync(key)], [null, 0, 0, [{ name: "pic.png", why: "This file can hold keys, so Hwee does not show it." }], true]);
+  assert.deepEqual(Object.values(await locksIn(t.path, [])), ["This file can hold keys, so Hwee does not show it."]);
+});

@@ -46,17 +46,19 @@ type Pick = { on: ReadonlySet<string>; /** Why a piece has to stay, by its id. N
 const mayGo = (pick: Pick, p: Piece) => Boolean(pick?.locks && p.file && !pick.locks[p.id]);
 /** The same file can be in two groups. It goes once. */
 const filesOf = (pieces: Piece[]) => [...new Map(pieces.map((p) => [p.path, p])).values()];
+/** The groups that you opened or folded, by their id. */
+type Folds = Record<number, boolean>;
 function Pictures({ group }: { group?: number }) {
   const gallery = useView((v) => v.gallery), mine = useMemo(() => groupsOf(gallery, true), [gallery]), every = useMemo(() => groupsOf(gallery), [gallery]);
-  const [all, setAll] = useState(!mine.length || (group !== undefined && !mine.some((g) => g.id === group))), [text, setText] = useState(""), [folds, setFolds] = useState<Record<number, boolean>>(group === undefined ? {} : { [group]: true }), box = useRef<HTMLDivElement>(null);
+  const [all, setAll] = useState(!mine.length || (group !== undefined && !mine.some((g) => g.id === group))), [text, setText] = useState(""), [folds, setFolds] = useState<Folds>(group === undefined ? {} : { [group]: true }), [during, setDuring] = useState<Folds>({}) /* the same during this search: it does not count after it */, box = useRef<HTMLDivElement>(null);
   const [pick, setPick] = useState<Pick>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [said, setSaid] = useState<{ text: string; batch: string | null; kept: Cleaned["kept"] } | null>(null), asks = useAsks();
   useBack(pick !== null && !asks.now, () => { setPick(null); return true; });
   const shownIn = useMemo(() => new Set(every.flatMap((g) => g.pieces).filter((p) => p.forYou).map((p) => p.path)), [every]);
-  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean), fits = (p: Piece) => words.every((w) => `${p.name} ${p.path}`.toLowerCase().includes(w));
+  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean), searching = words.length > 0, folded = searching ? during : folds, fits = (p: Piece) => words.every((w) => `${p.name} ${p.path}`.toLowerCase().includes(w));
   const groups = (all ? every : mine).flatMap((g) => { const pieces = words.length ? g.pieces.filter(fits) : g.pieces; return pieces.length ? [{ ...g, pieces }] : []; });
-  // The newest group is open. For you: as many as are quick to look through.
+  // The newest group is open. For you: as many as are quick to look through. A search opens all: what it finds must be in sight.
   let sum = 0;
-  const isOpen = (g: PictureGroup, i: number) => { sum += g.pieces.length; return words.length > 0 || (folds[g.id] ?? (i === 0 || (!all && sum <= OPEN))); };
+  const isOpen = (g: PictureGroup, i: number) => { sum += g.pieces.length; return folded[g.id] ?? (searching || i === 0 || (!all && sum <= OPEN)); };
   // On a phone the window opens after this is drawn. Only then it can scroll.
   useEffect(() => { if (group === undefined) return; const later = requestAnimationFrame(() => box.current?.querySelector(`[data-group="${group}"]`)?.scrollIntoView({ block: "start" })); return () => cancelAnimationFrame(later); }, []);
 
@@ -73,11 +75,11 @@ function Pictures({ group }: { group?: number }) {
   const ask = () => { if (isSteady()) asks.set({ at: "pictures", text: `Delete ${plural(chosen.length, "file")}, ${sizeText(size)}?${shown ? ` ${shown === chosen.length ? (shown === 1 ? "It is" : "All of them are") : shown === 1 ? "1 of them is" : `${shown} of them are`} for you.` : ""}`, yes: `Delete ${chosen.length}`, no: "Keep them", fn: () => void remove() }); };
   return <div className={pick ? "gallery picking" : "gallery"} ref={box}>
     <div className="dochead"><div className="tabs">{([[false, "For you", countOf(mine)], [true, "All", countOf(every)]] as const).map(([on, name, n]) => <button key={name} className="tab" type="button" aria-pressed={all === on} disabled={!n} onClick={() => setAll(on)}>{`${name} ${n}`}</button>)}</div>
-      <input type="search" value={text} placeholder="Find by name" aria-label="Find a picture by its name" onChange={(e) => setText(e.target.value)} />
+      <input type="search" value={text} placeholder="Find by name" aria-label="Find a picture by its name" onChange={(e) => { setText(e.target.value); setDuring({}); }} />
       {every.length > 0 && !pick && <Small label="Select" sign="yes" title="Choose files to delete" disabled={busy} onClick={() => void start()} />}</div>
     {error && <ErrorLine>{error}</ErrorLine>}
     {!groups.length && <Soft>{gallery === undefined ? "Loading…" : words.length ? "No name matches." : "There are no pictures in this conversation."}</Soft>}
-    {groups.map((g, i) => <Group key={g.id} g={g} shown={shownIn} all={all} open={isOpen(g, i)} fold={(on) => setFolds({ ...folds, [g.id]: on })} pick={pick} tick={tick} />)}
+    {groups.map((g, i) => <Group key={g.id} g={g} shown={shownIn} all={all} open={isOpen(g, i)} fold={(on) => (searching ? setDuring : setFolds)({ ...folded, [g.id]: on })} pick={pick} tick={tick} />)}
     {pick && <div className="pickbar" tabIndex={-1}>{asks.now ? <Asked asks={asks} at="pictures" /> : <><span role="status">{busy ? "Deleting…" : !pick.locks ? "Looking which files may go…" : chosen.length ? `${plural(chosen.length, "file")}, ${sizeText(size)}` : "Choose what to delete. A lock says why a file has to stay."}</span>
       <button className="btn" type="button" disabled={busy} onClick={() => setPick(null)}>Cancel</button><button className="btn primary" type="button" disabled={!chosen.length || busy} onClick={ask}>{chosen.length ? `Delete ${chosen.length}` : "Delete"}</button></>}</div>}
     {said && !pick && <div className="pickbar"><Outcome text={said.text} busy={busy} undo={said.batch !== null && (() => void undo())}><button className="ico" type="button" aria-label="Close this line" onClick={() => setSaid(null)}><Icon name="close" /></button></Outcome><Stayed of={said.kept} /></div>}

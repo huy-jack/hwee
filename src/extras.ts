@@ -8,6 +8,7 @@ import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { FILES_DIR, HOME, dirOf, type Profile } from "./profile.ts";
+import { closed } from "./secrets.ts";
 import { toItems, toolSummary } from "./transcript.ts";
 
 const run = promisify(execFile);
@@ -100,9 +101,10 @@ export const MAX_DOC = 1_000_000;
 export const findDocs = async (cwd: string, q: string) => rankFiles((await listFiles(cwd)).filter((f) => DOC.test(f)), q);
 export type Doc = { path: string; text: string; changed: number };
 /** Only Markdown, also behind a link: a file named "notes.md" can point to a file with keys. */
-export async function readDoc(cwd: string, path: string): Promise<Doc | "missing" | "not-markdown" | "too-large"> {
+export async function readDoc(cwd: string, path: string): Promise<Doc | "keys" | "missing" | "not-markdown" | "too-large"> {
   const full = resolve(HOME, cwd, path.replace(/^~(?=\/)/, HOME));
   const real = await realpath(full).catch(() => null);
+  if (closed(full, real)) return "keys";
   const info = real && (await stat(real));
   if (!real || !info || !info.isFile()) return "missing";
   if (!DOC.test(full) || !DOC.test(real)) return "not-markdown";
@@ -116,9 +118,10 @@ const imageType = (path: string) => IMAGE_TYPE[path.match(/\.(\w+)$/)?.[1].toLow
 export const MAX_IMAGE = 30_000_000;
 export type Image = { path: string; real: string; type: string; size: number; changed: number };
 /** Like readDoc: the real file must be an image too, not only the link to it. */
-export async function findImage(cwd: string, path: string): Promise<Image | "missing" | "not-image" | "too-large"> {
+export async function findImage(cwd: string, path: string): Promise<Image | "keys" | "missing" | "not-image" | "too-large"> {
   const full = resolve(HOME, cwd, path.replace(/^~(?=\/)/, HOME));
   const real = await realpath(full).catch(() => null);
+  if (closed(full, real)) return "keys";
   const info = real && (await stat(real));
   if (!real || !info || !info.isFile()) return "missing";
   const type = imageType(real);

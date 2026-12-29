@@ -44,7 +44,7 @@ async function paint(language: Language, texts: string[]): Promise<Painted | nul
 }
 
 /** Runs `fn` when the element comes near the screen. A long conversation has hundreds of edits, and most of them stay closed. The scroll margin is for the boxes that scroll, such as the conversation: a browser without it starts when the element is in sight. */
-function onSight(node: Element, fn: () => void): () => void {
+export function onSight(node: Element, fn: () => void): () => void {
   const eye = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) { eye.disconnect(); fn(); } }, { rootMargin: "600px", scrollMargin: "600px" } as IntersectionObserverInit);
   eye.observe(node);
   return () => eye.disconnect();

@@ -1,5 +1,9 @@
 /** Made-up data for the page tests. It covers every kind of row, message and panel. No real name, path or secret. */
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { PNG as Picture } from "pngjs";
+import type { NamedFile, SessionFile, SessionFiles } from "../src/files.ts";
+import { isFinished, namesIn } from "../src/named.ts";
 import type { Gallery, Group, Piece } from "../src/gallery.ts";
 import type { Link, Named, Ticket, TicketLook } from "../src/tickets.ts";
 import type { Item } from "../src/transcript.ts";
@@ -143,6 +147,69 @@ export const pictures = (() => {
   ];
   return { items, gallery: galleryOf(groups, { x1: [p("banner-1600x300.png")], x2: twenty.map((x) => x.path), x3: nine.map((x) => `out/${x.name}`), x4: [p("checkout-1280x800.png"), p("checkout-390x844.png"), p("whole-page-1280x5200.png"), "out/demo.webm", "out/voice.wav", "out/old-800x600.png", "logo.png", p("lost-800x600.png")] }) };
 })();
+/** The files on the made-up computer, by full path. "keys": it is there and stays closed. `later`: it changed after your next message. */
+type Kept = { size?: number; minutes?: number; later?: true };
+type Disk = Record<string, "keys" | Kept>;
+const DISK: Disk = { [`${REPO}/src/total.ts`]: {}, [`${REPO}/docs/notes.md`]: {}, [`${REPO}/docs/plan.md`]: {} };
+export const fileId = (path: string) => createHash("sha1").update(path).digest("hex").slice(0, 16);
+const viewOf = (path: string): SessionFile["view"] => (/\.pdf$/.test(path) ? "pdf" : /\.[ct]sv$/.test(path) ? "table" : /\.md$/.test(path) ? "markdown" : isFinished(path) ? "none" : "text");
+/** What the server says about the files of a conversation. The spelling of each name comes from the real code. */
+export function filesIn(items: Item[], disk: Disk = DISK): SessionFiles {
+  const files = new Map<string, SessionFile>(), named: SessionFiles["named"] = {};
+  const texts = items.flatMap((i, n) => (i.kind === "text" && i.uuid ? [{ uuid: i.uuid, text: i.text, ends: (items[n + 1]?.kind ?? "user") === "user", at: NOW - (items.length - n) * MIN }] : []));
+  for (const { uuid, text, ends, at } of texts) {
+    const cards = new Set<string>();
+    const all = namesIn(text).flatMap(({ as, path, line, block }): NamedFile[] => {
+      const full = resolve(REPO, path), whole = path.startsWith("/"), found = full in disk ? [full] : whole ? [] : Object.keys(disk).filter((p) => p.endsWith(`/${path}`)), one = { as, line, block, card: false, later: false };
+      if (!found.length) return whole && /\.\w+$/.test(path) ? [{ ...one, path: full, state: "gone", ids: [] }] : [];
+      if (found.some((p) => disk[p] === "keys")) return [{ ...one, path: found[0], state: "keys", ids: [] }];
+      for (const p of found) {
+        const { size = 14_000, minutes = 5 } = disk[p] as Kept;
+        files.set(p, { id: fileId(p), name: p.split("/").pop()!, path: p, size, changed: NOW - minutes * MIN, at, group: isFinished(p) ? "finished" : /\.(md|txt|html)$/.test(p) ? "document" : "other", view: viewOf(p) });
+      }
+      if (found.length > 1) return [{ ...one, path: "", state: "choose", ids: found.map(fileId) }];
+      const card = ends && isFinished(found[0]) && !cards.has(found[0]);
+      if (card) cards.add(found[0]);
+      return [{ ...one, path: found[0], state: "file", ids: found.map(fileId), card, later: Boolean((disk[found[0]] as Kept).later) }];
+    });
+    if (all.length) named[uuid] = all;
+  }
+  return { files: [...files.values()].sort((a, b) => b.at - a.at), named, last: texts.at(-1)?.uuid ?? "", whole: true, open: true };
+}
+/** Answers that name a file and draw nothing: an address for a link that nobody uses, and comments. */
+export const emptyTalk = ["[x]: out/orders.csv", "<!-- see out/orders.csv -->", "<!-- a -->\n\n<!-- out/orders.csv and out/orders.xlsx -->\n"].flatMap((text, n): Item[] => [{ kind: "user", uuid: `eu${n}`, text: "Say nothing" }, { kind: "text", uuid: `e${n}`, text }]);
+/** A conversation with every kind of name: files that get a card, code, one that is gone, one with keys, one name of two files, and odd links. `origin`: where Hwee itself is. */
+export function fileTalk(origin = "https://hwee.test") {
+  const out = (name: string) => `${REPO}/out/${name}`, months = Array.from({ length: 12 }, (_, i) => `month-${String(i + 1).padStart(2, "0")}.csv`), long = `${REPO}/packages/${"a-folder-with-a-long-name/".repeat(7)}archive.tar.gz`;
+  const disk: Disk = {
+    [out("checkout-report-december.pdf")]: { size: 160_000 }, [out("orders.csv")]: { size: 48_000, minutes: 90 }, [out("orders.xlsx")]: { size: 61_000, minutes: 90 }, [out("báo cáo 50%.docx")]: { size: 22_000, minutes: 1, later: true }, [out("all-pages.zip")]: { size: 128_000_000, minutes: 90 }, [out("slides.pptx")]: { size: 2_400_000, minutes: 90 },
+    ...Object.fromEntries(months.map((m) => [out(m), { size: 9_000, minutes: 60 }])), [out("numbers.xlsx")]: { size: 31_000, minutes: 40 }, [`${REPO}/dist/app.zip`]: { size: 4_100_000 }, [`${REPO}/dist/site.tgz`]: { size: 900_000 }, [long]: { size: 12_000 }, [out("raw.zip")]: { size: 5_000 }, [out("new.pdf")]: { size: 80_000, minutes: 0 },
+    ...Object.fromEntries(["src/a.ts", "src/data.ts", "src/server.ts", "src/__init__.py", "packages/cart/index.ts", "packages/a-long-name-of-a-package/src/index.ts", "docs/my rules.md", "docs/one/readme.md", "docs/two/readme.md"].map((p) => [`${REPO}/${p}`, {}])), [`${REPO}/.env.local`]: "keys",
+  };
+  const rows = months.map((m, i) => `| ${i + 1} | \`out/${m}\` |`).join("\n");
+  const items: Item[] = [
+    { kind: "user", uuid: "u1", text: "Make the report" },
+    { kind: "text", uuid: "f1", text: `The report is ready. It has 4 pages.\n\n[checkout-report-december.pdf](<${out("checkout-report-december.pdf")}>)\n\nThe numbers in it are from this morning.` },
+    { kind: "user", uuid: "u2", text: "Now everything for the meeting" },
+    { kind: "text", uuid: "f2", text: `Here are all five files:\n\n- \`out/orders.csv\`\n- out/orders.xlsx\n- [The letter](<${out("báo cáo 50%.docx")}>)\n- \`out/all-pages.zip\`\n- The slides are in out/slides.pptx.\n\nRead the letter first.` },
+    { kind: "user", uuid: "u3", text: "One file for each month" },
+    { kind: "text", uuid: "f3", text: `Done, 12 files.\n\n| Month | File |\n|---|---|\n${rows}\n\nEach one has the same columns.` },
+    { kind: "user", uuid: "u4", text: "And the new start page?" },
+    { kind: "text", uuid: "f4", text: "The page and its numbers:\n\n- The page: `out/home-1280x800.png`\n- The numbers: `out/numbers.xlsx`\n\nBoth are from today." },
+    { kind: "user", uuid: "u0", text: "Which links are there?" },
+    { kind: "text", uuid: "f0", text: `Some odd links: [one](http:/api/sessions), [two](http:api/sessions), [three](HTTP:/api/sessions), [four](http:/api/a.png), [five](//${origin.replace(/^\w+:\/\//, "")}/api/sessions), [six](http://%zz/), [seven](/api/sessions), <a href="\\api\\sessions">eight</a>, [nine](server1.ts:12), [this session](${origin}/#/s/acme/1), [the web](https://example.com/x) and [a letter](mailto:me@example.com). See \`readme.md\`.\n\n<map><area href="/api/sessions" alt="an area"></map><math><mtext href="/api/sessions">a formula</mtext></math> <svg width="60" height="20"><a xlink:href="/api/sessions"><text y="15">drawn</text></a><a href="/api/sessions"><text x="40" y="15">too</text></a></svg>\n\n<div>Raw words</div> The pack is out/raw.zip and it is new.` },
+    { kind: "user", uuid: "u5", text: "Which files did you change?" },
+    { kind: "text", uuid: "f5", text: [
+      "Start with src/data.ts.", "| File | What is new |\n|---|---|\n| `a.ts` | The total |\n| `data.ts` | The source of a.ts |\n| [the server](server.ts:120) | A new route, see src/server.ts:120-140 |\n| src/__init__.py | It is empty |",
+      `The rules are in [my rules](<${REPO}/docs/my rules.md#L5>), and the first try is [a.ts on the web](https://example.com/a.ts).`,
+      `- The old log is gone: ${REPO}/logs/old-build.log\n- The password is in \`.env.local\`.\n- \`index.ts\` is new.\n- I used [the plan](/x/gone.md) and [the notes](notes/unknown). It is on <a data-href="https://example.com" href="/api/sessions">this page</a>.`, "```bash\nnode src/a.ts\n```",
+    ].join("\n\n") },
+    { kind: "user", uuid: "u6", text: "Pack it" },
+    { kind: "text", uuid: "f6", text: `Two packages:\n\n\`\`\`\n${REPO}/dist/app.zip\n${REPO}/dist/site.tgz\n\`\`\`\n\nThe old one is ${long}.` },
+  ];
+  const gallery = galleryOf([{ id: 4, text: "And the new start page?", at: NOW - 40 * MIN, pieces: [piece("out/home-1280x800.png")] }], { f4: ["out/home-1280x800.png"] });
+  return { items, disk, long, gallery };
+}
 /** What all sessions together left on the disk. */
 export const allMedia = (() => {
   const sum = (files: number, mb: number) => ({ files, bytes: mb * 1_000_000 }), titles = ["Two pull requests", "A long title of a session that made a great number of screenshots of every page", ...PAGES.map((p) => `Check the ${p} page`)];

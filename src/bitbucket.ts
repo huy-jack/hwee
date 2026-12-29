@@ -2,7 +2,8 @@ import { ask, ServiceError } from "./connect.ts";
 import type { Site } from "./places.ts";
 import { addressOf, type PrLink, type Pushed } from "./prlinks.ts";
 import type { Profile } from "./profile.ts";
-import { isSecret, linesOf, MAX_FILES, shorten, type Check, type Pr, type PrFile, type Talk } from "./work.ts";
+import { isSecret } from "./secrets.ts";
+import { linesOf, MAX_FILES, shorten, type Check, type Pr, type PrFile, type Talk } from "./work.ts";
 
 /* Everything that only Bitbucket knows. The rest of Hwee sees a pull request. All of it only reads: the list in connect.ts has no question that changes something. */
 export type At = { p: Profile; server: string };

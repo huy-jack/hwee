@@ -102,5 +102,30 @@ export function firstNew<T extends { kind: string; at?: number }>(blocks: T[], r
   return first;
 }
 
+/* ---------- the files that an answer names ---------- */
+/** Types that get a card. src/named.ts has the same list, but the page cannot load it. */
+const HAS_FINISHED = /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|epub|csv|tsv|zip|tar|tgz|gz|7z|apk|ipa|dmg)(?![\p{L}\p{N}_])/iu;
+export const namesFinished = (text: string): boolean => HAS_FINISHED.test(text);
+/** If a link in an answer may stay one. The browser says where it goes: "http:/api" looks like the web, and is an address of Hwee. A full address of Hwee stays, because somebody can write one on purpose. With its line, "server.ts:120" looks like an address too. */
+export function leadsAway(to: string, here: string): boolean {
+  if (!/^[a-z][\w+.-]*:|^\/\//i.test(to.replace(/^([^:]*[./][^:]*)(?::\d+(?:[-–:]\d+)?)$/, "$1"))) return false;
+  try { return new URL(to, here).origin !== new URL(here).origin || /^[a-z][\w+.-]*:\/\//i.test(to); } catch { return false; }
+}
+/** What makes a name a part of a longer one. A dot behind it is the end of a sentence, unless an ending follows. */
+const BEFORE = /[\p{L}\p{M}\p{N}_/.~-]$/u, AFTER = /^(?:[\p{L}\p{M}\p{N}_/-]|\.[\p{L}\p{N}_])/u;
+type Wanted<T> = { words: string; of: T };
+/** Where these words stand in a text, in its order. The longest go first, and no letter belongs to two of them. `may`: if this place counts. */
+export function placesOf<T>(text: string, all: Wanted<T>[], may: (of: T, from: number, to: number) => boolean = () => true): { from: number; to: number; of: T }[] {
+  const out: { from: number; to: number; of: T }[] = [];
+  for (const { words, of } of all.filter((x) => x.words).sort((a, b) => b.words.length - a.words.length)) {
+    for (let from = text.indexOf(words); from >= 0; from = text.indexOf(words, from + 1)) {
+      const to = from + words.length;
+      if (BEFORE.test(text.slice(Math.max(0, from - 2), from)) || AFTER.test(text.slice(to, to + 3)) || out.some((p) => p.from < to && from < p.to) || !may(of, from, to)) continue;
+      out.push({ from, to, of });
+    }
+  }
+  return out.sort((a, b) => a.from - b.from);
+}
+
 /** What you wrote after the part that went out. When you changed that part, all of it stays. */
 export const rest = (now: string, sent: string): string => (now.startsWith(sent) ? now.slice(sent.length).trimStart() : now);

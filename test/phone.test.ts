@@ -2,7 +2,7 @@ import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { PNG } from "pngjs";
 import decodeQR from "qr/decode.js";
-import { readFileSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fakeTailscale, serving, status } from "../scripts/fake-tailscale.ts";
@@ -48,6 +48,15 @@ test("the program is asked only to read, and several questions share one answer"
   const [a, b] = await Promise.all([askTailscale(5197, { fresh: true }), askTailscale(5197)]); assert.equal(a, b); assert.equal(await funnelNow(5197), "web");
   assert.deepEqual(fake.asked().slice(before), ["status --json", "serve status --json"]);
   fake.put(null); assert.equal((await askTailscale(5197, { fresh: true })).state, "silent"); assert.equal(await funnelNow(5197), null, "not known is not off");
+});
+
+test("only a whole answer is sure: the program answered, and its settings were read", async () => {
+  const sure = async () => { const t = await askTailscale(5197, { fresh: true }); return [t.state, t.way, t.sure]; };
+  fake.put(status()); assert.deepEqual(await sure(), ["on", "off", true]); fake.put(status({}, "Stopped")); assert.deepEqual(await sure(), ["stopped", "off", true]);
+  fake.put(status(), null); assert.deepEqual(await sure(), ["on", "off", false], "it did not say what it serves");
+  fake.put(null); assert.deepEqual(await sure(), ["silent", "off", false]);
+  renameSync(fake.command, `${fake.command}.away`);
+  try { assert.deepEqual(await sure(), ["none", "off", true], "without the program there is no Funnel"); } finally { renameSync(`${fake.command}.away`, fake.command); }
 });
 
 /* ---------- hwee phone ---------- */

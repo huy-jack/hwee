@@ -10,7 +10,7 @@ import { offerSide } from "./side.tsx";
 import { speakNewest } from "./speak.tsx";
 import { firstNew } from "./text.ts";
 import { loadTicket } from "./ticket.tsx";
-import type { Gallery, Item, StreamEvent, Pr, Results } from "./types.ts";
+import type { Gallery, Item, NamedFile, StreamEvent, Pr, Results, SessionFiles } from "./types.ts";
 
 /** The connection of the session on the screen: the server sends everything that happens in it. */
 let source: EventSource | null = null, retry: ReturnType<typeof setTimeout>;
@@ -91,6 +91,7 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
       const next = addItem(log, e.item), last = next.blocks.at(-1);
       follow({ log: next, ...(e.item.kind === "user" ? { firstNew: 0 } : {}), ...(e.item.kind === "text" ? { partial: "" } : {}) });
       if (e.item.kind === "text" && last?.kind === "text" && last.page.sets.length) { clearTimeout(looks); looks = setTimeout(() => { if (isCurrent(v)) void loadGallery(); }, 600); }
+      if (e.item.kind === "text" && /[./]/.test(e.item.text)) { clearTimeout(fileLooks); fileLooks = setTimeout(() => { if (isCurrent(v)) void loadSessionFiles(); }, 600); }
       return;
     }
     case "output": return follow({ log: shellSays(log, e.id, e.text) });
@@ -166,17 +167,23 @@ export async function loadEarlier() {
 
 /** Loads the changed files on the screen again, when they are open. `waits`: they changed while you write a comment, and a new list would move the box away. */
 export const review: { reload: (() => void) | null; waits: boolean } = { reload: null, waits: false };
+/** The pull requests, for the buttons and for the panel. `take` gives what is new for the view: nothing when a later question had its answer first. */
+let prsAsked = 0, prsCame = 0;
+export async function askPrs(v: View, fresh = false) {
+  const mine = ++prsAsked, { prs, more } = await call<{ prs: Pr[]; more: number }>(`/api/sessions/${v.id}/prs?profile=${v.session!.profile}${fresh ? "&fresh=1" : ""}`);
+  return { prs, more, take: (): Partial<View> => (mine > prsCame ? ((prsCame = mine), { prs }) : {}) };
+}
 /** The numbers on the buttons: when a session opens, and each time Claude finishes. They come together, so the buttons move once. */
 async function loadSums() {
   const v = get().view!, was = v.sum, results = loadResults(), ticket = loadTicket();
   // Nothing waits long for the pull requests: the first question to Bitbucket starts Claude Code, and that takes some seconds.
-  const asks = call<{ prs: Pr[] }>(`/api/sessions/${v.id}/prs?profile=${v.session!.profile}`).catch(() => null), [changes, pulls] = await Promise.all([readChanges(v).catch(() => null), Promise.race([asks, new Promise<undefined>((r) => setTimeout(r, 1500))])]);
+  const asks = askPrs(v).catch(() => null), [changes, pulls] = await Promise.all([readChanges(v).catch(() => null), Promise.race([asks, new Promise<undefined>((r) => setTimeout(r, 1500))])]);
   if (!isCurrent(v)) return;
-  setView({ ...(changes && { sum: changes.sum, branch: changes.branch }), ...(pulls && { prs: pulls.prs }) });
+  setView({ ...(changes && { sum: changes.sum, branch: changes.branch }), ...pulls?.take() });
   if (changes && was !== undefined && JSON.stringify(changes.sum) !== JSON.stringify(was) && get().review?.kind === "diff") { if (get().view!.remarks.some(isOpen)) review.waits = true; else review.reload?.(); }
+  // Apart: the results wait for the list of files, and a slow disk must not keep the pull requests back.
+  if (pulls === undefined) void asks.then((late) => { if (late && isCurrent(v)) setView(late.take()); });
   await Promise.all([results, ticket]); offerSide(v, true);
-  const late = pulls === undefined && await asks;
-  if (late && isCurrent(v)) setView({ prs: late.prs });
 }
 /** Claude Code writes down how work ended a moment after it ended: most of the time at once, sometimes after 2 seconds. So one more look when it is not there yet. */
 function lookFor(v: View, ended: string[], again = true) {
@@ -184,10 +191,11 @@ function lookFor(v: View, ended: string[], again = true) {
 }
 /** What this session made. It comes from the saved conversation. */
 export async function loadResults() {
-  const v = get().view!; void loadGallery();
+  const v = get().view!, files = loadSessionFiles(); void loadGallery();
   const results = await call<Results>(`/api/sessions/${v.id}/results?profile=${v.session!.profile}`).catch(() => null);
   if (!isCurrent(v)) return;
   setView({ results: results ?? get().view!.results ?? null }); offerSide(v);
+  await files; if (isCurrent(v)) offerSide(v); // a session with only files has something to show too
 }
 /** Its pictures. Claude Code saves an answer a moment after it is on the page, so there is one more look when the last one is not known yet. */
 let looks: ReturnType<typeof setTimeout>;
@@ -200,6 +208,23 @@ export async function loadGallery(again = true) {
   const last = get().view!.log.blocks.findLast((b) => b.kind === "text" && b.page.sets.length > 0);
   if (again && last?.kind === "text" && last.uuid && !found?.named[last.uuid]) looks = setTimeout(() => { if (isCurrent(v)) void loadGallery(false); }, 1500);
 }
+/** Its files. A new list keeps what is the same as before: only a text with other names, or with another file on a card, is drawn again, and that can be one of hundreds. */
+let fileLooks: ReturnType<typeof setTimeout> | undefined, asked = 0, came = 0;
+export async function loadSessionFiles(again = true): Promise<void> {
+  clearTimeout(fileLooks); fileLooks = undefined;
+  const v = get().view!, mine = ++asked, found = await call<SessionFiles>(`/api/sessions/${v.id}/files?profile=${v.session!.profile}`).catch(() => null);
+  if (!isCurrent(v)) return;
+  const was = get().view!.files;
+  if (found && mine > came) { came = mine; setView({ files: { ...found, named: keepSame(was, found) } }); } else if (!found && !was) setView({ files: null }); // a slow disk can answer an older question last
+  const last = get().view!.log.blocks.findLast((b) => b.kind === "text" && b.uuid);
+  if (again && !fileLooks && mine === asked && last?.kind === "text" && found?.last !== last.uuid) fileLooks = setTimeout(() => { if (isCurrent(v)) void loadSessionFiles(false); }, 1500);
+}
+/** `at` does not count: it changes each time that Claude names the file again, and no card shows it. */
+function keepSame(was: SessionFiles | null | undefined, now: SessionFiles): SessionFiles["named"] {
+  if (!was) return now.named;
+  const byId = (l: SessionFiles) => new Map(l.files.map((f) => [f.id, { ...f, at: 0 }])), before = byId(was), after = byId(now), said = (names: NamedFile[], files: typeof after) => JSON.stringify(names.map((n) => [n, n.card && files.get(n.ids[0])]));
+  return Object.fromEntries(Object.entries(now.named).map(([uuid, names]) => [uuid, was.named[uuid] && said(was.named[uuid], before) === said(names, after) ? was.named[uuid] : names]));
+}
 /** Once for each 5-hour window on this device. Two answers about one window can differ by a moment. */
 function warnUsage() {
   const { view, settings: { warnAt: at } } = get(), l = view!.meter?.fiveHour, key = `warned:${view!.session!.profile}${at === 80 ? "" : `:${at}`}`, until = Date.parse(l?.resets ?? "");
@@ -209,5 +234,5 @@ function warnUsage() {
 }
 export const say = (text: string) => { const { view, profile } = get(); return call(`/api/sessions/${view!.id}/message`, { profile, mode: view!.mode, text }); };
 export function openView(id: string): Partial<ReturnType<typeof get>> {
-  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, answered: 0, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, branch: "", prs: null, ticket: undefined, results: undefined, gallery: undefined, remarks: savedRemarks(id), edit: savedEdit(id), edits: false, move: {} } };
+  return { view: { key: newKey(), visit: 0, id, session: null, lost: false, answered: 0, mode: store.get("mode", "default"), model: "default", effort: "", halted: null, pending: [], work: [], todos: [], meter: null, suggestion: "", log: emptyLog(), partial: "", readTo: lastSeen({ id }), firstNew: 0, past: null, sum: undefined, branch: "", prs: null, ticket: undefined, results: undefined, gallery: undefined, files: undefined, remarks: savedRemarks(id), edit: savedEdit(id), edits: false, move: {} } };
 }

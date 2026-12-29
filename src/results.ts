@@ -1,13 +1,15 @@
 import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { readAt, reader, type Ref } from "./lines.ts";
+import { emptyTold, namesFiles, tellFiles, type ToldFiles } from "./named.ts";
+import { isNote } from "./secrets.ts";
 import { emptySeen, matters, pictures, see, type Seen } from "./seen.ts";
 
 /* What a conversation made: work that ended, links and Markdown files. Its pictures, video and sound are in src/gallery.ts. All of it is in the saved file, so it is also there for a session that is closed or runs in another program. */
 export type DoneKind = "command" | "agent" | "workflow" | "monitor";
 export type Done = { id: string; kind: DoneKind; title: string; /** "end": it was stopped, or nobody knows how it ended. */ state: "good" | "bad" | "end"; /** More about how it ended, for example "exit code 1". */ note: string; at: number };
 export type Link = { url: string; text: string; at: number };
-export type Results = { done: Done[]; links: Link[]; files: { path: string; at: number }[]; /** Always empty: a page from before 1.30 that is still open reads them. */ shots: []; media: [] };
+export type Results = { done: Done[]; links: Link[]; /** Markdown files that Claude wrote. Only a page from before the panel "Files" reads them, while it is still open: the page takes its files from `/files`. */ files: { path: string; at: number }[]; /** Always empty: a page from before 1.30 that is still open reads them. */ shots: []; media: [] };
 export type Output = { title: string; kind: DoneKind; text: string; /** The start is left out. */ cut: boolean; /** The report of a subagent is Markdown. */ markdown: boolean };
 
 type Book = {
@@ -17,17 +19,17 @@ type Book = {
   /** Calls that start background work, until their first answer. */ calls: Map<string, string>;
   /** The last report of each subagent. */ reports: Map<string, Ref>;
   links: Map<string, Link>; files: Map<string, number>;
-  seen: Seen;
+  seen: Seen; told: ToldFiles;
 };
 const MAX_LIST = 200;
 export const MAX_OUTPUT = 200_000;
-/** Only lines with one of these, or with something about pictures, are parsed. Most of the file is only looked through. */
+/** Only lines with one of these, or with something about pictures or files, are parsed. Most of the file is only looked through. */
 const WORDS = ['"origin":{"kind":"task-notification"', '"origin":{"kind":"peer"', '"commandMode":"task-notification"', '"backgroundTaskId"', '"run_in_background":true', '"name":"Write"', "http://", "https://"].map((w) => Buffer.from(w));
 const TYPE = /^(user|assistant|attachment)$/;
 
 /** The latest goes last. */
 const put = <T>(map: Map<string, T>, key: string, value: T) => { map.delete(key); map.set(key, value); };
-const textOf = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? content.map((b) => (b?.type === "text" ? String(b.text) : "")).filter(Boolean).join("\n") : "");
+const textOf = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? content.map((b) => (b?.type === "text" && typeof b.text === "string" ? b.text : "")).filter(Boolean).join("\n") : "");
 const tag = (text: string, name: string) => text.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1].trim() ?? "";
 /** The words between the first and the last quote. */
 const quoted = (text: string) => text.match(/"([\s\S]*)"/)?.[1] ?? "";
@@ -57,7 +59,7 @@ function notice(book: Book, text: string, at: number, ref: Ref): void {
 
 function readLine(book: Book, line: any, ref: Ref): void {
   if (!line || line.isSidechain || !TYPE.test(line.type)) return;
-  const at = Date.parse(line.timestamp) || 0, content = line.message?.content, more = line.attachment;
+  const at = typeof line.timestamp === "string" ? Date.parse(line.timestamp) || 0 : 0, content = line.message?.content, more = line.attachment;
   // Who wrote it is decided by the mark of Claude Code, never by the text: you can paste such a text into a message.
   const from = more?.origin?.kind ?? (more?.commandMode === "task-notification" ? "task-notification" : line.origin?.kind), said = textOf(more ? more.prompt : content);
   if (from === "task-notification") return notice(book, said, at, ref);
@@ -65,12 +67,12 @@ function readLine(book: Book, line: any, ref: Ref): void {
   if (!Array.isArray(content)) return;
   if (line.type === "assistant") {
     for (const b of content) {
-      if (b?.type === "text") {
-        for (const l of linksIn(String(b.text))) put(book.links, l.url, { url: l.url, text: l.text || book.links.get(l.url)?.text || "", at });
+      if (b?.type === "text" && typeof b.text === "string") {
+        for (const l of linksIn(b.text)) put(book.links, l.url, { url: l.url, text: l.text || book.links.get(l.url)?.text || "", at });
       }
       if (b?.type !== "tool_use") continue;
       const input = b.input ?? {}, path = b.name === "Write" && String(input.file_path ?? "");
-      if (path && /\.(md|markdown)$/i.test(path) && !/\/projects\/[^/]+\/memory\//.test(path)) put(book.files, path, at); // not the notes that Claude keeps for itself
+      if (path && /\.(md|markdown)$/i.test(path) && !isNote(path)) put(book.files, path, at);
       if (input.run_in_background === true) book.calls.set(b.id, String(input.description || input.command || "").split("\n")[0].slice(0, 200));
     }
     return;
@@ -83,14 +85,17 @@ function readLine(book: Book, line: any, ref: Ref): void {
   }
 }
 
-const empty = (): Book => ({ next: 0, done: new Map(), begun: new Map(), calls: new Map(), reports: new Map(), links: new Map(), files: new Map(), seen: emptySeen() });
+const empty = (): Book => ({ next: 0, done: new Map(), begun: new Map(), calls: new Map(), reports: new Map(), links: new Map(), files: new Map(), seen: emptySeen(), told: emptyTold() });
 const take = (book: Book, line: Buffer, ref: Ref) => {
   const seen = matters(line);
-  if (!seen && !WORDS.some((w) => line.includes(w))) return;
+  if (!seen && !WORDS.some((w) => line.includes(w)) && !namesFiles(line, book.told)) return;
   let parsed: any;
   try { parsed = JSON.parse(line.toString("utf8")); } catch { return; }
   readLine(book, parsed, ref);
+  const turns = book.seen.turns.length;
   if (seen) see(book.seen, parsed, ref);
+  for (const turn of book.seen.turns.slice(turns)) book.told.turns.push(turn.at); // only `see` counts your messages
+  tellFiles(book.told, parsed);
 };
 export const bookOf = reader(empty, take);
 /** For a look at all conversations: it keeps none, so those of the open pages stay in memory. */

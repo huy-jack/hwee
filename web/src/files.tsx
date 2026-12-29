@@ -45,7 +45,7 @@ function toHeading(e: React.MouseEvent<HTMLElement>) {
   let want = a.hash.slice(1); try { want = decodeURIComponent(want); } catch { /* as it is */ }
   [...e.currentTarget.querySelectorAll("h1, h2, h3, h4, h5, h6")].find((h) => slug(h.textContent) === want)?.scrollIntoView();
 }
-function Preview({ doc, back }: { doc: Doc; back: () => void }) {
+export function Preview({ doc, back }: { doc: Doc; back: () => void }) {
   const front = doc.text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
   const page = useMemo(() => render(doc.text.slice(front?.[0].length ?? 0), { base: doc.path.replace(/\/[^/]*$/, "") || "/", breaks: false, from: back }), [doc]);
   return <>{front && <pre className="source front">{front[1]}</pre>}<Page of={page} onClick={toHeading} /></>;

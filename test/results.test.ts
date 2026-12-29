@@ -71,6 +71,11 @@ test("links: from the text of Claude, with their names, and not from code", () =
   assert.deepEqual(linksIn("http://…, https:// and [x](javascript:alert(1))"), []);
 });
 
+test("results: the notes of Claude are left out, and a Markdown file of a project with such a path is not", async () => {
+  const [note, own] = [".claude/projects/p/memory/a.md", "projects/app/memory/a.md"].map((name) => { const path = join(dir, name); mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, "x"); return path; });
+  assert.deepEqual((await readResults(start(call("t1", "Write", { file_path: note }), call("t2", "Write", { file_path: own })))).files.map((f) => f.path), [own]);
+});
+
 test("results: Markdown files that are still there, only new lines are read, and a shorter file starts again", async () => {
   const doc = join(dir, "plan.md"); writeFileSync(doc, "# Plan");
   const path = start(call("t1", "Write", { file_path: doc, content: "# Plan" }), call("t2", "Write", { file_path: join(dir, "gone.md"), content: "" }), call("t3", "Write", { file_path: join(dir, "a.ts"), content: "" }), says("https://example.com/1"));

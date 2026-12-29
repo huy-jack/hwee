@@ -1,9 +1,9 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createECDH, createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { createECDH, createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { request, type IncomingHttpHeaders } from "node:http";
 import https from "node:https";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,6 +18,7 @@ import { cancelInvite, askInvite, newInvite, shownInvite, useInvite } from "../s
 import { cookieOf, deviceName, endLogins, findLogin, LASTS, logins, startLogin, UNUSED, whoIs } from "../src/logins.ts";
 import { addDevice, removeDevice, tellInvited } from "../src/push.ts";
 import { addPasskey, askLogin, askNew, isOurs, passkeys, removePasskey } from "../src/passkeys.ts";
+import { KEYS_SAY } from "../src/secrets.ts";
 
 test("what comes from the open internet is known, also without the mark of Tailscale", () => {
   assert.equal(isPublic({}), false, "straight to the port");
@@ -76,12 +77,15 @@ test("the name of a device", () => {
 });
 
 /* ---------- the whole server, and a passkey made in code ---------- */
-const PASSWORD = "test-only-1", HOST = "box.example.ts.net", state = mkdtempSync(join(tmpdir(), "dashboard-public-"));
+const PASSWORD = "test-only-1", HOST = "box.example.ts.net", state = mkdtempSync(join(tmpdir(), "dashboard-public-")), claude = mkdtempSync(join(tmpdir(), "dashboard-claude-"));
 const tailscale = fakeTailscale(); let port = 0, server: ReturnType<typeof spawn>;
 before(async () => {
   port = await new Promise<number>((done) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address() as AddressInfo; s.close(() => done(port)); }); });
   writeFileSync(join(state, "password"), hashPassword(PASSWORD)); writeFileSync(join(state, "settings.json"), JSON.stringify({ updates: "off" }));
-  server = spawn(process.execPath, [join(import.meta.dirname, "../server.ts")], { env: { ...process.env, DASHBOARD_STATE_DIR: state, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_TAILSCALE: tailscale.command }, stdio: ["ignore", "pipe", "inherit"] });
+  writeFileSync(join(state, "profiles.json"), JSON.stringify({ profiles: [{ id: "main", name: "Claude", dir: claude, colour: "pink" }] })); // never your own conversations
+  // Paths in /ill/ are on a disk with an error. Paths in /dead/ have no answer until there is a file "free", and "looked" has each of them and each "queued.pdf". A file that starts with "ILL DISK" opens, and then cannot be read.
+  const ill = `import fsp from "node:fs/promises"; import { syncBuiltinESMExports } from "node:module"; import { appendFileSync, existsSync } from "node:fs"; const real = fsp.realpath, state = ${JSON.stringify(state)}; fsp.realpath = (path) => { const dead = String(path).startsWith("/dead/"); if (dead || String(path).endsWith("/queued.pdf")) appendFileSync(state + "/looked", path + "\\n"); return dead ? new Promise((_, no) => { const wait = setInterval(() => { if (existsSync(state + "/free")) { clearInterval(wait); no(Object.assign(new Error("ENOENT"), { code: "ENOENT" })); } }, 20); }) : String(path).startsWith("/ill/") ? Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" })) : real(path); }; syncBuiltinESMExports(); const one = await fsp.open(process.execPath), handle = Object.getPrototypeOf(one), read = handle.read; await one.close(); handle.read = async function (b, ...more) { const got = await read.call(this, b, ...more), start = String(b.subarray?.(0, 9)); if (start === "ILL DISK ") throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO", errno: -5 }); if (start === "A MISTAKE") throw new TypeError("a mistake"); return got; };`;
+  server = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(ill)}`, join(import.meta.dirname, "../server.ts")], { env: { ...process.env, DASHBOARD_STATE_DIR: state, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_TAILSCALE: tailscale.command }, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise<void>((done, fail) => { server.stdout!.on("data", (d) => { if (String(d).includes("Hwee on")) done(); }); server.once("exit", (code) => fail(new Error(`The server ended: ${code}`))); });
 });
 after(() => { server.removeAllListeners("exit"); server.kill("SIGKILL"); });
@@ -92,9 +96,9 @@ const HEADERS: Record<Way, Record<string, string>> = {
   funnel: { host: HOST, "x-forwarded-proto": "https", "x-forwarded-for": "203.0.113.7", "tailscale-funnel-request": "?1" },
 };
 /** Not fetch: that one does not let a test choose the Host header. */
-const send = (way: Way, method: string, path: string, { body, cookie = "", ...more }: { body?: unknown; cookie?: string; [name: string]: unknown } = {}) => new Promise<{ status: number; data: any; cookie: string }>((done, fail) => {
+const send = (way: Way, method: string, path: string, { body, cookie = "", ...more }: { body?: unknown; cookie?: string; [name: string]: unknown } = {}) => new Promise<{ status: number; data: any; cookie: string; headers: IncomingHttpHeaders }>((done, fail) => {
   const req = request({ host: "127.0.0.1", port, method, path, headers: { ...HEADERS[way], ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }), ...(more as Record<string, string>) } }, (res) => {
-    let text = ""; res.setEncoding("utf8").on("data", (d) => { text += d; }).on("end", () => done({ status: res.statusCode!, data: text.startsWith("{") ? JSON.parse(text) : text, cookie: res.headers["set-cookie"]?.[0].split(";")[0] ?? "" }));
+    let text = ""; res.setEncoding("utf8").on("data", (d) => { text += d; }).on("end", () => done({ status: res.statusCode!, headers: res.headers, data: text.startsWith("{") ? JSON.parse(text) : text, cookie: res.headers["set-cookie"]?.[0].split(";")[0] ?? "" }));
   }).on("error", fail);
   req.end(body === undefined ? undefined : JSON.stringify(body));
 });
@@ -163,6 +167,88 @@ test("the cookie of an older version, and one from plain HTTP, open nothing", as
   assert.equal((await send("home", "GET", "/api/logins", { cookie: `dash=${token}` })).status, 401);
   assert.equal((await send("home", "GET", "/api/logins", { cookie: home })).status, 200);
   assert.equal((await send("funnel", "GET", "/api/logins", { cookie: home })).status, 401); assert.equal((await send("funnel", "GET", "/api/logins", { cookie: `__Host-${home}` })).status, 401);
+});
+
+test("the routes for Markdown, pictures, video and sound say no to a file that can hold keys", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "dashboard-keys-")), cookie = await login("home"), get = (route: string, path: string) => send("home", "GET", `${route}?${new URLSearchParams({ cwd, path })}`, { cookie });
+  mkdirSync(join(cwd, ".ssh")); writeFileSync(join(cwd, "plain.md"), "made up");
+  for (const name of ["a.md", "a.png", "a.mp4"]) writeFileSync(join(cwd, ".ssh", name), "made up");
+  assert.equal((await get("/api/doc", "plain.md")).status, 200, "the same question for another file is answered");
+  for (const [route, name] of [["/api/doc", "a.md"], ["/api/image", "a.png"], ["/api/image/info", "a.png"], ["/api/media", "a.mp4"], ["/api/media/info", "a.mp4"]]) {
+    const { status, data } = await get(route, `.ssh/${name}`);
+    assert.deepEqual([status, data.error], [403, KEYS_SAY], route);
+  }
+});
+
+test("a request that went away does not wait for the disk: gone while Tailscale is asked, and gone during the look", { timeout: 30_000 }, async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "dashboard-queue-")), folder = join(claude, "projects", "queue"), cookie = await login("home"), pause = (ms: number) => new Promise((done) => setTimeout(done, ms)), path = join(cwd, "queued.pdf"); mkdirSync(folder, { recursive: true }); writeFileSync(path, "made up");
+  const says = (text: string) => { const id = randomUUID(); writeFileSync(join(folder, `${id}.jsonl`), `${JSON.stringify({ type: "assistant", uuid: "a1", timestamp: new Date().toISOString(), cwd, message: { stop_reason: "end_turn", content: [{ type: "text", text }] } })}\n`); return id; };
+  const well = says("queued.pdf"), file = createHash("sha1").update(realpathSync(path)).digest("hex").slice(0, 16), looked = (end: string) => { const all = join(state, "looked"); return existsSync(all) ? readFileSync(all, "utf8").split("\n").filter((p) => p.endsWith(end)).length : 0; }, until = async (what: string, is: () => boolean) => { for (let i = 0; !is(); i++) { assert.ok(i < 250, what); await pause(20); } };
+  /** Three paths without an answer hold all three places of the disk. */
+  const full = async (n: number) => { const ill = says([1, 2, 3].map((k) => `/dead/${n}${k}.pdf`).join(" ")); void send("home", "GET", `/api/sessions/${ill}/files?profile=main`, { cookie }); await until("three looks", () => looked("1.pdf") + looked("2.pdf") + looked("3.pdf") === 3 * n); };
+  const leave = () => { const req = request({ host: "127.0.0.1", port, path: `/api/sessions/${well}/download?profile=main&file=${file}`, headers: { cookie } }).on("error", () => {}); req.end(); return () => req.destroy(); }, free = async () => { writeFileSync(join(state, "free"), ""); await pause(300); rmSync(join(state, "free")); };
+  try {
+    await full(1); await pause(2_100); // an answer of Tailscale counts for all questions in two seconds
+    const asked = tailscale.asked().length; tailscale.slow(true); const early = leave(); await until("Tailscale is asked", () => tailscale.asked().length > asked); early(); await pause(200); tailscale.slow(false); await pause(700);
+    await free(); assert.equal(looked("/queued.pdf"), 0, "gone before the look");
+    await full(2); const during = leave(); await pause(500); during(); await pause(200);
+    await free(); assert.equal(looked("/queued.pdf"), 0, "gone during the look");
+    await full(3); const stays = send("home", "GET", `/api/sessions/${well}/download?profile=main&file=${file}`, { cookie }); await pause(500); await free();
+    assert.equal((await stays).status, 200); assert.ok(looked("/queued.pdf") > 0, "who stays gets the file");
+  } finally { tailscale.slow(false); writeFileSync(join(state, "free"), ""); }
+});
+
+test("a file of a session downloads at home, never at the public address, and never while a Funnel hides who comes", async () => {
+  const id = randomUUID(), cwd = mkdtempSync(join(tmpdir(), "dashboard-files-")), folder = join(claude, "projects", "made-up"), cookie = await login("tailnet"), later = () => new Promise((done) => setTimeout(done, 2_100));
+  const idOf = (name: string) => createHash("sha1").update(realpathSync(join(cwd, name))).digest("hex").slice(0, 16), get = (way: Way, what: string, more: Record<string, string> = {}, as = cookie) => send(way, "GET", `/api/sessions/${id}/${what}?${new URLSearchParams({ profile: "main", ...more })}`, { cookie: as });
+  mkdirSync(folder, { recursive: true }); mkdirSync(join(cwd, ".ssh")); for (const name of ["page.html", "data.csv", ".ssh/my.txt"]) writeFileSync(join(cwd, name), "made up");
+  symlinkSync(join(cwd, "data.csv"), join(cwd, "report.pdf"));
+  writeFileSync(join(folder, `${id}.jsonl`), `${JSON.stringify({ type: "assistant", uuid: "a1", timestamp: new Date().toISOString(), cwd, message: { stop_reason: "end_turn", content: [{ type: "text", text: "page.html report.pdf .ssh/my.txt" }] } })}\n`);
+  const file = idOf("page.html");
+  for (const way of ["funnel", "tailnet"] as const) for (const what of ["files", "download", "file"]) assert.equal((await get(way, what, { file }, "")).status, 401, `${way} ${what}`);
+  try {
+    // Before the first good answer of Tailscale: the server believes one for 30 seconds.
+    const funnel = { TCP: { 443: { TCPForward: `127.0.0.1:${port}` } }, AllowFunnel: { [`${HOST}:443`]: true } };
+    for (const [what, status] of [["it says nothing", null], ["it does not say what it serves", tailscaleSays()]] as const) {
+      tailscale.put(status, null); await later(); assert.equal((await get("tailnet", "download", { file })).status, 200, what);
+      tailscale.put(tailscaleSays(), funnel); await later(); assert.equal((await get("tailnet", "download", { file })).status, 403, `${what}, and then a Funnel`);
+    }
+    const hidden = await get("tailnet", "download", { file }); assert.equal(hidden.status, 403); assert.match(hidden.data.error, /plain TCP[^]*nobody can open files/);
+    tailscale.put(tailscaleSays()); await later();
+    const here = await get("tailnet", "files"), away = await get("funnel", "files");
+    assert.deepEqual([here.status, here.data.open, here.data.files.map((f: any) => [f.id, f.path]), here.data.named.a1.map((n: any) => n.state)], [200, true, [[file, join(cwd, "page.html")]], ["file", "keys"]]); assert.equal(here.data.whole, true);
+    assert.deepEqual([away.status, away.data], [200, { ...here.data, open: false }]);
+    const { status, data, headers } = await get("tailnet", "download", { file });
+    assert.deepEqual([status, data, headers["content-type"], headers["content-security-policy"], headers["content-disposition"]], [200, "made up", "application/octet-stream", "sandbox; default-src 'none'", "attachment; filename*=UTF-8''page.html"]);
+    const asked = tailscale.asked().length; await later();
+    assert.equal((await get("tailnet", "download", { file, v: String(here.data.files[0].changed) })).status, 200); assert.equal(tailscale.asked().length, asked, "a PDF asks for many parts, and Tailscale is slow");
+    const no = async (way: Way, more: Record<string, string>, what = "download") => { const r = await get(way, what, more); return [r.status, r.data.error]; };
+    assert.deepEqual(await no("funnel", { file }), [403, "This is the public address. Turn on Tailscale on this device to open files."]);
+    assert.deepEqual(await no("tailnet", { file, v: "1" }), [409, "This file changed. Open it again."]);
+    assert.deepEqual(await no("tailnet", { file: idOf(".ssh/my.txt") }), [403, KEYS_SAY]);
+    assert.deepEqual(await no("tailnet", { file: idOf("data.csv") }), [403, "This name leads to a file of another type."]);
+    for (const wrong of ["0123456789abcdef", join(cwd, "page.html"), ""]) assert.deepEqual(await no("tailnet", { file: wrong }), [404, "This file is not there any more, or Claude did not name it in this session."]);
+    // The text goes through the same door. A line that is no plain number is none.
+    for (const [line, got] of [["", 0], ["1", 1], ["7", 1], ["0", 0], ["-1", 0], ["1e0", 0], ["9".repeat(30), 0]] as const) {
+      const text = await get("tailnet", "file", { file, line });
+      assert.deepEqual([text.status, text.headers["cache-control"], text.data], [200, "no-store", { path: join(cwd, "page.html"), size: 7, changed: here.data.files[0].changed, text: "made up", first: 1, end: null, before: 0, left: 0, line: got }], line);
+    }
+    assert.deepEqual(await no("funnel", { file }, "file"), [403, "This is the public address. Turn on Tailscale on this device to open files."]);
+    assert.deepEqual(await no("tailnet", { file: idOf(".ssh/my.txt") }, "file"), [403, KEYS_SAY]);
+    assert.deepEqual(await no("tailnet", { file: idOf("data.csv") }, "file"), [403, "This name leads to a file of another type."]);
+    assert.deepEqual(await no("tailnet", { file: "0123456789abcdef" }, "file"), [404, "This file is not there any more, or Claude did not name it in this session."]);
+    // The disk fails after the opening: the same words as when it does not answer. A mistake of the code stays one.
+    writeFileSync(join(cwd, "ill.txt"), "ILL DISK made up"); writeFileSync(join(cwd, "mistake.txt"), "A MISTAKE made up");
+    appendFileSync(join(folder, `${id}.jsonl`), `${JSON.stringify({ type: "assistant", uuid: "a3", timestamp: new Date().toISOString(), cwd, message: { stop_reason: "end_turn", content: [{ type: "text", text: "ill.txt mistake.txt" }] } })}\n`);
+    assert.deepEqual(await no("tailnet", { file: idOf("ill.txt") }, "file"), [503, "The disk does not answer. Try again."]);
+    assert.deepEqual(await no("tailnet", { file: idOf("mistake.txt") }, "file"), [500, "a mistake"]);
+    const stays = () => readdirSync(`/proc/${server.pid}/fd`).filter((fd) => { try { return readlinkSync(`/proc/${server.pid}/fd/${fd}`).startsWith(realpathSync(cwd)); } catch { return false; } });
+    if (existsSync("/proc/self/fd")) assert.deepEqual(stays(), [], "the text leaves nothing open");
+    // The same session names a file on a disk that does not answer.
+    appendFileSync(join(folder, `${id}.jsonl`), `${JSON.stringify({ type: "assistant", uuid: "a2", timestamp: new Date().toISOString(), cwd, message: { stop_reason: "end_turn", content: [{ type: "text", text: "/ill/a.pdf" }] } })}\n`);
+    for (const what of ["download", "file"]) assert.deepEqual(await no("tailnet", { file: "0123456789abcdef" }, what), [503, "The disk does not answer. Try again."], what);
+    assert.deepEqual([(await get("tailnet", "files")).data.whole, (await get("tailnet", "download", { file })).status], [false, 200]);
+  } finally { tailscale.put(null); }
 });
 
 test("a login made through Tailscale goes on without it, but it cannot add a passkey there", async () => {

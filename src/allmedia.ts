@@ -12,6 +12,7 @@ import { writeSecret } from "./login.ts";
 import { CACHE, DIR } from "./paths.ts";
 import { dirOf, profileIds, type Profile } from "./profile.ts";
 import { bookOf, bookOnce } from "./results.ts";
+import { closed } from "./secrets.ts";
 import { listRunning, saved } from "./sessions.ts";
 import { findTranscript } from "./transcript.ts";
 
@@ -42,7 +43,8 @@ export function isTemporary(path: string, claude = profileIds().map(dirOf)): boo
 type Kept = { id: string; path: string; image: boolean; forYou: boolean; stays: boolean; at: number };
 /** `shows`: what its answers name, also a file that is not there now, for it can come back. */
 type Known = { size: number; mtime: number; files: Kept[]; shows: string[] };
-const VERSION = 2, FILE = join(DIR, "media.json");
+/** 3: files that can hold keys are not in it any more. */
+const VERSION = 3, FILE = join(DIR, "media.json");
 let known: Map<string, Known> | null = null;
 function remembered(): Map<string, Known> {
   if (!known) try { const r = JSON.parse(readFileSync(FILE, "utf8")); known = new Map(r.version === VERSION ? Object.entries(r.talks as Record<string, Known>) : []); } catch { known = new Map(); }
@@ -51,7 +53,7 @@ function remembered(): Map<string, Known> {
 async function lookInto(path: string): Promise<Pick<Known, "files" | "shows">> {
   const { seen } = await bookOnce(path), pieces = (await makeGallery(seen)).groups.flatMap((g) => g.pieces).filter((p) => p.path), locks = await locksOf(pieces, seen, [], false);
   return {
-    files: pieces.filter((p) => locks.get(p) !== "none").map((p) => ({ id: p.id, path: p.path, image: p.kind === "image", forYou: p.forYou, stays: locks.has(p), at: p.at })),
+    files: pieces.filter((p) => p.show !== "keys" && locks.get(p) !== "none").map((p) => ({ id: p.id, path: p.path, image: p.kind === "image", forYou: p.forYou, stays: locks.has(p), at: p.at })),
     // Without the file nobody can say which one a short name means. Then it is each one with that name.
     shows: [...new Set(pieces.filter((p) => p.forYou).flatMap((p) => [p.path, ...(p.file ? [] : seen.paths.get(basename(p.path)) ?? [])]))],
   };
@@ -82,7 +84,7 @@ async function readAll(begins: (of: number) => void, step: () => void) {
 async function look(): Promise<void> {
   const { talks, next } = await readAll((of) => { now = { ...now, looks: { done: 0, of }, problem: "" }; }, () => { now.looks!.done++; });
   const sizes = new Map((await Promise.all([...new Set([...next.values()].flatMap((k) => k.files.map((f) => f.path)))].map(async (p) => [p, await stat(p).catch(() => null)] as const))).flatMap(([p, s]) => (s?.isFile() ? [[p, s] as const] : [])));
-  const reals = new Map(await Promise.all([...sizes.keys()].map(async (p) => [p, await realpath(p).catch(() => p)] as const)));
+  const reals = new Map(await Promise.all([...sizes.keys()].map(async (p) => { const real = await realpath(p).catch(() => p); if (closed(p, real)) sizes.delete(p); /* it became a link to a file with keys since its conversation was read */ return [p, real] as const; })));
   const { saved: inRepo, unsure, inside } = await inGit([...new Set(reals.values())]), open = await openNow(), at = Date.now(), total = none(), sums = AGES.map(none), counted = new Set<string>(), checked = new Set<string>(), out: Talk[] = [];
   chosen = new Map();
   for (const t of talks) {

@@ -1,12 +1,13 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { symlinkSync, writeFileSync } from "node:fs";
+import { statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Gallery, type Piece } from "../src/gallery.ts";
+import { type Gallery, infoOf, type Piece } from "../src/gallery.ts";
 import { png, talk } from "../scripts/made-up-talk.ts";
 import { spokenIn } from "../src/media.ts";
 import { readShot } from "../src/results.ts";
+import { trash } from "../src/trash.ts";
 
 const short = (g: Gallery) => g.groups.map((x) => [x.text, x.pieces.map((p) => `${p.forYou ? "for you" : "check"} ${p.name} ${p.show}`)]);
 const only = (g: Gallery): Piece => { const all = g.groups.flatMap((x) => x.pieces); assert.equal(all.length, 1, JSON.stringify(all.map((p) => p.name))); return all[0]; };
@@ -34,6 +35,15 @@ test("for you: what an answer names, and an image that Claude shows. A path betw
   assert.deepEqual([g.named[one].map((x) => [x.as, x.set]), g.named[two].map((x) => [x.as, x.set]), g.named[three]], [[["a.png", false], ["v.mp4", false]], [["b.png", true]], undefined]);
   assert.equal(g.named[two][0].id, g.groups[0].pieces[0].id);
   assert.deepEqual([g.groups[0].pieces[0].width, g.groups[0].pieces[0].height], [100, 50]);
+});
+
+test("a time or a folder of a wrong shape does not stop the read", async () => {
+  const odd = { toString: 1 };
+  for (const more of [{ timestamp: odd }, { cwd: odd }]) {
+    const t = talk(); t.file("a.png"); t.file("b.png"); t.you("Go", more); t.says("One is b.png");
+    t.add({ type: "assistant", uuid: "odd", message: { stop_reason: "end_turn", content: [{ type: "text", text: `See ${join(t.cwd, "a.png")}` }] }, ...more }); t.add({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "x", content: "b.png" }] }, ...more });
+    t.says("And a.png"); assert.deepEqual(short(await t.gallery()), [["Go", ["for you b.png file", "for you a.png file"]]], Object.keys(more)[0]);
+  }
 });
 
 test("a short name finds its file: the one full path in the conversation, or you choose", async () => {
@@ -81,4 +91,27 @@ test("what is yours, what a subagent saw, and another file behind a link", async
 test("the list goes on with the conversation, and what comes before your first message has a group too", async () => {
   const t = talk(); t.file("a.png"); t.file("b.png"); t.says("a.png"); assert.deepEqual(short(await t.gallery()), [["", ["for you a.png file"]]]);
   t.says("b.png"); assert.deepEqual(short(await t.gallery()), [["", ["for you a.png file", "for you b.png file"]]]);
+});
+
+test("a picture, a video or a sound that can hold keys: nothing of it comes out, by its name and by the real file", async () => {
+  const t = talk(), key = t.file(".ssh/pic.png", png(1234, 5678)), film = t.file(".ssh/film.mp4", "made up"), sound = t.file(".aws/voice.mp3", "made up"), fine = t.file("fine.png", png(100, 50)), link = join(t.cwd, "holiday.png"), other = join(t.cwd, "page.png");
+  symlinkSync(key, link); writeFileSync(join(t.cwd, ".npmrc"), "made up"); symlinkSync(join(t.cwd, ".npmrc"), other);
+  for (const f of [key, film, sound, link, other]) assert.equal(await infoOf(f), null, f);
+  assert.deepEqual([(await infoOf(fine))!.width, (await infoOf(fine))!.size], [100, 24]);
+  t.you("Go"); const uuid = t.says(`.ssh/pic.png ${film} .aws/voice.mp3 ![x](holiday.png) page.png fine.png /x/.ssh/never.png`), g = await t.gallery(), p = g.groups[0].pieces;
+  assert.deepEqual(p.map((x) => [x.path, x.show, x.file, x.width, x.height, x.later, x.choices, x.deleted]), [...[key, film, sound, link, other].map((f) => [f, "keys", null, 0, 0, false, [], null]), [fine, "file", p[5].file, 100, 50, false, [], null], ["/x/.ssh/never.png", "keys", null, 0, 0, false, [], null]]);
+  assert.equal(g.named[uuid].length, 7, "the page knows which names these are");
+  assert.ok(!/1234|5678/.test(JSON.stringify(g)), "no number of it either");
+});
+
+test("a short name that can hold keys: only a call knows its path, another file has the name too, and the conversation has a copy", async () => {
+  const t = talk(), key = t.file(".ssh/a.png"), far = t.file("deep/.ssh/two.png"), near = t.file("out/two.png"), seen = t.file(".ssh/seen.png"), link = join(t.cwd, "same.png"), copy = join(t.cwd, "old/same.png"); symlinkSync(key, link);
+  t.you("Go"); t.call("Bash", { command: `ls ${key} ${far} ${near}` }, "ok"); t.call("Read", { file_path: seen }, png(9, 9)); t.call("Read", { file_path: copy }, png(7, 7));
+  t.says("a.png two.png .ssh/seen.png same.png");
+  assert.deepEqual((await t.gallery()).groups[0].pieces.filter((p) => p.forYou).map((p) => [p.path, p.show, p.file?.size, p.width]), [[key, "keys", undefined, 0], [near, "file", 24, 100], [seen, "copy", undefined, 9], [link, "keys", undefined, 0]], "what Claude saw is in the conversation, and never the copy of another file");
+});
+
+test("a file in the place of a deleted one that can hold keys now is not called deleted", async () => {
+  const t = talk(), page = t.file("page.png"), s = statSync(page); t.you("Go"); t.says("page.png"); await trash([{ path: page, size: s.size, changed: s.mtimeMs }], ""); assert.ok(only(await t.gallery()).deleted);
+  symlinkSync(t.file(".ssh/pic.png"), page); assert.deepEqual([only(await t.gallery()).show, only(await t.gallery()).deleted], ["keys", null]);
 });

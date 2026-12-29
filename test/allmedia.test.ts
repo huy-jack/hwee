@@ -97,3 +97,20 @@ test("its own session shows the picture in a new answer while the clean-up alrea
   asked = () => { asked = () => {}; x.you("Next"); x.says(`![x](${f})`); }; // who is open is asked after the answers are read
   assert.equal((await cleanAll(r.stamp, [{ profile: "acme", id: x.id }], 0)).files, 0); open = []; assert.ok(existsSync(f));
 });
+
+test("a remembered picture that became a link to a file with keys does not count, and one that became a harmless link does", async () => {
+  const x = saved("acme"); x.you("Go"); const shut = x.file("shut.png"), fine = x.file("fine.png"), check = x.file("check.png"), key = x.file(".ssh/my.txt", "made up ".repeat(500)), other = x.file("other.png", png(9, 9, "more")); x.says("I look at check.png", "tool_use"); x.says("Look at shut.png and fine.png");
+  const before = await look(); assert.deepEqual(files(before, x.id), [1, 1, 1, 2]);
+  for (const [path, to] of [[shut, key], [check, key], [fine, other]]) { rmSync(path); symlinkSync(to, path); } // its conversation has no new line, so it is not read again
+  const r = await look(), t = r.talks.find((y) => y.id === x.id)!; assert.deepEqual([files(r, x.id), t.forYou.bytes], [[0, 0, 0, 1], 28]);
+  assert.deepEqual([r.total.files - before.total.files, r.total.bytes - before.total.bytes], [-2, 28 - 3 * 24]);
+});
+
+test("a picture that can hold keys does not count, also when an older Hwee remembers it", async () => {
+  const before = (await look()).total, x = saved("acme"); x.you("Go"); const key = x.file(".ssh/pic.png"), fine = x.file("fine.png"); x.says("Look at .ssh/pic.png and fine.png");
+  const r = await look(); assert.deepEqual([r.total.files - before.files, r.total.bytes - before.bytes, files(r, x.id)?.[3]], [1, 24, 1]);
+  const at = join(STATE, "media.json"), was = JSON.parse(readFileSync(at, "utf8")), mine = was.talks[Object.keys(was.talks).find((k) => k.includes(x.id))!];
+  mine.files.push({ ...mine.files.find((f: { path: string }) => f.path === fine), path: key }); was.version = 2; writeFileSync(at, JSON.stringify(was));
+  const { allMedia: again } = await import(`../src/allmedia.ts?${"older"}`) as typeof import("../src/allmedia.ts"); let now = again(true); while (now.looks) { await new Promise((done) => setTimeout(done, 5)); now = again(); }
+  assert.deepEqual(now.total, r.total);
+});

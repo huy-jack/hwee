@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { attempt, call, message } from "./api.ts";
+import { openSessionFile } from "./cards.tsx";
 import { changesPanel } from "./changes.tsx";
-import { openFile } from "./files.tsx";
 import { countOf, groupsOf, PictureCard } from "./gallery.tsx";
 import { Icon } from "./icons.tsx";
 import { isFocused, leaveReview, setSide } from "./layout.tsx";
-import { ago, fileName, isCovered, joined, plural, shortPath, store } from "./lib.ts";
+import { ago, isCovered, joined, plural, shortPath, store } from "./lib.ts";
+import { filesPanel } from "./made.tsx";
 import { Markdown } from "./markdown.tsx";
 import { copyPanel, mcpPanel, promptsPanel, searchPanel, TodoList } from "./panels.tsx";
 import { checksOf, Mark, Outside, prsPanel, stateOf } from "./prs.tsx";
@@ -23,7 +24,7 @@ export function toggleSide() { if (get().review?.kind === "side") leaveReview();
 
 /** Wide enough for the list, the conversation and the sidebar together. */
 export const roomForSide = () => matchMedia("(min-width: 1360px)").matches;
-const hasMore = (v: View) => Boolean(v.work.length || v.todos.length || v.sum?.files || v.ticket?.main || pullsOf(v).length || v.results?.done.length || countOf(groupsOf(v.gallery)) || v.results?.links.length || v.results?.files.length);
+const hasMore = (v: View) => Boolean(v.work.length || v.todos.length || v.sum?.files || v.ticket?.main || pullsOf(v).length || v.results?.done.length || countOf(groupsOf(v.gallery)) || v.results?.links.length || v.files?.files.length);
 let decided = 0, asked = 0, since = 0;
 /** Only while a session opens, and only when there is something to see. What comes later never moves the conversation. `last`: everything is loaded, so this was the last chance. */
 export function offerSide(v: View, last = false) {
@@ -58,8 +59,8 @@ const prMark = (p?: Pr) => (!p ? undefined : p.error ? p.connect && "Not loaded"
 
 function Side() {
   const s = useView((v) => v.session)!, work = useView((v) => v.work), todos = useView((v) => v.todos), sum = useView((v) => v.sum), branch = useView((v) => v.branch), prs = useView((v) => v.prs), results = useView((v) => v.results), ticket = useView((v) => v.ticket), known = useApp((s) => (s.view?.session ? listed(s.view) : null)), pulls = known ? pullsOf(get().view!) : NONE;
-  const running = new Set(work.map((w) => w.id)), done = (results?.done ?? NONE as Done[]).filter((d) => !running.has(d.id)), { links = NONE, files = NONE } = results ?? {}, pictures = useView((v) => countOf(groupsOf(v.gallery))), ready = todos.filter((t) => t.status === "completed").length;
-  const some = ticket?.main || work.length || done.length || sum?.files || pulls.length || pictures || links.length || files.length || todos.length;
+  const running = new Set(work.map((w) => w.id)), done = (results?.done ?? NONE as Done[]).filter((d) => !running.has(d.id)), { links = NONE } = results ?? {}, made = useView((v) => v.files), files = made?.files ?? NONE, /* also an empty list that is not whole: its panel says why */ fileRow = files.length > 0 || made?.whole === false, pictures = useView((v) => countOf(groupsOf(v.gallery))), ready = todos.filter((t) => t.status === "completed").length;
+  const some = ticket?.main || work.length || done.length || sum?.files || pulls.length || pictures || links.length || fileRow || todos.length;
   return <div className="side" data-side>
     <Card name="Where"><p className="where" title={s.cwd}><Icon name="folder" /><span>{shortPath(s.cwd)}</span></p>{branch && <p className="where" title={branch}><Icon name="branch" /><span>{branch}</span></p>}</Card>
     {hasTicket(ticket) && <TicketCard t={ticket} />}
@@ -68,9 +69,10 @@ function Side() {
     {done.length > 0 && <Card name="Finished"><Short of={done}>{(d) => <Row key={d.id} go={`done ${d.id}`} sign={<span title={SAYS[d.state]}><Mark kind={MARK[d.state]} /></span>} label={d.title} end={joined(d.note, ago(d.at))} fn={() => outputPanel(d.id, d.title)} />}</Short></Card>}
     {sum && sum.files > 0 && <Card name="Changes"><Row go="diff" sign="diff" label={plural(sum.files, "file")} end={<><ins>{`+${sum.plus}`}</ins> <del>{`−${sum.minus}`}</del></>} fn={() => changesPanel()} /></Card>}
     {pulls.length > 0 && <Card name={pulls.length === 1 ? "Pull request" : "Pull requests"}><Short of={pulls}>{(n) => { const p = prs?.find((x) => isSame(n, x)), key = joined(n.on === "bitbucket" && n.repo, n.number); return <Row key={key} go={`pull ${key}`} sign="pull" label={<>{`#${n.number}`}{p && !p.error && ` ${p.title}`}</>} end={prMark(p)} fn={prsPanel} />; }}</Short></Card>}
-    {(links.length > 0 || files.length > 0) && <Card name="Results">
+    {(links.length > 0 || fileRow) && <Card name="Results">
       {links.length > 0 && <Row go="links" sign="out" label={count(links.length, "link")} fn={linksPanel} />}
-      {files.length > 0 && <Row go="docs" sign="read" label={count(files.length, "Markdown file")} fn={() => (files.length === 1 ? openFile(files[0].path, "/") : madePanel())} />}
+      {/* One file opens at once. A list that is not whole says so in its panel. */}
+      {fileRow && <Row go="files" sign="page" label={files.length ? plural(files.length, "file") : "Files"} fn={() => (files.length === 1 && made!.whole ? openSessionFile(files[0]) : filesPanel())} />}
     </Card>}
     {todos.length > 0 && <Card name="Task list" more={`${ready} of ${todos.length} done`}><TodoList todos={todos} /></Card>}
     {!some && <Soft>{results === undefined ? "Loading…" : "Nothing here yet. What Claude runs, changes and makes shows here."}</Soft>}
@@ -105,14 +107,9 @@ function OutputView({ id }: { id: string }) {
   </>;
 }
 
-/* ---------- links and Markdown files ---------- */
+/* ---------- links ---------- */
 const linksPanel = () => void panel("Links", <Links />, { kind: "links" });
 function Links() {
   const links = useView((v) => v.results?.links) ?? NONE, bare = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
   return <><Soft>Web pages that Claude named in its answers. They open in a new tab.</Soft><ul className="links">{links.map((l) => <li key={l.url}><Outside href={l.url} title={l.url}><Icon name="out" /><span><b>{l.text || bare(l.url)}</b><small>{joined(l.text && bare(l.url), ago(l.at))}</small></span></Outside></li>)}</ul></>;
-}
-const madePanel = () => void panel("Markdown files", <Made />, { kind: "page" });
-function Made() {
-  const files = useView((v) => v.results?.files) ?? NONE;
-  return <><Soft>Files that Claude wrote in this session.</Soft><div className="choices">{files.map((f) => <button key={f.path} type="button" onClick={() => openFile(f.path, "/", madePanel)}><Icon name="read" /><b>{fileName(f.path)}</b><small>{joined(shortPath(f.path.replace(/\/[^/]*$/, "")), ago(f.at))}</small></button>)}</div></>;
 }

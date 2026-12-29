@@ -2,7 +2,12 @@
 import { readFileSync } from "node:fs";
 import { PNG } from "pngjs";
 import decodeQR from "qr/decode.js";
+import type { Locator } from "playwright-core";
+import { KEYS_SAY } from "../src/secrets.ts";
 import * as data from "./data.ts";
+import { BYTES, REPORT } from "./fixture.ts";
+import type { SessionFile, SessionFiles } from "../src/files.ts";
+import type { FileText } from "../src/filetext.ts";
 import type { Item } from "../src/transcript.ts";
 import type { Test } from "./run.ts";
 
@@ -25,6 +30,8 @@ const shut = async (t: Test) => t.click(`${await t.page.locator("#dialog[open]")
 /** Changes, pull requests or Markdown files: a button on a wide screen, a tile on a phone. Markdown files are a line of the menu on a wide screen. */
 async function open(t: Test, kind: "diff" | "pull" | "page") { await quiet(t); if (t.phone) { await menu(t); await t.click(`.tiles [data-kind=${kind}]`); } else if (kind === "page") await menu(t, "Markdown files"); else await t.click(`#views [data-kind=${kind}]`); }
 const shutAny = async (t: Test) => { await t.key("Escape"); await t.settle(100); };
+/** The smaller of two times: another program can make one of them slow. */
+const faster = async (run: () => Promise<number>) => Math.min(await run(), await run());
 const type = async (t: Test, where: string, text: string) => { await t.page.locator(where).first().focus(); await t.page.keyboard.type(text); await t.settle(200); };
 
 /** A microphone without a device: a tone. `blocked` and `track` are read by the test. */
@@ -995,6 +1002,22 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.on.set(`GET /api/sessions/${ID.prs}/prs`, { prs: [], more: 0 }); await t.click('.dochead button:has-text("Check again")'); await t.snap("none");
     t.fx.fail(`GET /api/sessions/${ID.prs}/prs`, "gh is not logged in", 502); await t.click('.dochead button:has-text("Check again")'); await t.snap("error");
   },
+  /** Two questions about the pull requests, and the answer to the older one comes last. It never takes the place of the newer one. */
+  async pullsOrder(t) {
+    const where = t.wide ? "#review" : "#dialog", asked: ((title: string) => Promise<void>)[] = [], [one] = data.prs();
+    await t.page.route(/\/prs\?/, (r) => { asked.push(async (title) => { await r.fulfill({ json: { prs: [{ ...one, title }], more: 0 } }); await t.settle(300); }); });
+    const next = async (what: string, n: number) => { for (let i = 0; i < 40 && asked.length < n; i++) await t.settle(50); t.check(asked.length === n, `${what}: ${asked.length} questions`); return asked[n - 1]; };
+    const shows = async () => { if (await t.page.locator(".panel .prtitle").count()) await shut(t); if (!await t.page.locator("[data-side]").count()) { if (t.phone) await menu(t, "Details"); else await t.click("#views [data-kind=side]"); } await t.settle(200); return (await t.page.locator(`${where} [data-go="pull ${one.number}"]`).innerText()).trim(); };
+    // The page asks when it opens, then you open the panel.
+    await t.go(session(ID.prs)); const atStart = await next("it opens", 1); await t.settle(1600); await open(t, "pull"); const ofPanel = await next("the panel", 2);
+    await ofPanel("The second"); await atStart("The first"); t.check((await shows()).includes("The second"), `the panel was later: ${await shows()}`);
+    // You open the panel again, and then Claude finishes.
+    if (!t.wide) await shut(t); await open(t, "pull"); const older = await next("the panel again", 3); t.fx.send(ID.prs, { type: "status", status: "busy" }, { type: "status", status: "idle" }); const newer = await next("Claude finished", 4);
+    await newer("The fourth"); await older("The third"); t.check((await shows()).includes("The fourth"), `the end of the turn was later: ${await shows()}`);
+    // Claude finishes two times.
+    for (const n of [5, 6]) { t.fx.send(ID.prs, { type: "status", status: "busy" }, { type: "status", status: "idle" }); await next(`it finished, ${n}`, n); await t.settle(1600); }
+    await asked[5]("The sixth"); await asked[4]("The fifth"); t.check((await shows()).includes("The sixth"), `two ends: ${await shows()}`); await t.snap("the-newest");
+  },
   /** Pull requests of Bitbucket: the same view as those of GitHub, with other words. */
   async bitbucket(t) {
     const path = `GET /api/sessions/${ID.prs}/prs`, where = t.wide ? "#review" : "#dialog", text = () => t.page.locator(where).innerText(), all = '.dochead button:has-text("All pull requests")', s = t.fx.get(ID.prs); s.prs = []; s.pulls = [12, 11, 10, 9].map((number) => ({ on: "bitbucket" as const, repo: "acme/shop-web", number }));
@@ -1029,7 +1052,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.page.locator('.panel input[type=search]').fill("zzz"); await t.settle(200); await t.snap("no-files"); await shut(t);
     const link = t.page.locator("#log .doclink:has-text('new-page.png')"); await link.first().scrollIntoViewIfNeeded(); await link.first().click(); await t.settle(200); await t.snap("image");
     t.check(await t.page.locator(".big .fullpath code").innerText() === "/home/me/dev/shop/shots/new-page.png", "the full path"); await t.click('.big [aria-label="Previous"]'); await t.snap("image-other"); await t.key("Escape"); t.check(!await t.page.locator("dialog[open]").count(), "Esc closes the picture");
-    t.fx.fail("GET /api/doc", "This file does not exist, or it was moved.", 404); await t.page.locator("#log .doclink:has-text('docs/notes.md')").first().click(); await t.settle(); await t.snap("missing"); await t.click('.panel button:has-text("Search for it")'); await t.snap("search-for-it"); await shut(t);
+    t.fx.fail(`GET /api/sessions/${ID.idle}/file`, "This file is not there any more, or Claude did not name it in this session.", 404); await t.page.locator("#log .doclink:has-text('docs/notes.md')").first().click(); await t.settle(); await t.snap("missing"); await t.click('.panel button:has-text("Search for it")'); await t.snap("search-for-it"); await shut(t);
     await t.page.locator("#log .codehead button").first().scrollIntoViewIfNeeded(); await t.click("#log .codehead button"); await t.snap("copied"); await t.settle(1600); await t.snap("copy-again");
     t.check((await t.page.evaluate(() => navigator.clipboard.readText())).startsWith("const total"), "the code is copied");
   },
@@ -1049,6 +1072,250 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
       Object.defineProperty(navigator, "share", { configurable: true, value: async ({ files }: { files: File[] }) => { if (first) { first = false; throw new DOMException("", "NotAllowedError"); } shared.push(`${files[0].name} ${files[0].type} ${files[0].size}`); } }); });
     await open("the demo"); await t.click('#viewer button.copy:has-text("Download")'); await t.page.locator('#viewer button.copy:has-text("Save")').waitFor(); await t.snap("share-again"); await t.click('#viewer button.copy:has-text("Save")');
     t.check(await t.page.evaluate(() => (window as any).shared.join()) === `demo.webm video/webm ${data.WEBM.length}`, "the second tap shares the file");
+  },
+  /** Files in an answer: 1, 5 and 12 cards, links in the text, and what a tap does. */
+  async files(t) {
+    const { items, disk, long, gallery } = data.fileTalk(); t.fx.snapshot[ID.idle] = { items }; t.fx.files[ID.idle] = data.filesIn(items, disk); t.fx.galleries[ID.idle] = gallery;
+    const at = (s: string) => t.page.locator(s), md = (words: string) => at(`#log .md:has-text("${words}")`), where = t.wide ? "#review" : "#dialog", toast = () => at("#toast").innerText(), home = "/home/me/dev/shop";
+    const show = async (s: string, name: string) => { await at(s).first().evaluate((e) => e.scrollIntoView({ block: "center" })); await t.settle(100); await t.snap(name); };
+    const links = (words: string) => md(words).locator(".doclink").allInnerTexts(), cards = (words: string) => md(words).locator(".filecard"), end = () => t.page.evaluate(() => { const l = document.querySelector("#log")!; return l.scrollHeight - l.scrollTop - l.clientHeight; });
+    /** What is too small for a finger, or wider than the screen. */
+    const fits = async (s: string, what: string) => {
+      const bad = await t.page.evaluate(([s, phone]) => [document.documentElement.scrollWidth > innerWidth && "the page is too wide", document.querySelector("#log")!.scrollWidth > document.querySelector("#log")!.clientWidth && "the conversation is too wide",
+        ...[...document.querySelectorAll<HTMLElement>(`${s} :is(button, a.copy)`)].filter((b) => b.getClientRects().length).flatMap((b) => { const r = b.getBoundingClientRect(), n = b.innerText || b.ariaLabel; return [phone && r.height < 44 && `"${n}" is ${r.height} px high`, (r.right > innerWidth || r.left < 0) && `"${n}" is cut off`]; })].filter(Boolean), [s, t.phone] as const);
+      t.check(!bad.length, `${what}: ${bad.join(", ")}`);
+    };
+    await t.go(session(ID.idle)); await t.settle(400); await t.snap("opens"); t.check(await end() < 2, "it opens at the end");
+    // One, five and twelve.
+    t.check(await cards("The report is ready").count() === 1, "one card"); await show('.filecard:has-text("checkout-report")', "one"); t.check((await cards("The report is ready").innerText()).includes(`${home}/out/`), "a card says its full folder");
+    t.check(await cards("all five files").count() === 5 && !await md("all five files").locator(".more").count(), "five cards, all of them"); await show('.filecard:has-text("orders.xlsx")', "five"); t.check((await cards("all five files").nth(2).innerText()).includes("Changed later"), "one changed later");
+    const twelve = cards("Done, 12 files"), more = md("Done, 12 files").locator(".more"); t.check(await twelve.count() === 4 && await more.innerText() === "Show 8 more", "twelve: four and a button"); await show('.filecard:has-text("month-02")', "twelve");
+    await more.scrollIntoViewIfNeeded(); const top = () => twelve.first().evaluate((x) => x.getBoundingClientRect().top), was = await top(); await more.click(); await t.settle(200); t.check(await twelve.count() === 12 && Math.abs(await top() - was) < 2, "the others come below, and nothing moves"); await t.snap("all-twelve"); await more.click(); await t.settle(200); t.check(await twelve.count() === 4 && await more.innerText() === "Show 8 more", "Show less");
+    t.check(!await at("#log :is(td, th, li, p) .filecard").count(), "no card inside a cell, a list or a sentence"); t.check(await at("#log .table + .filespot").count() === 1, "it stands right below the table");
+    t.check(await at("#log ul + .setspot + .filespot").count() === 1, "after the pictures of the same list"); await show('.filecard:has-text("numbers.xlsx")', "with-a-picture");
+    t.check(await cards("The slides are in").locator("button:has-text('Open')").count() === 1 && await cards("The report is ready").locator("button:has-text('Open')").count() === 1, "Open only for a type that Hwee can show");
+    // The links of the text: each has its own words.
+    const said = await links("Start with src/data.ts"); t.check(said.join("|") === ["src/data.ts", "a.ts", "data.ts", "a.ts", "the server", "src/server.ts:120-140", "src/init.py", "my rules", `${home}/logs/old-build.log`, "index.ts", "the plan"].join("|"), `the links: ${said.join("|")}`);
+    t.check(!await cards("Start with src/data.ts").count(), "code gets no card"); t.check(await md("Start with").locator('a[href="https://example.com/a.ts"]').innerText() === "a.ts on the web", "a name inside another link stays"); t.check(!await md("Start with").locator("pre .doclink").count(), "no link in a command");
+    t.check(await md("Start with").locator("a").evaluateAll((all) => all.every((a) => a.classList.contains("doclink") || (a as HTMLAnchorElement).origin !== location.origin)), "no link goes to an address of Hwee"); t.check(await md("Start with").getByText("the notes").evaluate((e) => e.localName === "span" && !e.closest("a") && !e.querySelector("a")), "a name that the server does not know is plain words");
+    await show('#log td:has-text("The source of")', "links"); await fits("#log .filespot", "the conversation");
+    // A tap on each kind. The panel beside the conversation or the window has the full path.
+    const tap = async (words: string) => { await quiet(t); await md("Start with").locator(`.doclink:text-is("${words}")`).first().click(); await t.settle(200); }, inside = () => at(`${where} .panel`).innerText();
+    await tap("the server"); await t.snap("a-file"); t.check((await inside()).includes(`${home}/src/server.ts`) && await at(`${where} a.copy:has-text("Download")`).count() === 1, "size, path and Download"); await fits(where, "a file"); await shut(t);
+    await tap(`${home}/logs/old-build.log`); await t.snap("gone"); t.check((await inside()).includes("File not found") && (await inside()).includes(`${home}/logs/old-build.log`), "gone: it says so, with the path"); await fits(where, "gone"); await at(`${where} .copy`).click(); t.check(await t.page.evaluate(() => navigator.clipboard.readText()) === `${home}/logs/old-build.log`, "Copy gives the path"); await shut(t);
+    await tap("the plan"); t.check((await inside()).includes("/x/gone.md"), "the same behind a Markdown link"); await shut(t);
+    await tap("index.ts"); await t.snap("choose"); t.check((await at(`${where} .choices button`).allInnerTexts()).sort().join() === [`${home}/packages/a-long-name-of-a-package/src/index.ts`, `${home}/packages/cart/index.ts`].join(), "both files, with their full path"); await fits(where, "choose");
+    await at(`${where} .choices button`).first().click(); await t.settle(200); t.check((await inside()).includes("/index.ts"), "the chosen one opens"); await at(`${where} button:has-text("Back")`).click(); await t.settle(200); t.check(await at(`${where} .choices button`).count() === 2, "Back goes to the choice"); await shut(t);
+    await tap("my rules"); t.check(/\/file\?profile=acme&file=[0-9a-f]{16}&line=5$/.test(t.fx.log.at(-1)!) && await at(`${where} .panel .md`).count() === 1, "a Markdown file opens as Markdown, by its ID"); await shut(t);
+    const keys = md("Start with").locator(".withkeys"); t.check(await keys.locator("svg").count() === 1 && !await keys.evaluate((e) => Boolean(e.closest("a"))), "a file with keys: plain words with a lock"); await keys.scrollIntoViewIfNeeded(); await quiet(t); await keys.click(); await t.settle(100); t.check(await toast() === KEYS_SAY, await toast()); await t.snap("keys");
+    await quiet(t); await keys.focus(); await t.key("Enter"); t.check(await toast() === KEYS_SAY, "the same with the keyboard"); await quiet(t);
+    for (const s of [".withkeys", ".doclink", ".doclink.gone", ".filecard button", ".filecard a.copy", ".cardset > .more"]) t.check(await at(`#log ${s}`).first().evaluate((e: HTMLElement) => { e.focus({ preventScroll: true }); const { outlineStyle, outlineWidth } = getComputedStyle(e); return document.activeElement === e && outlineStyle === "solid" && parseFloat(outlineWidth) >= 2; }), `${s}: you see the focus`);
+    // Two paths in a block, and one of 200 letters.
+    t.check(await cards("Two packages").count() === 3 && (await links("Two packages")).join("|") === [`${home}/dist/app.zip`, `${home}/dist/site.tgz`, long].join("|"), `a block of paths: ${(await links("Two packages")).join("|")}`); await show('.filecard:has-text("archive")', "long-path");
+    t.check(await at(".filecard code").evaluateAll((all) => all.every((x) => x.scrollWidth <= x.clientWidth && getComputedStyle(x).textOverflow !== "ellipsis")), "no path is cut off");
+    const last = cards("Two packages").last(); await last.locator('button:has-text("Copy path")').click(); t.check(await t.page.evaluate(() => navigator.clipboard.readText()) === long, "the full path is copied");
+    // The download: with an ID, never a path. When the server refuses, you read its words and get no file.
+    const letter = cards("all five files").nth(2), down = letter.locator('a.copy:has-text("Download")'); await down.scrollIntoViewIfNeeded(); const [file] = await Promise.all([t.page.waitForEvent("download"), down.click()]); t.check(file.suggestedFilename() === "báo cáo 50%.docx" && readFileSync(await file.path()).equals(BYTES), "the file is saved with its name");
+    const asked = t.fx.log.findLast((l) => l.includes("/download"))!; t.check(/\/download\?profile=acme&file=[0-9a-f]{16}$/.test(asked), `only an ID: ${asked}`);
+    // You go to another page before the server answers. The file still comes.
+    await quiet(t); t.fx.hold = /\/download\?/; await down.click(); await t.go("#/"); t.check(!await at("#log").count(), "you left"); const late = t.page.waitForEvent("download").then((d) => d.suggestedFilename(), () => "none"); t.fx.release(); await t.settle(300); t.check(await late === "báo cáo 50%.docx", `a download that you left: ${await late}`); await t.go(session(ID.idle)); await t.settle(400); await down.scrollIntoViewIfNeeded();
+    t.fx.fail(`GET /api/sessions/${ID.idle}/download`, "The disk does not answer. Try again.", 503); let saved = 0; t.page.on("download", () => { saved++; }); await quiet(t); await down.click(); await t.settle(300); t.check(await toast() === "The disk does not answer. Try again." && !saved, `a refusal: ${await toast()}, ${saved} files`); await t.snap("refused");
+  },
+  /** The list of the files comes late, or an answer is new, or the disk does not say everything. What you read does not move. */
+  async filesLate(t) {
+    const { items: full, disk, gallery } = data.fileTalk(), items = [...data.emptyTalk, ...full], talk = items.slice(0, -2), at = (s: string) => t.page.locator(s), end = () => t.page.evaluate(() => { const l = document.querySelector("#log")!; return l.scrollHeight - l.scrollTop - l.clientHeight; }), asked = () => t.fx.log.filter((l) => l.includes("/files?profile")).length;
+    const late = async (then?: () => Promise<void>) => { t.fx.hold = /\/files\?profile/; await t.go("#/"); await t.go(session(ID.idle)); t.check(await at("#log.waits").count() === 1, "it waits for the cards"); await t.settle(400); t.check(!await at("#log.waits").count() && !await at(".filecard").count(), "but not for long"); await then?.(); await t.settle(600); t.fx.release(); await t.settle(100); };
+    t.fx.snapshot[ID.idle] = { items }; t.fx.files[ID.idle] = data.filesIn(items, disk); t.fx.galleries[ID.idle] = gallery;
+    await late(); t.check(await at(".filecard").count() > 10 && await end() < 2, `you stay at the end: ${await end()} px`); await t.snap("at-the-end");
+    // You read the middle. Cards come above it and below it.
+    const line = at('#log p:has-text("Each one has the same columns.")'), top = () => line.evaluate((e) => e.getBoundingClientRect().top); let was = 0;
+    await late(async () => { await line.evaluate((e) => e.scrollIntoView({ block: "start" })); await t.settle(); was = await top(); }); t.check(Math.abs(await top() - was) < 2, `what you read stays: ${was} to ${await top()}`); await t.snap("in-the-middle");
+    // A new answer: no link while Claude writes, and its card after the second look.
+    t.fx.snapshot[ID.idle] = { items: talk }; t.fx.files[ID.idle] = data.filesIn(talk, disk); await t.go("#/"); await t.go(session(ID.idle)); await t.settle(400);
+    const words = "The new one is `out/new.pdf`, made by src/a.ts. My notes are in docs/my-notes.md.", next: Item = { kind: "text", uuid: "f9", text: words }, n = asked(); t.fx.send(ID.idle, { type: "status", status: "busy" }, { type: "delta", text: words }); await t.settle(100); t.check(await at("#partial").innerText() === words.replaceAll("`", "") && !await at("#partial a").count(), "no link while Claude writes"); await t.snap("writes");
+    t.fx.send(ID.idle, { type: "item", item: next }); await t.settle(700); t.check(asked() === n + 1 && !await at(".filecard:has-text('new.pdf')").count(), `the first look is too early: ${asked() - n}`); t.fx.files[ID.idle] = data.filesIn([...talk, next], disk); await t.settle(1600);
+    t.check(asked() === n + 2 && await at(".filecard:has-text('new.pdf')").count() === 1 && await at("#log .doclink:text-is('src/a.ts')").count() === 1, `the second look has it: ${asked() - n}`); t.check(await end() < 2, "and you stay at the end"); await t.settle(5000); t.check(asked() === n + 2, "no third look"); await t.snap("new-answer");
+    // The disk did not answer for every path: nothing is said to be gone.
+    t.fx.files[ID.idle] = { ...data.filesIn(items, disk), whole: false }; t.fx.snapshot[ID.idle] = { items }; await t.go("#/"); await t.go(session(ID.idle)); await t.settle(400); t.check(!await at("#log .gone").count() && await at("#log .filecard").count() > 10, "a disk that does not answer: no name is gone");
+    t.fx.fail(`GET /api/sessions/${ID.idle}/files`, "It does not answer.", 500); await t.go("#/"); await t.go(session(ID.idle)); await t.settle(100); t.check(!await at("#log.waits").count() && !await at(".filecard").count(), "without the list: plain words, and no wait"); await t.snap("no-list");
+  },
+  /** A link in an answer never leads to an address of Hwee, however it is written. Only a full address does: somebody can write one on purpose. */
+  async filesLinks(t) {
+    await t.go(); const origin = new URL(t.page.url()).origin, { items, disk } = data.fileTalk(origin), md = t.page.locator('#log .md:has-text("Some odd links")'); t.fx.snapshot[ID.idle] = { items }; t.fx.files[ID.idle] = data.filesIn(items, disk);
+    await t.go(session(ID.idle)); await t.settle(400); t.check(await md.count() === 1, "the conversation is there");
+    const all = await md.evaluate((e) => [...e.querySelectorAll("*")].flatMap((x) => ["href", "xlink:href"].flatMap((k) => (x.hasAttribute(k) && !x.matches(".doclink, .filecard *") ? [`${x.localName} ${x.textContent}`] : [])))); t.check(all.join("|") === "a this session|a the web|a a letter", `the links: ${all.join("|")}`);
+    t.check(await md.locator(".doclink:text-is('out/raw.zip')").count() === 1 && await md.locator(".filespot .filecard").count() === 1 && (await md.innerText()).includes("The pack is out/raw.zip and it is new."), "words after raw HTML have a link and a card too");
+    const words = await md.locator("p").first().innerText(); t.check(words === "Some odd links: one, two, three, four, five, six, seven, eight, nine, this session, the web and a letter. See readme.md.", words); await md.evaluate((e) => e.scrollIntoView({ block: "center" })); await t.snap("odd");
+  },
+  /** The list of the files changes while the conversation is open: each time the text looks as if you just opened it, and what you read stays. */
+  async filesChange(t) {
+    const { items, disk, gallery } = data.fileTalk(), of = (...ids: string[]) => items.filter((i) => "uuid" in i && ids.includes(i.uuid!)), home = "/home/me/dev/shop", letter = `${home}/out/báo cáo 50%.docx`, sheet = `${home}/out/orders.xlsx`, init = `${home}/src/__init__.py`;
+    const at = (s: string) => t.page.locator(s), without = (...paths: string[]) => Object.fromEntries(Object.entries(disk).filter(([p]) => !paths.includes(p))), later = { size: 23_000, minutes: 0, later: true as const }, wait = async () => { await t.settle(200); };
+    const states = { file: disk, later: { ...disk, [sheet]: later, [init]: later }, keys: { ...disk, [letter]: "keys" as const, [sheet]: "keys" as const, [init]: "keys" as const }, gone: without(letter, sheet, init), nothing: null };
+    /** The text as it stands in the page, and in how many pieces. The answer of the server comes when Claude is ready. */
+    const html = () => at("#log .md").evaluateAll((all) => all.map((e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let n = 0; while (w.nextNode()) n++; return `${n} ${e.innerHTML}`; }).join("\n")), end = () => t.page.evaluate(() => { const l = document.querySelector("#log")!; return l.scrollHeight - l.scrollTop - l.clientHeight; });
+    const list = (now: object | null, talk: Item[]) => { const all = data.filesIn(talk, (now ?? {}) as typeof disk); t.fx.files[ID.idle] = now ? all : { ...all, files: [], named: {} }; }, give = async (now: object | null, talk: Item[]) => { list(now, talk); t.fx.send(ID.idle, { type: "status", status: "busy" }); await t.settle(); const [got] = await Promise.all([t.page.waitForResponse(/\/files\?profile/), t.fx.send(ID.idle, { type: "status", status: "idle" })]); await got.finished(); /* `settle` only knows that the server sent it */ await wait(); };
+    // At the end of the conversation.
+    let talk = [...of("u0", "f0"), ...of("u5", "f5"), ...of("u2", "f2")]; t.fx.snapshot[ID.idle] = { items: talk }; const fresh: Record<string, string> = {};
+    for (const [name, now] of Object.entries(states)) { list(now, talk); await t.go("#/"); await t.go(session(ID.idle)); await t.settle(400); fresh[name] = await html(); }
+    t.check(new Set(Object.values(fresh)).size === 5 && !fresh.nothing.includes("doclink"), "five states that differ");
+    for (const name of ["file", "later", "keys", "gone", "file", "nothing", "gone", "later", "file"] as const) { await give(states[name], talk); t.check(await html() === fresh[name], `to "${name}": as if you just opened it`); t.check(await end() < 2, `to "${name}": you stay at the end`); if (name === "keys") t.check(await at("#log .withkeys").evaluateAll((all) => all.length === 4 && all.every((e) => { const words = document.createRange(); words.selectNodeContents(e); words.setStartAfter(e.querySelector("i")!); return e.querySelector("svg")!.getBoundingClientRect().bottom > words.getClientRects()[0].top; })), "each lock stands beside its words"); if (name !== "file" && name !== "nothing") await t.snap(`end-${name}`); }
+    // You read the cards. They are the last part of their answer, and its words are above the screen. Once more as in Safari, where the browser does not help to keep the place.
+    const five = of("f2").map((i) => ({ ...i, text: (i as { text: string }).text.replace(/\n\nRead the letter first\.$/, "") })) as Item[], csv = `${home}/out/orders.csv`, slides = `${home}/out/slides.pptx`, card = (name: string) => at(`.filecard[aria-label="${name}"]`), read = async (x: Locator) => { await x.evaluate((e) => { const l = document.querySelector("#log")!; l.scrollTop += e.getBoundingClientRect().top - l.getBoundingClientRect().top - 4; }); await t.settle(); }; t.fx.galleries[ID.idle] = gallery;
+    for (const safari of [false, true]) {
+      talk = [...data.emptyTalk, ...of("u5", "f5", "u2"), ...five, ...of("u3", "f3", "u4", "f4", "u6", "f6")]; t.fx.snapshot[ID.idle] = { items: talk }; list(disk, talk); await t.go("#/"); await t.go(session(ID.idle)); await t.settle(400); let n = 0;
+      if (safari) await t.page.evaluate(() => { const sheet = new CSSStyleSheet(); sheet.replaceSync("#log { overflow-anchor: none !important; }"); document.adoptedStyleSheets.push(sheet); });
+      const top = (x: Locator) => x.evaluate((e) => e.getBoundingClientRect().top), question = at('#log > *:has-text("One file for each month")').first(), below = at('#log p:has-text("Each one has the same columns.")');
+      const xlsx = card("orders.xlsx"), docx = card("báo cáo 50%.docx"), first = card("orders.csv");
+      for (const [name, reads, now, stays] of [["the one above is changed", xlsx, { ...disk, [csv]: later }, xlsx], ["this one is changed", xlsx, { ...disk, [csv]: later, [sheet]: later }, xlsx], ["the one above has keys", xlsx, { ...disk, [csv]: "keys" }, xlsx], ["it is back", xlsx, disk, xlsx], ["the one above is gone", xlsx, without(csv), xlsx], ["all are back", xlsx, disk, xlsx], ["the one you read is gone", xlsx, without(sheet), docx], ["it is back below the first", first, disk, first], ["the one you read has keys", xlsx, { ...disk, [sheet]: "keys" }, docx], ["and is back", docx, disk, docx], ["the last one is gone, the others are above the screen", card("slides.pptx"), without(slides), question], ["it is back while you read what is below", question, disk, question], ["two above the text below are gone", below, without(csv, sheet), below], ["they are back above the text below", below, disk, below]] as const) {
+        await read(reads); const was = await top(stays), next: Item = { kind: "text", uuid: `z${++n}`, text: `The new one is \`out/z${n}.csv\`.` }; talk = [...talk, next]; t.fx.send(ID.idle, { type: "item", item: next }); await give({ ...now, ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`${home}/out/z${i + 1}.csv`, {}])) }, talk);
+        const is = await top(stays), what = `${safari ? "as in Safari, " : ""}${name}`; t.check(Math.abs(is - was) < 2, `${what}: you still read the same, moved ${Math.round(is - was)} px`); t.check(await card(`z${n}.csv`).count() === 1, `${what}: the new answer has its card`); if (!safari && n < 4) await t.snap(`read-${n}`);
+      }
+    }
+    await give(null, talk); t.check(!await at(".filecard, #log .doclink:not([data-path])").count(), "all cards go while you read them"); await give(disk, talk); t.check(await card("orders.xlsx").count() === 1, "and come back");
+    // The place cannot be measured, for a reason that nobody thought of: all is drawn, and the console says it.
+    await read(card("orders.xlsx")); await t.page.evaluate(() => { const w = window as any, real = Element.prototype.getBoundingClientRect; w.said = []; addEventListener("unhandledrejection", (e) => { w.said.push(e.reason.message); e.preventDefault(); }); Element.prototype.getBoundingClientRect = function () { if (this.matches(".md") && !w.said.length) throw new Error("made up"); return real.call(this); }; });
+    await give({ ...disk, [sheet]: later }, talk); t.check((await card("orders.xlsx").innerText()).includes("Changed later"), "drawn also when the place cannot be measured"); t.check(await t.page.evaluate(() => (window as any).said.join()) === "made up", "and the error is not hidden");
+    // Twelve cards stay open, or closed, as you left them.
+    const twelve = at('#log .md:has-text("Done, 12 files") .filecard'), more = at('#log .md:has-text("Done, 12 files") .more'), march = `${home}/out/month-03.csv`; await more.click(); await give({ ...disk, [march]: later }, talk); t.check(await twelve.count() === 12 && await more.innerText() === "Show less" && (await twelve.nth(2).innerText()).includes("Changed later"), `open stays open: ${await twelve.count()}`);
+    await more.click(); await give(disk, talk); t.check(await twelve.count() === 4 && await more.innerText() === "Show 8 more", "closed stays closed");
+  },
+  /** At the public address no file opens, but a Markdown file does, as before. */
+  async filesPublic(t) {
+    const { items, disk } = data.fileTalk(), at = (s: string) => t.page.locator(s), says = "Turn on Tailscale on this device to open files."; t.fx.snapshot[ID.idle] = { items }; t.fx.files[ID.idle] = { ...data.filesIn(items, disk), open: false };
+    await t.go(session(ID.idle)); await t.settle(400); t.check(await at(".filecard").count() > 10 && !await at('.filecard :is(a, button):has-text("Download")').count(), "no Download"); await at('.filecard:has-text("checkout-report")').evaluate((e) => e.scrollIntoView({ block: "center" })); await t.snap("cards");
+    const tap = async (s: string) => { await quiet(t); await at(s).first().click(); await t.settle(100); }; for (const s of ['.filecard:has-text("checkout-report") button:has-text("Open")', '#log .doclink:text-is("src/data.ts")', '#log .doclink:text-is("/home/me/dev/shop/dist/app.zip")']) { await tap(s); t.check(await at("#toast").innerText() === says && !await at("dialog[open]").count(), `${s}: ${await at("#toast").innerText()}`); }
+    await tap('#log .doclink:text-is("index.ts")'); t.check(await at("#toast").innerText() === says && !await at("dialog[open], #review .choices").count(), "two files with one name: it says so at once");
+    await quiet(t); await at('#log .doclink:text-is("readme.md")').click(); await t.settle(100); t.check(await at(`${t.wide ? "#review" : "#dialog"} .choices button`).count() === 2, "two Markdown files: you can choose"); await shut(t); await tap('#log .doclink:text-is("src/data.ts")');
+    await t.snap("a-tap"); await tap('#log .doclink:text-is("my rules")'); await t.settle(100); t.check(t.fx.log.at(-1)!.startsWith("GET /api/doc?"), "a Markdown file opens by the old way"); t.check(!t.fx.log.some((l) => /\/(download|file)\?/.test(l)), "nothing asks for a file of the session");
+  },
+  /** The app on the home screen of an iPhone, with a made-up browser: there Download is the share sheet. */
+  async filesSheet(t) {
+    if (!t.phone) return;
+    const { items, disk } = data.fileTalk(), at = (s: string) => t.page.locator(s), safari = "This file cannot be saved here. Open Hwee in Safari to download it.", got = () => t.fx.log.filter((l) => l.includes("/download")).length, shared = () => t.page.evaluate(() => (window as any).shared.join()); t.fx.snapshot[ID.idle] = { items }; t.fx.files[ID.idle] = data.filesIn(items, disk);
+    await t.page.addInitScript(() => { const w = window as any; w.shared = []; w.takes = true; const put = (k: string, value: unknown) => Object.defineProperty(navigator, k, { value, configurable: true }); put("standalone", true); put("canShare", () => w.takes); put("share", async ({ files }: { files: File[] }) => { w.shared.push(`${files[0].name} ${files[0].size}`); }); });
+    await t.go(session(ID.idle)); await t.settle(400); const tap = async (name: string) => { await quiet(t); await at(`.filecard:has-text("${name}") button:has-text("Download")`).click(); await t.settle(200); }, says = () => at("#toast").innerText();
+    await tap("all-pages.zip"); t.check(await says() === safari && got() === 0, `over 100 MB: ${await says()}, ${got()} requests`); await t.snap("too-large");
+    await tap("orders.csv"); t.check(await shared() === `orders.csv ${BYTES.length}` && got() === 1, `the sheet gets the file: ${await shared()}`);
+    await t.page.evaluate(() => { (window as any).takes = false; }); await tap("orders.xlsx"); t.check(await says() === safari && await shared() === `orders.csv ${BYTES.length}`, "a type that the sheet does not take");
+    t.fx.fail(`GET /api/sessions/${ID.idle}/download`, "The disk does not answer. Try again.", 503); await tap("slides.pptx"); t.check(await says() === "The disk does not answer. Try again.", `a refusal: ${await says()}`);
+  },
+  /** What a tap on a file shows: code with its lines, a long log, a table, Markdown, and what cannot be shown. */
+  async reader(t) {
+    const home = "/home/me/dev/shop", at = (s: string) => t.page.locator(s), where = t.wide ? "#review" : "#dialog", box = `${where} .filebox`, KEY = `GET /api/sessions/${ID.idle}/file`, MB = 1_000_000;
+    const code = Array.from({ length: 300 }, (_, i) => (i === 118 ? "" : i === 119 ? "\tconst price = \"120 €\"; // the line of the answer" : i % 9 ? `export const value${i + 1} = total(${i}, "a text");` : `/** Part ${i / 9 + 1}: ${"what it does, in many words that go on and on. ".repeat(3)}*/`)).join("\r\n") + "\r\n";
+    const log = (from: number, n: number) => Array.from({ length: n }, (_, i) => `2026-12-28 14:${String(i % 60).padStart(2, "0")}:07 INFO  worker-${from + i} finished the order ${from + i} in ${i % 90} ms${i % 7 ? "" : ` and then ${"it waited for the next one, ".repeat(4)}`}`).join("\n") + "\n";
+    const html = '<!doctype html>\n<script>window.ran = 1</script>\n<img src="x" onerror="window.ran = 2">\n<h1>Hello</h1>\n', table = `name;price;note\n"Lee; Anna";1,5;"two\nlines"\nBo;2;${"a long note, ".repeat(12)}\n${"Ann;3;ok\n".repeat(1200)}`, json = `{"a":[${"\"some words\",1234567,".repeat(47_000)}0]}`;
+    const records = Array.from({ length: 211 }, (_, i) => `{"id":${i}${Array.from({ length: 48 }, (_, k) => `,"field${k}":"some words ${k}","n${k}":${k * 37}`).join("")}}`).join("\n") + "\n";
+    const short = Array.from({ length: 200_000 }, (_, i) => i % 10).join("\n"), odd = "one \u202Edesrever\u202C two\n\u2066left open\nשלום 5\nlast";
+    type Answer = Partial<Omit<FileText, "path">>;
+    const all: Record<string, { size?: number; says: (line: number) => Answer }> = {
+      "src/server.ts": { says: (line) => ({ text: code, line: Math.min(line, 300) }) },
+      "logs/app.log": { size: 4_100_000, says: (line) => (line === 48211 ? { text: log(47_000, 3000), first: 47_000, before: 2.4 * MB, end: log(80_000, 900), left: 0.7 * MB, line } : line === 900_000 ? { text: log(1, 900), end: log(80_000, 900), left: 3.1 * MB, line: "far" } : line === 77 ? { text: log(1, 900), end: log(80_000, 900), left: 3.1 * MB, line: 0 } : line === 81_000 ? { text: log(79_000, 7000), first: 79_000, before: 3.2 * MB, line } : { text: log(1, 900), end: log(80_000, 900), left: 3.1 * MB }) },
+      "out/orders.csv": { size: 48_000, says: (line) => ({ text: table, line: Math.min(line, 1204) }) }, "site/x.html": { says: () => ({ text: html }) }, "docs/rules.md": { says: () => ({ text: "# The rules\n\nBe kind. See [the end](#the-end).\n\n## The end\n\nDone." }) }, "docs/all.md": { size: 1_200_000, says: () => ({ text: "# All\n".repeat(900), end: "# Last\n".repeat(20), left: 200_000 }) },
+      "bin/tool.bin": { size: 2_345_678, says: () => ({ text: null }) }, "data/one-line.json": { size: json.length, says: (line) => ({ text: json, line: Math.min(line, 1) }) }, "data/records.jsonl": { size: records.length, says: () => ({ text: records }) }, "out/one-row.csv": { says: () => ({ text: "1,".repeat(50_000) }) }, "data/short.txt": { size: short.length, says: () => ({ text: short }) }, "docs/odd.txt": { says: () => ({ text: odd }) }, "docs/empty.txt": { size: 0, says: () => ({ text: "" }) }, "out/report.pdf": { size: REPORT.length, says: () => ({ text: null }) },
+      [`packages/${"a-folder-with-a-long-name/".repeat(6)}index.ts`]: { says: () => ({ text: "const a = 1;\n" }) },
+    };
+    const names = ["src/server.ts:120", "src/server.ts", "src/server.ts:999", "data/one-line.json:5", "out/orders.csv:5000", "logs/app.log", "logs/app.log:48211", "logs/app.log:900000", "logs/app.log:81000", "logs/app.log:77", "out/orders.csv", "out/orders.csv:3", ...Object.keys(all).slice(3)], items: Item[] = [{ kind: "user", uuid: "u1", text: "What is new?" }, { kind: "tool", id: "t1", name: "Bash", summary: "ls", detail: "ls" }, { kind: "text", uuid: "r1", text: `These files:\n\n${names.map((n) => `- [${n}](<${home}/${n}>)`).join("\n")}\n\nThe other \`index.ts\` too.` }];
+    const files = data.filesIn(items, Object.fromEntries([...Object.entries(all).map(([p, { size }]) => [`${home}/${p}`, { size }]), [`${home}/cart/index.ts`, {}]]));
+    t.fx.snapshot[ID.idle] = { items }; t.fx.files[ID.idle] = files;
+    const answer = (_: unknown, url: URL): FileText => { const f = files.files.find((x) => x.id === url.searchParams.get("file"))!, line = Number(url.searchParams.get("line") ?? 0); return { path: f.path, size: f.size, changed: f.changed, text: "const a = 1;\n", first: 1, end: null, before: 0, left: 0, line: 0, ...all[f.path.slice(home.length + 1)]?.says(line) }; };
+    t.fx.on.set(KEY, answer);
+    const link = (name: string) => at(`#log .doclink:text-is("${name}")`).first(), row = (n: number) => at(`${box} [data-n="${n}"]`), button = (name: string) => at(`${where} .panel button:has-text("${name}")`), pressed = async (name: string) => await button(name).getAttribute("aria-pressed") === "true", asks = () => t.fx.log.filter((l) => l.includes("/file?")), panelSays = () => at(`${where} .panel`).innerText();
+    const tap = async (name: string) => { await quiet(t); await link(name).scrollIntoViewIfNeeded(); await link(name).click(); await t.settle(200); }, press = async (name: string) => { await button(name).click(); await t.settle(200); };
+    /** How far below the top of the box a line stands. Null: it is not in sight. */
+    const inSight = (n: number) => row(n).evaluate((x) => { const r = x.getBoundingClientRect(), b = x.closest(".filebox")!.getBoundingClientRect(); return r.height > 0 && r.top >= b.top && r.top < b.bottom && b.bottom <= innerHeight + 1 ? Math.round(r.top - b.top) : null; }, undefined, { timeout: 1000 }).catch(() => null);
+    const topLine = () => at(box).evaluate((b) => Number([...b.querySelectorAll<HTMLElement>("[data-n]")].find((x) => x.getBoundingClientRect().bottom > b.getBoundingClientRect().top + 1)?.dataset.n)), scroll = async (by: number | "end") => { await at(box).evaluate((b, by) => { b.scrollTop = by === "end" ? b.scrollHeight : b.scrollTop + by; }, by); await t.page.waitForFunction((s) => { const b = document.querySelector(s)!, all = b.getBoundingClientRect(); return [...b.querySelectorAll(".rows.plain")].every((x) => { const r = x.getBoundingClientRect(); return r.bottom <= all.top || r.top >= all.bottom; }); }, box); await t.settle(100); };
+    /** What is too small for a finger, or wider than the panel. */
+    const fits = async (what: string) => {
+      const bad = await t.page.evaluate(([s, phone]) => { const p = document.querySelector<HTMLElement>(`${s} .panel`)!, all = p.getBoundingClientRect(); return [p.scrollWidth > p.clientWidth && "the panel is too wide", document.documentElement.scrollWidth > innerWidth && "the page is too wide", phone && (Math.round(all.width) !== innerWidth || Math.round(document.querySelector("#dialog")!.getBoundingClientRect().height) !== innerHeight) && "it does not fill the phone",
+        ...[...document.querySelectorAll<HTMLElement>(`${s} :is(button, a.copy)`)].filter((b) => b.getClientRects().length).flatMap((b) => { const r = b.getBoundingClientRect(), n = b.innerText || b.ariaLabel; return [phone && r.height < 44 && `"${n}" is ${r.height} px high`, (r.right > innerWidth + 1 || r.left < 0) && `"${n}" is cut off`]; })].filter(Boolean); }, [where, t.phone] as const);
+      t.check(!bad.length, `${what}: ${bad.join(", ")}`);
+    };
+    await t.go(session(ID.idle)); await t.settle(400);
+
+    // A name with a line: it is marked and in sight, and only an ID goes to the server.
+    await tap("src/server.ts:120"); await at(`${box} .c-word`).first().waitFor(); await t.settle(100); await t.snap("code-line");
+    t.check(/\/file\?profile=acme&file=[0-9a-f]{16}&line=120$/.test(asks().at(-1)!), `only an ID: ${asks().at(-1)}`); t.check(await inSight(120) !== null && await at(`${box} .marked`).count() === 1 && await row(120).evaluate((x) => x.classList.contains("marked")), `line 120 is marked and in sight: ${await inSight(120)}`);
+    t.check(await row(120).evaluate((x) => x.textContent!.trim().startsWith("const price") && getComputedStyle(x, "::before").content.startsWith('"120"')), "its number stands beside it");
+    await fits("code"); const says = await panelSays(); t.check([`${home}/src/server.ts`, "14 KB", "changed 5m ago", "Download"].every((x) => says.includes(x)), `the head: ${says.slice(0, 200)}`); await at(`${where} .fullpath .copy`).click(); t.check(await t.page.evaluate(() => navigator.clipboard.readText()) === `${home}/src/server.ts`, "Copy gives the full path");
+    // What you mark and copy is the text alone, with its empty line.
+    await at(box).evaluate((b) => { const r = document.createRange(), of = (n: number) => b.querySelector(`[data-n="${n}"]`)!; r.setStartBefore(of(118).firstChild!); r.setEndAfter(of(121).lastChild!); const s = getSelection()!; s.removeAllRanges(); s.addRange(r); }); await t.page.keyboard.press("Control+c"); const copied = await t.page.evaluate(() => navigator.clipboard.readText()), want = code.split("\r\n").slice(117, 121).join("\n"); t.check(copied.replace(/\n$/, "") === want, `copied without numbers: ${JSON.stringify(copied)}`); await t.page.evaluate(() => getSelection()!.removeAllRanges());
+    // Long lines.
+    const wide = () => at(box).evaluate((b) => b.scrollWidth > b.clientWidth); t.check(await pressed("Wrap lines") === t.phone && await wide() === !t.phone, "long lines wrap only on a phone"); await scroll(-1e6); for (const n of [1, 2]) { await press("Wrap lines"); t.check(await topLine() === 1, `at the start you stay at the start: press ${n}, line ${await topLine()}`); } await scroll(900); const top = await topLine(); await press("Wrap lines"); t.check(await pressed("Wrap lines") === !t.phone && await wide() === t.phone, "a press changes that"); t.check(Math.abs(await topLine() - top) <= 1, `you stay at your line: ${top}, now ${await topLine()}`); await t.snap("other-wrap");
+    if (t.phone) { await at(box).evaluate((b) => { b.scrollLeft = 200; }); t.check(await row(await topLine() + 3).evaluate((x) => { const n = x.getBoundingClientRect(), b = x.closest(".filebox")!.getBoundingClientRect(); return n.left < b.left && getComputedStyle(x, "::before").position === "sticky"; }), "the numbers stay when you go to the right"); }
+    await shut(t); await tap("src/server.ts"); t.check(await pressed("Wrap lines") === !t.phone, "it is remembered"); t.check(!asks().at(-1)!.includes("line=") && !await at(`${box} .marked`).count() && await topLine() === 1, "without a line: from the start"); await press("Wrap lines"); await scroll("end"); t.check(await inSight(300) !== null && !await row(301).count(), "it goes to the last line, and the line end behind it starts no new one"); await shut(t);
+
+    // A long log: two parts, and a line of words where something is left out.
+    const cut = (mb: string) => `${mb} MB are not shown. Download has all of it.`, cuts = () => at(`${box} .cut`).allInnerTexts();
+    await tap("logs/app.log"); t.check((await cuts()).join() === cut("3.1"), `what is left out: ${await cuts()}`); await t.snap("log"); await at(`${box} .cut`).evaluate((x) => x.scrollIntoView({ block: "center" })); await t.settle(100); await t.snap("log-cut"); t.check(await at(`${box} .cut ~ * [data-n], ${box} .cut ~ [data-n]`).count() === 0, "no numbers after it");
+    await scroll("end"); await t.snap("log-end"); t.check((await at(box).innerText()).trimEnd().endsWith("in 89 ms") && await at(box).evaluate((b) => b.scrollHeight - b.scrollTop - b.clientHeight < 2), "the end of the log"); await fits("a log"); await shut(t);
+    await tap("logs/app.log:48211"); t.check((await cuts()).join("|") === [cut("2.4"), cut("0.7").replace("0.7 MB", "700 KB")].join("|") && await inSight(48_211) !== null, `the part around a line: ${await cuts()}, ${await inSight(48_211)}`); await t.snap("log-line"); t.check(await at(`${box} [data-n="46999"]`).count() === 0 && await at(box).evaluate((b) => { b.scrollTop = 0; return b.querySelector(".cut")!.getBoundingClientRect().top >= b.getBoundingClientRect().top; }), "the first gap stands above the text"); await t.settle(100); await t.settle(100); t.check(await topLine() === 47_000, `the numbers begin at the first line: ${await topLine()}`); await shut(t);
+    await tap("logs/app.log:81000"); t.check((await cuts()).join() === cut("3.2") && await inSight(81_000) !== null, "a part that goes to the end has one gap"); await scroll("end"); t.check(await inSight(85_999) !== null, "with numbers to the last line"); await shut(t);
+    await tap("logs/app.log:900000"); t.check((await panelSays()).includes("Line 900000 is too far into this file to show it.") && !await at(`${box} .marked`).count(), "too far"); await t.snap("too-far"); await shut(t);
+    await tap("logs/app.log:77"); t.check((await panelSays()).includes("The text around line 77 cannot be shown.") && !await at(`${box} .marked`).count(), "a line that cannot be shown"); await shut(t);
+
+    // A line after the end: nothing is marked, you see the end, and the words stand where you see them.
+    for (const [name, words, last] of [["src/server.ts:999", "This file has only 300 lines.", 300], ["out/orders.csv:5000", "This file has only 1,204 lines.", 1204], ["data/one-line.json:5", "This file has only 1 line.", 1]] as const) {
+      await tap(name); const note = await at(`${where} .panel .cut`).first().evaluate((x) => { const r = x.getBoundingClientRect(); return [(x as HTMLElement).innerText, document.elementFromPoint(r.left + 40, r.top + r.height / 2)?.closest(".cut") === x].join(); }, undefined, { timeout: 1000 }).catch(() => "nothing");
+      t.check(note === `${words},true` && !await at(`${box} .marked`).count() && await inSight(last) !== null, `${name}: ${note}, line ${last} at ${await inSight(last)}`); if (last === 300) { await t.snap("after-the-end"); await fits("a line after the end"); } await shut(t);
+    }
+
+    // A table.
+    await tap("out/orders.csv"); await t.snap("table"); const cells = (n: number) => at(`${box} tr`).nth(n).locator("th, td").allInnerTexts(); t.check((await cells(0)).join("|") === "name|price|note" && (await cells(1)).join("|") === "Lee; Anna|1,5|two\nlines", `the first rows: ${await cells(0)}, ${await cells(1)}`); t.check(await at(`${box} tr`).count() === 1000 && (await panelSays()).includes("The first 1,000 rows"), `${await at(`${box} tr`).count()} rows`); await fits("a table");
+    await at(box).focus(); await t.page.keyboard.press("PageDown"); await t.page.keyboard.press("PageDown"); await new Promise((r) => setTimeout(r, 400)); await t.settle(100); t.check(await at(box).evaluate((b) => b.scrollTop > 100 && Math.abs(b.querySelector("th")!.getBoundingClientRect().top - b.getBoundingClientRect().top) < 2), "the keyboard scrolls it, and the head stays"); await t.snap("table-below");
+    t.check(!await pressed("Show source") && !await button("Wrap lines").count(), "it starts as a table"); await press("Show source"); t.check(await pressed("Show source") && await at(`${box} table`).count() === 0 && (await row(1).innerText()).trim() === "name;price;note", "the source"); await t.snap("table-source"); await press("Show source"); t.check(await at(`${box} table`).count() === 1, "and back"); await shut(t);
+    await tap("out/orders.csv:3"); t.check(await pressed("Show source"), "a line of a table shows in its source"); await shut(t);
+    await tap("out/one-row.csv"); t.check(!await at(`${box} table`).count() && await row(1).count() === 1 && !await button("Show source").count(), "a table of too many columns shows as text"); await shut(t);
+
+    // Nothing in a file runs.
+    await tap("site/x.html"); t.check((await at(box).innerText()).includes("<script>window.ran = 1</script>") && !await at(`${box} :is(img, h1, script)`).count(), "HTML shows its source"); await t.snap("html"); const [file] = await Promise.all([t.page.waitForEvent("download"), at(`${where} .panel a.copy:has-text("Download")`).click()]); t.check(file.suggestedFilename() === "x.html" && await t.page.evaluate(() => (window as any).ran) === undefined, "nothing in it runs, also after Download"); await shut(t);
+
+    // Markdown, and all that has no view.
+    await tap("docs/rules.md"); t.check(asks().at(-1)!.includes(`file=${data.fileId(`${home}/docs/rules.md`)}`) && await at(`${where} .panel .md h1`).innerText() === "The rules" && await at(`${where} .panel a.copy:has-text("Download")`).count() === 1, "a Markdown file, with Download"); await t.snap("markdown"); await fits("Markdown"); await press("Show source"); t.check((await row(1).innerText()).trim() === "# The rules" && await pressed("Show source"), "its source"); await press("Copy all"); t.check((await t.page.evaluate(() => navigator.clipboard.readText())).startsWith("# The rules\n\nBe kind"), "Copy all"); await shut(t);
+    await tap("docs/all.md"); t.check(!await at(`${where} .panel .md`).count() && await row(1).count() === 1 && (await cuts()).length === 1 && !await button("Show source").count(), "over 1 MB it is text"); await shut(t);
+    { const had = asks().length; await tap("out/report.pdf"); for (let i = 0; i < 50 && !await at(`${where} .page:not(.loading) .textLayer .endOfContent`).count(); i++) await t.settle(100); /* it draws with the clock, which stands still here */ await quiet(t); await t.snap("pdf"); const now = await panelSays(); t.check(["4 KB", "changed 5m ago", `${home}/out/report.pdf`, "1 of 4", "Download"].every((x) => now.includes(x)) && asks().length === had, `a PDF shows its pages: ${now}`); await fits("a PDF"); await shut(t); }
+    { const name = "bin/tool.bin", had = asks().length; await tap(name); await t.snap("binary"); const now = await panelSays(); t.check(["2.3 MB", "changed 5m ago", `${home}/${name}`, "Download", "Hwee cannot show this file. Download it to open it in another app."].every((x) => now.includes(x)), `${name}: ${now}`); t.check(asks().length - had === 1, `${name}: it is asked for`); await fits(name); await shut(t); }
+    await tap("docs/empty.txt"); t.check((await panelSays()).includes("This file is empty.") && !await at(`${box} [data-n]`).count(), "an empty file"); await shut(t);
+    await tap("docs/odd.txt"); t.check(await at(`${box} [data-n]`).evaluateAll((all) => all.map((x) => (x as HTMLElement).dataset.n).join()) === "1,2,3,4" && await row(4).evaluate((x) => { const r = document.createRange(); r.selectNodeContents(x.firstChild!); return r.getBoundingClientRect().left - x.getBoundingClientRect().left < 80; }), "letters that change the direction stay in their line"); await t.snap("directions"); await shut(t);
+    await tap(names.at(-1)!); await fits("a path of 200 letters"); t.check((await at(`${where} .fullpath code`).innerText()).replace(/\s/g, "") === `${home}/${names.at(-1)}`, "the whole path"); await t.snap("long-path"); await shut(t);
+
+    // Back goes to where you came from: the choice between two files, or on a phone the conversation.
+    await tap("index.ts"); await t.settle(200); await at(`${where} .choices button`).first().click(); await t.settle(200); await press("Back"); t.check(await at(`${where} .choices button`).count() === 2, "Back goes to the choice"); await shut(t);
+    await tap("src/server.ts"); t.check(await button("Back").count() === (t.phone ? 1 : 0), "Back only where the file takes the whole screen"); if (t.phone) { await press("Back"); t.check(!await at("dialog[open]").count(), "Back goes to the conversation"); } else await shut(t);
+
+    // The server refuses: its words, and a second try only when that can help.
+    for (const [status, words] of [[403, "This file can hold keys, so Hwee does not show it."], [404, "This file is not there any more, or Claude did not name it in this session."], [503, "The disk does not answer. Try again."]] as const) { t.fx.fail(KEY, words, status); await tap("src/server.ts:120"); t.check((await panelSays()).includes(words) && await button("Try again").count() === (status === 503 ? 1 : 0), `${status}: ${await panelSays()}`); if (status === 503) { await t.snap("refused"); await fits("a refusal"); } else await shut(t); }
+    t.fx.on.set(KEY, answer); await press("Try again"); t.check(await inSight(120) !== null && !(await panelSays()).includes("The disk does not answer"), "Try again shows the file, at its line"); await shut(t);
+
+    // An answer that comes late belongs to what you left.
+    const slow = async (name: string) => { t.fx.hold = new RegExp(`file=${data.fileId(`${home}/${name}`)}`); await tap(name); t.check((await panelSays()).includes("Loading…") && (await panelSays()).includes(`${home}/${name}`), "while it loads you see which file it is"); }, late = async () => { t.fx.release(); await t.settle(300); };
+    await slow("site/x.html"); await shut(t); await late(); t.check(!await at(`${box}`).count() && !await at("dialog[open]").count(), "a closed panel stays closed");
+    await slow("site/x.html"); if (!t.wide) await shut(t); await tap("src/server.ts"); await late(); t.check((await panelSays()).includes("export const value2") && !(await panelSays()).includes("window.ran"), "another file: the old answer does not show"); await shut(t);
+    await slow("site/x.html"); await t.page.evaluate((to) => { location.hash = to; }, session(ID.bash)); await t.settle(300); await late(); t.check(!await at(box).count() && !(await at("body").innerText()).includes("window.ran"), "another session: the old answer does not show"); await t.go(session(ID.idle)); await t.settle(400);
+
+    // Awkward files open fast, and the page answers. The clock of the page stands still, so this one is real.
+    for (const [name, first] of [["data/one-line.json", 1], ["data/short.txt", 1]] as const) {
+      const opens: number[] = [], answers: number[] = [];
+      for (const again of [false, true]) {
+        if (again) { await press("Wrap lines"); await shut(t); } // as the first time
+        await quiet(t); await link(name).scrollIntoViewIfNeeded(); const from = performance.now(); await link(name).click(); await row(first).waitFor(); await t.page.evaluate(() => document.body.offsetHeight); opens.push(Math.round(performance.now() - from)); const was = await pressed("Wrap lines"), clicked = performance.now();
+        await button("Wrap lines").click(); await at(`${where} button[aria-pressed="${!was}"]:has-text("Wrap lines")`).waitFor(); await t.page.evaluate(() => document.body.offsetHeight); answers.push(Math.round(performance.now() - clicked));
+      }
+      const opened = Math.min(...opens), answered = Math.min(...answers); t.check(opened < 1000 && answered < 1000, `${name}: open after ${opened} ms, and a click took ${answered} ms`); await t.settle(200); await scroll("end"); t.check(await at(box).evaluate((b) => b.scrollHeight - b.scrollTop - b.clientHeight < 2), `${name}: its end`); if (name === "data/short.txt") t.check(await inSight(200_000) !== null, "its last line has its number"); await press("Wrap lines"); await shut(t);
+    }
+    // Long records in colours are very many pieces, so only those near the screen are drawn. The colours stay when the lines wrap.
+    await quiet(t); await tap("data/records.jsonl"); await at(`${box} .c-text`).first().waitFor(); const groups = await at(`${box} .rows`).evaluateAll((all) => all.map((x) => x.textContent!.length)), pieces = await at(`${box} [class^="c-"]`).count();
+    t.check(Math.max(...groups) <= 20_000 && pieces < 20_000, `long records: ${pieces} pieces, and groups of up to ${Math.max(...groups)} letters`);
+    for (const n of [1, 2]) { const left = await button("Wrap lines").evaluate(async (b, s) => { (b as HTMLElement).click(); for (let i = 0; i < 9; i++) await null; return document.querySelectorAll(`${s} .c-text`).length; }, box); t.check(left > 0, `the colours stay when the lines wrap: press ${n}, ${left} pieces`); await t.settle(200); }
+    // Deep inside a wrapped line, then the lines wrap no longer: the line is one row high now, and you still see it.
+    if (!await pressed("Wrap lines")) await press("Wrap lines"); await scroll(-1e9); while (!await row(39).count()) await scroll(600);
+    await at(box).evaluate((b) => { const r = b.querySelector('[data-n="39"]')!.getBoundingClientRect(); b.scrollTop += r.top - b.getBoundingClientRect().top + r.height * 0.7; }); await t.settle(200); t.check(await topLine() === 39, `deep inside line 39: ${await topLine()}`);
+    await press("Wrap lines"); const below = await row(39).evaluate((x) => x.getBoundingClientRect().top - x.closest(".filebox")!.getBoundingClientRect().top); t.check(below > -1 && below < 100 && await topLine() === 39, `you stay at your line when it no longer wraps: line ${await topLine()} is first, line 39 at ${below}`);
+    const closing = await faster(async () => {
+      if (!await at(box).count()) { await tap("data/records.jsonl"); await at(`${box} .c-text`).first().waitFor(); while (!await row(39).count()) await scroll(600); }
+      const from = performance.now(); await shut(t); await t.page.evaluate(() => document.body.offsetHeight); return Math.round(performance.now() - from);
+    }); t.check(closing < 1000, `closing takes ${closing} ms`);
   },
   /** Pictures, videos and sound in the answer: one, a few, twenty, a tall one, a missing one, and a name of two files. */
   async pictures(t) {
@@ -1100,6 +1367,24 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.check(await t.page.evaluate(() => { const l = document.querySelector("#log")!; return l.scrollHeight - l.scrollTop - l.clientHeight < 2; }), `you stay at the end (${was} to ${await line()})`); await t.snap("came");
     t.fx.fail(path, "It does not answer.", 500); await t.go("#/"); await t.go(session(ID.idle)); await t.settle(400); t.check(await t.page.locator("#log .doclink").count() > 0 && !await t.page.locator("#log.waits").count(), "without the list there are links, as before"); await t.snap("no-list");
   },
+  /** Pictures, videos and sound that can hold keys: a name with a lock, and no tile. Next to them all others are as before. */
+  async picturesKeys(t) {
+    const shut = [".ssh/pic-390x844.png", ".ssh/film.webm", ".aws/voice.wav", ".ssh/one-800x600.png", ".ssh/two-800x600.png"], fine = ["out/home-1280x800.png", "out/cart-1280x800.png"], group = (keys: boolean) => data.galleryOf([{ id: 1, text: "Which pictures are there?", at: data.NOW, pieces: [...shut.map((p) => data.piece(p, keys ? { show: "keys", file: null, width: 0, height: 0 } : {})), ...fine.map((p) => data.piece(p))] }], { k1: [...shut, ...fine] });
+    const items: Item[] = [{ kind: "user", uuid: "u1", text: "Which pictures are there?" }, { kind: "text", uuid: "k1", text: `The first is \`${shut[0]}\` and the [film](${shut[1]}).\n\n![The page before](${shut[3]})\n\n| Page | File |\n|---|---|\n| Sound | ${shut[2]} |\n| Home | \`${fine[0]}\` |\n\n![The cart](${fine[1]})\n\n![The other page](${shut[4]})\n\nThat is all.` }, { kind: "user", uuid: "u2", text: "Thank you" }, { kind: "text", uuid: "k2", text: "A line of text. ".repeat(400) }];
+    const at = (s: string) => t.page.locator(s), md = at('#log .md:has-text("The first is")'), locks = md.locator(".withkeys"), toast = () => at("#toast").innerText(), give = async (keys: boolean) => { t.fx.galleries[ID.idle] = group(keys); t.fx.send(ID.idle, { type: "item", item: { kind: "text", uuid: `more${++n}`, text: "See `out/home-1280x800.png`." } }); await t.settle(900); }; let n = 0;
+    t.fx.snapshot[ID.idle] = { items }; t.fx.galleries[ID.idle] = group(true);
+    await t.go(session(ID.idle)); await t.settle(400); await md.evaluate((e) => e.scrollIntoView({ block: "start" })); await t.settle(200); await t.snap("locks");
+    t.check((await locks.allInnerTexts()).join("|") === `${shut[0]}|film|[Image: The page before]|${shut[2]}|[Image: The other page]`, (await locks.allInnerTexts()).join("|")); t.check(await locks.locator("svg").count() === 5, "each has its lock");
+    t.check(await at("#log .pic").count() === 2 && !await at("#log .heard, #log .lost, #log .gone").count(), "a tile only for the two others, and nothing is called gone"); t.check((await md.locator("a.doclink:visible").allInnerTexts()).join() === fine[0], "the others are links as before");
+    t.check(!t.fx.log.some((l: string) => /\.ssh|\.aws/.test(decodeURIComponent(l))), "the page asks for none of them");
+    for (let i = 0; i < 5; i++) { await quiet(t); await locks.nth(i).click(); await t.settle(100); t.check(await toast() === KEYS_SAY, `${i}: ${await toast()}`); if (!i) await t.snap("says-why"); }
+    await quiet(t); await locks.nth(0).focus(); await t.key("Tab"); t.check(await locks.nth(1).evaluate((e) => document.activeElement === e && getComputedStyle(e).outlineStyle === "solid"), "the next one gets the focus, and you see it"); await t.key("Enter"); await t.settle(100); t.check(await toast() === KEYS_SAY && !await at("dialog[open]").count() && t.page.url().includes(ID.idle), "the same with the keyboard");
+    // What a name means can change, in both ways. What you read does not move.
+    const line = () => at('#log .md:has-text("A line of text.")').first().evaluate((e) => e.getBoundingClientRect().top); await at('#log .md:has-text("A line of text.")').first().evaluate((e) => { e.scrollIntoView({ block: "start" }); document.querySelector("#log")!.scrollTop += 40; }); await t.settle(300); let was = await line();
+    await give(false); t.check(!await locks.count() && !await md.locator("a > svg").count() && await md.locator("a.doclink").count() === 7 && await md.locator("a:not([href])").count() === 0 && await md.locator("[role=button]").count() === 0, "now they are links like all others"); t.check(await md.locator(".pic").count() === 6 && await md.locator(".heard").count() === 1, "with their tiles"); t.check(Math.abs(await line() - was) < 2, `nothing moves: ${was} to ${await line()}`); was = await line();
+    await md.locator('a.doclink:has-text("film")').evaluate((e) => (e as HTMLElement).click()); await t.settle(200); t.check(await at("#viewer[open]").count() === 1, "and a tap opens it"); await t.key("Escape"); await t.settle(200);
+    await give(true); t.check(await locks.count() === 5 && await locks.locator("svg").count() === 5 && await md.locator(".pic").count() === 2, "and back again"); t.check(Math.abs(await line() - was) < 2, `nothing moves: ${was} to ${await line()}`);
+  },
   /** The same pictures in the sidebar and in a panel of their own, in groups. */
   async gallery(t) {
     const { items, gallery } = data.pictures, where = t.wide ? "#review" : "#dialog", at = (s: string) => t.page.locator(`${where} ${s}`); t.fx.snapshot[ID.prs] = { items }; t.fx.galleries[ID.prs] = gallery; t.fx.results[ID.prs] = data.results;
@@ -1116,7 +1401,13 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     // Large, through one group. Then back to the same place.
     await t.click(`${where} .req .pic button >> nth=0`); await t.settle(200); await t.snap("large"); t.check((await t.page.locator("#viewer .place").innerText()) === "1 of 9", await t.page.locator("#viewer .place").innerText()); await t.key("Escape"); await t.settle(200); t.check(await at(".gallery").count() === 1, "Esc goes back to the panel");
     const fold = at(".req h4 button").nth(1), folded = await fold.getAttribute("aria-expanded"); await fold.click(); await t.settle(200); await loaded(); t.check(await fold.getAttribute("aria-expanded") !== folded, "a group folds"); await t.snap("folded");
-    await at("input[type=search]").fill("phone cart"); await t.settle(200); await loaded(); await t.snap("found"); t.check(await at(".pic").count() === 1, "it finds a picture by its name"); await at("input[type=search]").fill("zzz"); await t.settle(200); t.check((await at(".gallery").innerText()).includes("No name matches."), "nothing found");
+    await at("input[type=search]").fill("phone cart"); await t.settle(200); await loaded(); await t.snap("found"); t.check(await at(".pic").count() === 1, "it finds a picture by its name");
+    // A tap on a group counts during a search too, and only for that search.
+    const groups = () => at(".req h4 button").evaluateAll((all) => all.map((b) => b.getAttribute("aria-expanded")).join()), search = async (words: string) => { await at("input[type=search]").fill(words); await t.settle(200); };
+    await search(""); const before = await groups(); await search("phone cart"); await at(".req h4 button").click(); await t.settle(200); t.check(await groups() === "false" && !await at(".pic").count(), `a tap folds during a search: ${await groups()}`);
+    await at(".req h4 button").click(); await t.settle(200); t.check(await groups() === "true" && await at(".pic").count() === 1, `and opens again: ${await groups()}`); await at(".req h4 button").click(); await search("cart"); t.check(!(await groups()).includes("false"), `other words open them again: ${await groups()}`);
+    await at(".req h4 button").first().click(); await search(""); t.check(before.includes("false") && await groups() === before, `without words the groups are as before the search: ${before} and ${await groups()}`);
+    await at("input[type=search]").fill("zzz"); await t.settle(200); t.check((await at(".gallery").innerText()).includes("No name matches."), "nothing found");
     // From the answer: to its group.
     if (t.wide) await t.key("Escape"); else await shut(t); await t.settle(200);
     await t.page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#log .more")].find((b) => b.innerText.includes("20"))!.click()); await t.settle(300); await loaded(); await t.snap("group"); t.check(await at('[data-group="2"] .pic').count() === 20, "Show all goes to that group"); const line = await t.page.evaluate((w) => { const g = document.querySelector(`${w} [data-group="2"]`)!, p = document.querySelector(`${w} .gallery .dochead`)!.getBoundingClientRect(); const s = g.closest(".panel")!; return s.scrollHeight - s.scrollTop - s.clientHeight < 2 ? 0 : Math.round(g.getBoundingClientRect().top - p.bottom); }, where); t.check(line > -3 && line < 40, `the group is at the top, not at ${line} px`);
@@ -1429,7 +1720,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.click(`${where} .siderow.more`); t.check(await t.page.locator(`${where} [data-go="done d6"]`).count() === 1, "all finished work shows");
     await go("pictures"); await t.snap("pictures"); await back();
     await go("links"); await t.snap("links"); t.check(await t.page.locator(`${where} .links a`).first().getAttribute("rel") === "noopener noreferrer", "a link cannot reach this page"); await back();
-    await go("docs"); await t.snap("doc"); await back();
+    await go("files"); await t.snap("files"); await back();
     await go("diff"); await t.snap("changes"); await back();
     await go("pull 42"); await t.snap("pull"); await back();
     if (t.wide) {
@@ -1451,12 +1742,96 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.click("#views [data-kind=diff]"); t.check(await kind() === "diff", "Changes takes its place"); await t.click("#views [data-kind=diff]"); t.check(await kind() === "side", "and gives it back");
     await t.page.locator(box).focus(); await t.key("Escape"); await t.settle(300); t.check(!t.page.url().includes(ID.prs), "one Esc leaves the session, also with the sidebar open");
     // A session with nothing to show, and one where something comes later.
+    t.fx.files[ID.seen] = { files: [], named: {}, last: "", whole: true, open: true };
     await t.go(session(ID.pinned)); await t.settle(400); t.fx.on.set(`GET /api/sessions/${ID.seen}/changes`, { folders: [] }); await t.go(session(ID.seen)); await t.settle(400); t.check(await kind() === "", "an empty one stays closed"); await t.click("#views [data-kind=side]"); await t.snap("empty");
     await t.go(); await t.page.evaluate(() => localStorage.removeItem("panel:side")); await t.go(session(ID.seen)); await t.settle(400); t.fx.send(ID.seen, { type: "work", work: data.work }); await t.settle(200); t.check(await kind() === "", "what comes later does not open it");
     // Between: only after a press, and the list makes room.
     await size(1200); await t.go(session(ID.prs)); await t.settle(400); t.check(await kind() === "", "at 1200 px it does not open by itself"); await t.click("#views [data-kind=side]"); await t.settle(200); t.check(await wide("#review") === 320 && await wide("#side") === 0, "the list hides"); await t.snap("between");
     await t.click("#views [data-kind=side]"); await t.settle(300); t.check(await wide("#side") === 300, "the list comes back");
     await t.click("#views [data-kind=side]"); await size(1000); await t.settle(200); t.check(await kind() === "" && !await t.page.locator("#dialog[open]").count(), "on a window that gets narrow it closes");
+  },
+  /** All files that Claude named or wrote: the row in the sidebar, the panel with its groups and its search, and the way back from a file. */
+  async made(t) {
+    const home = "/home/me/dev/shop", at = (s: string) => t.page.locator(s), where = t.wide ? "#review" : "#dialog", long = `packages/${"a-folder-with-a-long-name/".repeat(6)}index.ts`;
+    /** `minutes`: since Claude last named or wrote it. */
+    const file = (path: string, group: SessionFile["group"], view: SessionFile["view"], minutes: number): SessionFile => ({ id: data.fileId(`${home}/${path}`), name: path.split("/").pop()!, path: `${home}/${path}`, size: view === "pdf" ? REPORT.length : 14_000, changed: data.NOW - minutes * 60_000, at: data.NOW - minutes * 60_000, group, view });
+    const twelve = [file("out/report.pdf", "finished", "pdf", 1), file("docs/notes.md", "document", "markdown", 2), file("src/total.ts", "other", "text", 3), file("out/orders.xlsx", "finished", "none", 4), file("docs/plan.md", "document", "markdown", 5), file("src/server.ts", "other", "text", 6), file("out/orders.csv", "finished", "table", 7), file("out/báo cáo tháng 12.txt", "document", "text", 8), file("out/slides.pptx", "finished", "none", 9), file("site/page.html", "document", "text", 10), file("out/app.zip", "finished", "none", 11), file(long, "other", "text", 12)];
+    const list = (files: SessionFile[], more: Partial<SessionFiles> = {}) => { t.fx.files[ID.idle] = { files, named: {}, last: "", whole: true, open: true, ...more }; };
+    t.fx.on.set(`GET /api/sessions/${ID.idle}/file`, (_: unknown, url: URL) => { const f = t.fx.files[ID.idle].files.find((x) => x.id === url.searchParams.get("file"))!; return { path: f.path, size: f.size, changed: f.changed, text: "const a = 1;\n", first: 1, end: null, before: 0, left: 0, line: 0 }; });
+    const details = async () => { if (t.wide ? await at('#review[data-kind="side"]').count() : false) return; if (t.phone) await menu(t, "Details"); else await t.click("#views [data-kind=side]"); await t.settle(200); };
+    const row = () => at(`${where} [data-go="files"]`), head = () => at(`${where} .panelhead h3`).textContent(), says = () => at(`${where} .panel`).innerText();
+    const visit = async (files: SessionFile[], more: Partial<SessionFiles> = {}) => { list(files, more); await t.go("#/"); await t.go(session(ID.idle)); await t.settle(400); await details(); };
+    const groups = () => at(`${where} .made h4 button`).evaluateAll((all) => all.map((b) => `${b.querySelector("b")!.textContent} ${b.querySelector("small")!.textContent} ${b.getAttribute("aria-expanded")}`).join("|"));
+    const rows = () => at(`${where} .made li b`).allInnerTexts(), search = async (words: string) => { await at(`${where} .made input[type=search]`).fill(words); await t.settle(100); };
+    const open = (name: string) => at(`${where} .made li > button`).filter({ has: at(`b:text-is("${name}")`) }).click(), back = async () => { await at(`${where} .panel button:has-text("Back")`).click(); await t.settle(200); };
+    const fits = async (what: string) => {
+      const bad = await t.page.evaluate(([s, phone]) => { const p = document.querySelector<HTMLElement>(`${s} .panel`)!; return [p.scrollWidth > p.clientWidth && "the panel is too wide", document.documentElement.scrollWidth > innerWidth && "the page is too wide",
+        ...[...document.querySelectorAll<HTMLElement>(`${s} .made :is(button, a.copy, input), ${s} [data-go="files"]`)].filter((b) => b.getClientRects().length).flatMap((b) => { const r = b.getBoundingClientRect(), n = b.ariaLabel || b.innerText; return [phone && r.height < 44 && `"${n}" is ${r.height} px high`, (r.right > innerWidth + 1 || r.left < 0) && `"${n}" is cut off`]; })].filter(Boolean); }, [where, t.phone] as const);
+      t.check(!bad.length, `${what}: ${bad.join(", ")}`);
+    };
+    // A session with nothing but files, and their list comes after all else: on a wide screen the sidebar still opens by itself.
+    t.fx.files[ID.seen] = { files: twelve, named: {}, last: "", whole: true, open: true }; t.fx.on.set(`GET /api/sessions/${ID.seen}/changes`, { folders: [] });
+    t.fx.hold = /\/files\?profile/; await t.go(session(ID.seen)); await t.settle(300); t.check(!await at('#review[data-kind="side"]').count(), "nothing to show before the list is there"); t.fx.release(); await t.settle(300);
+    if (t.size.width >= 1360) t.check(await at('#review[data-kind="side"]').count() === 1, "a session with only files opens the sidebar");
+    await visit(twelve);
+    // A slow list of files does not keep the late answer about the pull requests back.
+    const title = data.prs()[0].title; let answer = () => {}; const slow = new Promise<void>((go) => { answer = go; });
+    await t.page.route(/\/prs\?/, async (r) => { await slow; await r.continue(); }); t.fx.hold = /\/files\?profile/; await t.go("#/"); await t.go(session(ID.prs)); await t.settle(1600); await details();
+    const pulls = () => at(`${where} [data-go^="pull "]`).allInnerTexts(); t.check((await pulls()).length > 0 && !(await pulls()).join().includes(title), `the pull request is not there yet: ${await pulls()}`);
+    answer(); await t.settle(300); t.check((await pulls()).join().includes(title), `it comes while the files are still on their way: ${await pulls()}`); t.fx.release(); await t.page.unroute(/\/prs\?/); await t.settle(300);
+    await visit(twelve); t.check((await row().innerText()).trim() === "12 files", `the row: ${await row().innerText()}`); await t.snap("row"); await fits("the row");
+    await row().click(); await t.settle(200); t.check(await head() === "Files" && await at(`${where} .made input[type=search]`).getAttribute("placeholder") === "Find by name", "the panel has a field for the name");
+    t.check(await groups() === "Finished files 5 true|Documents 4 true|Code and other files 3 false", `the groups: ${await groups()}`); t.check((await says()).includes("12 files that Claude named or wrote"), "the same number as in the sidebar");
+    t.check((await rows()).join("|") === "report.pdf|orders.xlsx|orders.csv|slides.pptx|app.zip|notes.md|plan.md|báo cáo tháng 12.txt|page.html", `the newest first: ${await rows()}`); await t.snap("files"); await fits("the files");
+    // Each row has Download, with the name of its file.
+    t.check(await at(`${where} .made li`).evaluateAll((all) => all.every((li) => li.querySelector("a")?.getAttribute("aria-label") === `Download ${li.querySelector("b")!.textContent}`)), "each row has Download, and it says which file");
+    const [saved] = await Promise.all([t.page.waitForEvent("download"), at(`${where} .made a[aria-label="Download orders.xlsx"]`).click()]); t.check(saved.suggestedFilename() === "orders.xlsx" && /\/download\?profile=acme&file=[0-9a-f]{16}$/.test(t.fx.log.findLast((l) => l.includes("/download"))!), "the file is saved, asked for by its ID");
+    await at(`${where} .made h4 button:has-text("Code and other files")`).click(); await t.settle(100); t.check((await rows()).length === 12, `all twelve: ${(await rows()).length}`); await at(`${where} .made li`).last().scrollIntoViewIfNeeded(); await t.snap("code"); await fits("a path of 200 letters");
+    t.check((await at(`${where} .made li`).last().innerText()).replace(/\s/g, "").includes(`~/dev/shop/packages/${"a-folder-with-a-long-name/".repeat(6).slice(0, -1)}`), "the whole folder");
+    await at(`${where} .made h4 button:has-text("Code and other files")`).click(); await t.settle(100);
+    // The search looks at the name and the folder. What it finds in a folded group shows.
+    await search("total"); t.check(await groups() === "Code and other files 1 true" && (await rows()).join() === "total.ts", `found in the code: ${await groups()}`); await t.snap("found");
+    await search("docs"); t.check((await rows()).join("|") === "notes.md|plan.md", `by the folder: ${await rows()}`);
+    await search("zzz"); t.check((await says()).includes("No file matches.") && await groups() === "", "nothing found"); await t.snap("no-match");
+    // The search looks at what the row shows: your home folder is "~" there.
+    await search("~/dev/shop/out/orders"); t.check((await rows()).join("|") === "orders.xlsx|orders.csv", `by the folder as the row shows it: ${await rows()}`); await search("home"); t.check(!(await rows()).length, `a word that no row shows finds nothing: ${await rows()}`);
+    // A group folds also during a search, and that counts only for this search.
+    const group = async (name: string) => { await at(`${where} .made h4 button:has-text("${name}")`).click(); await t.settle(100); }, as = async (want: string, what: string) => t.check(await groups() === want, `${what}: ${await groups()}`);
+    await search(""); await group("Finished files"); await search("o"); const all = await groups(); t.check(!all.includes("false"), `a search opens every group: ${all}`);
+    await group("Documents"); t.check((await groups()).includes("Documents 4 false") && !(await rows()).includes("notes.md"), `a tap folds during a search: ${await groups()}`);
+    await search("or"); t.check(!(await groups()).includes("false"), `new words open them again: ${await groups()}`);
+    await group("Finished files"); await search(""); await as("Finished files 5 false|Documents 4 true|Code and other files 3 false", "without words the groups are as before the search");
+    await search("o"); await group("Documents"); await open("total.ts"); await t.settle(200); await back(); t.check((await groups()).includes("Documents 4 false"), `Back keeps what you folded in the search: ${await groups()}`);
+    await search(""); await as("Finished files 5 false|Documents 4 true|Code and other files 3 false", "and after it, as before"); await group("Finished files");
+    // A tap opens a file, and Back comes to the same words and groups.
+    await search("orders"); await open("orders.csv"); await t.settle(200); t.check(await head() === "orders.csv" && /\/file\?profile=acme&file=[0-9a-f]{16}$/.test(t.fx.log.findLast((l) => l.includes("/file?"))!), "it opens, by its ID"); await t.snap("opened");
+    await back(); t.check(await head() === "Files" && await at(`${where} .made input[type=search]`).inputValue() === "orders" && (await rows()).join("|") === "orders.xlsx|orders.csv", `back to the search: ${await rows()}`);
+    await shut(t);
+    // A long list: it opens fast, and Back comes to the same place, with the same open groups.
+    const many = Array.from({ length: 1000 }, (_, i) => file(`out/part-${i % 7}/file-${i}.${["csv", "md", "ts"][i % 3]}`, (["finished", "document", "other"] as const)[i % 3], i % 3 === 1 ? "markdown" : "text", i + 1));
+    await visit(many); t.check((await row().innerText()).trim() === "1000 files", `many: ${await row().innerText()}`);
+    const opened = await faster(async () => {
+      if (await at(`${where} .made`).count()) { await shut(t); await visit(many); }
+      const from = performance.now(); await row().click(); await at(`${where} .made li`).first().waitFor(); await t.page.evaluate(() => document.body.offsetHeight); return Math.round(performance.now() - from);
+    }); t.check(opened < 1000, `1,000 files open after ${opened} ms`);
+    await at(`${where} .made h4 button:has-text("Code and other files")`).click(); await at(`${where} .made h4 button:has-text("Finished files")`).click(); await t.settle(200);
+    const panelTop = () => at(`${where} .panel`).evaluate((p) => Math.round(p.scrollTop)); await at(`${where} .panel`).evaluate((p) => { p.scrollTop = 9000; }); await t.settle(100); const was = await panelTop(); t.check(was === 9000, `the panel scrolls: ${was}`); await t.snap("deep");
+    await at(`${where} .made li > button`).evaluateAll((all) => (all.find((b) => b.getBoundingClientRect().top > 200) as HTMLElement).click()); await t.settle(200); t.check(await head() !== "Files", "a file is open"); await back();
+    t.check(await panelTop() === was && await groups() === "Finished files 334 false|Documents 333 true|Code and other files 333 true", `the same place and groups: ${await panelTop()}, ${await groups()}`);
+    await shut(t);
+    // One file: the row opens it at once.
+    await visit(twelve.slice(0, 1)); t.check((await row().innerText()).trim() === "1 file", "one file"); await row().click(); await t.settle(200); t.check(await head() === "report.pdf", `it opens at once: ${await head()}`); await shut(t);
+    // The disk did not answer for each path, also with one file.
+    await visit(twelve.slice(0, 1), { whole: false }); await row().click(); await t.settle(200); t.check(await head() === "Files" && (await says()).includes("The disk did not answer for some files. Try again later."), "a list that is not whole says so"); await t.snap("not-whole"); await shut(t);
+    // Also with no file at all: else nothing would say it.
+    await visit([], { whole: false }); t.check((await row().innerText()).trim() === "Files", `a list that is not whole and is empty: ${await row().innerText()}`); await row().click(); await t.settle(200);
+    t.check(await head() === "Files" && (await says()).includes("The disk did not answer for some files. Try again later.") && !(await says()).includes("There are no files."), `it says why: ${await says()}`); await t.snap("not-whole-empty"); await shut(t);
+    // At the public address: no Download, and only Markdown opens.
+    await visit(twelve, { open: false }); await row().click(); await t.settle(200); t.check(await at(`${where} .made li`).count() === 9 && !await at(`${where} .made a`).count(), "no Download"); await t.snap("public");
+    await open("report.pdf"); await t.settle(100); t.check(await at("#toast").innerText() === "Turn on Tailscale on this device to open files." && await head() === "Files", "it says why it does not open");
+    await quiet(t); await open("notes.md"); await t.settle(200); t.check(t.fx.log.at(-1)!.startsWith("GET /api/doc?"), "a Markdown file opens"); await back(); t.check(await head() === "Files", "and Back comes to the files"); await shut(t);
+    // Without files there is no row.
+    await visit([]); t.check(!await row().count(), "a session without files has no row"); await t.snap("no-files");
   },
   /** The ticket of a session: in the sidebar, whole, another one, and what shows when something is missing. */
   async ticket(t) {

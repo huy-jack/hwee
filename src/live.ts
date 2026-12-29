@@ -119,6 +119,8 @@ const BROWSER_RULE = `The user can see and use the browser of your Playwright to
 const DRAW_RULE = `The page draws a fenced block marked mermaid as a picture. When you show the user a diagram in an answer or a plan (boxes with arrows, a flow, a sequence, states, or tables with their relations), write it as a mermaid block, not as text characters. This replaces every other instruction to draw ASCII diagrams, because this page shows pictures. It is not for files, commit messages, tickets or posts: those keep their own rules. Prefer a flow that goes down (flowchart TB) and short labels, because the page is narrow. Do not set colours or a theme: the page has its own. Put a label with special characters in double quotes. Keep a plain text block for a folder tree or a field-by-field list.`;
 /** The page shows these files in the answer (web/src/media.tsx). Each session has its own folder, so a second "after.png" never takes the place of another one. */
 const showRule = (id: string) => `The page shows images, videos and sound files right in your answer. When a result can be seen or heard, show the user the few files that prove it: one Markdown image for each, on its own line, as ![short caption](/full/path/file.png). Videos and sound files use the same form. Always write the full path, from the first /, never shortened. Put the most important first, and "before" directly in front of "after". Do not show what you only looked at for yourself. When you make a new file only to show it and you can choose its place, save it in ${join(FILES_DIR, "shown", id.slice(0, 8))} (make the folder first), not in the project. Else give the path where it is, and do not copy it. This is for your answers here, not for files, commit messages, pull requests, tickets or posts.`;
+/** The words make a card (web/src/cards.tsx). Without them the files of an answer still open: this only asks for a full path on a line of its own. */
+const FILE_RULE = "The user can open and download files from your answer, also on a phone. When you made a file for the user, such as a PDF, a spreadsheet or a report, name it in your last answer as a Markdown link on its own line, with the full path from the first /: `[report.pdf](</full/path/report.pdf>)`. Name only the files that the user needs. This is for your answers here, not for files, commit messages, pull requests, tickets or posts.";
 export type Catalog = { commands: SlashCommand[]; models: ModelInfo[] };
 const catalogs = new Map<string, { at: number; value: Promise<Catalog> }>();
 
@@ -275,7 +277,7 @@ export class LiveSession {
         // Echoes each message when Claude Code reads it, which is what ends its "Queued" state.
         extraArgs: { "replay-user-messages": null, ...(o.worktree ? { worktree: o.worktree } : {}) },
         permissionMode: o.mode,
-        systemPrompt: { type: "preset", preset: "claude_code", append: `${RUN_RULE}\n\n${BROWSER_RULE}\n\n${DRAW_RULE}\n\n${showRule(this.id)}` },
+        systemPrompt: { type: "preset", preset: "claude_code", append: `${RUN_RULE}\n\n${BROWSER_RULE}\n\n${DRAW_RULE}\n\n${showRule(this.id)}\n\n${FILE_RULE}` },
         tools: { type: "preset", preset: "claude_code" },
         // Without their names here, an SDK session has no task list.
         allowedTools: ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", ...(o.allow ?? [])],

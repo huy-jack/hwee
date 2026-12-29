@@ -2,8 +2,9 @@ import { createReadStream } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, resolve } from "node:path";
-import { pipeline } from "node:stream";
+import { pipeline, type Readable } from "node:stream";
 import { HOME } from "./paths.ts";
+import { closed } from "./secrets.ts";
 
 /* Sound and video files: to play on the page, and to save on the device that you look from. */
 const TYPES: Record<string, string> = {
@@ -35,9 +36,10 @@ export function spokenIn(text: string): Spoken[] {
 }
 export type Media = { path: string; real: string; type: string; size: number; changed: number };
 /** Like findImage: the real file must be sound or video too, not only the link to it. There is no largest size, because the file is never read as a whole. */
-export async function findMedia(cwd: string, path: string): Promise<Media | "missing" | "not-media"> {
+export async function findMedia(cwd: string, path: string): Promise<Media | "keys" | "missing" | "not-media"> {
   const full = resolve(HOME, cwd, path.replace(/^~(?=\/)/, HOME));
   const real = await realpath(full).catch(() => null);
+  if (closed(full, real)) return "keys";
   const info = real && (await stat(real));
   if (!real || !info || !info.isFile()) return "missing";
   const type = typeOf(real);
@@ -52,16 +54,20 @@ export function rangeOf(header: string | undefined, size: number): { from: numbe
   const from = a ? Number(a) : Math.max(0, size - Number(b)), to = a && b ? Math.min(Number(b), size - 1) : size - 1;
   return from > to ? "none" : { from, to };
 }
-/** In parts: Safari plays nothing without them, and no browser can jump to another moment. `save`: the browser keeps it as a file. */
-export function sendMedia(req: IncomingMessage, res: ServerResponse, { path, real, type, size, changed }: Media, save = false): void {
+/** In parts: Safari plays nothing without them, and no browser can jump to another moment. `from` gives the bytes, all of them without a part. `save`: the browser keeps it as a file. */
+export function sendParts(req: IncomingMessage, res: ServerResponse, { type, size, changed, name }: { type: string; size: number; changed: number; name: string }, from: (part?: { start: number; end: number }) => Readable, save: boolean): void {
   const tag = `"${size}-${Math.round(changed)}"`, since = req.headers["if-range"];
   const part = since && since !== tag ? null : rangeOf(req.headers.range, size); // the file changed since the first part: all of it again
   res.setHeader("accept-ranges", "bytes"); res.setHeader("etag", tag);
   if (part === "none") return void res.writeHead(416, { "content-range": `bytes */${size}` }).end();
-  if (save) res.setHeader("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(basename(path)).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`);
+  if (save) res.setHeader("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`);
   if (part) res.setHeader("content-range", `bytes ${part.from}-${part.to}/${size}`);
-  res.writeHead(part ? 206 : 200, { "content-type": type, "content-length": part ? part.to - part.from + 1 : size, "cache-control": "private, max-age=600" });
+  if (!res.hasHeader("cache-control")) res.setHeader("cache-control", "private, max-age=600");
+  res.writeHead(part ? 206 : 200, { "content-type": type, "content-length": part ? part.to - part.from + 1 : size });
   if (!size) return void res.end();
   // A browser often breaks off, for example at a jump. Then the file is closed too.
-  pipeline(createReadStream(real, part ? { start: part.from, end: part.to } : { end: size - 1 }), res, () => {});
+  pipeline(from(part ? { start: part.from, end: part.to } : undefined), res, () => {});
+}
+export function sendMedia(req: IncomingMessage, res: ServerResponse, { path, real, type, size, changed }: Media, save = false): void {
+  sendParts(req, res, { type, size, changed, name: basename(path) }, (part) => createReadStream(real, part ?? { end: size - 1 }), save);
 }

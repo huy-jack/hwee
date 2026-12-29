@@ -4,7 +4,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join } from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
-const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml; charset=utf-8", ".webmanifest": "application/manifest+json; charset=utf-8", ".png": "image/png", ".woff2": "font/woff2" };
+const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml; charset=utf-8", ".webmanifest": "application/manifest+json; charset=utf-8", ".png": "image/png", ".woff2": "font/woff2",
+  ".bcmap": "application/octet-stream", ".pfb": "application/octet-stream", ".ttf": "application/octet-stream" /* PDF.js reads these three as bytes */ };
 type File = { type: string; tag: string; cache: string; body: Buffer; /** Only for text. */ br?: Buffer; gzip?: Buffer };
 export type Files = Map<string, File>;
 
@@ -18,7 +19,7 @@ export function readPage(root: string): Files {
     const file = join(entry.parentPath, entry.name), path = file.slice(dir.length), body = readFileSync(file);
     files.set(path === "/index.html" ? "/" : path, {
       type, body, tag: `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 22)}"`,
-      cache: /^\/(assets|fonts)\//.test(path) ? "public, max-age=31536000, immutable" : "no-cache", // a new version of those gets a new name
+      cache: /^\/(assets|fonts|pdf)\//.test(path) ? "public, max-age=31536000, immutable" : "no-cache", // a new version of those gets a new name
       ...(type.includes("charset") && { br: brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 10, [constants.BROTLI_PARAM_SIZE_HINT]: body.length } }), gzip: gzipSync(body, { level: 9 }) }),
     });
   }

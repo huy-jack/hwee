@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { createReadStream, existsSync } from "node:fs";
+import { constants, createReadStream, existsSync, type Stats } from "node:fs";
 import { createHash } from "node:crypto";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { lstat, open, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -9,6 +9,7 @@ import { Keep } from "./keep.ts";
 import { viewedIn } from "./marks.ts";
 import { addressOf, nameOf, prLink, type PrLink } from "./prlinks.ts";
 import { gitTop, HOME } from "./profile.ts";
+import { isSecret } from "./secrets.ts";
 
 const run = promisify(execFile);
 
@@ -82,8 +83,6 @@ export const git = async (cwd: string, args: string[], ok: number[] = []): Promi
   } catch (e: any) { if (ok.includes(e.code)) return e.stdout; throw e; }
 };
 const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
-/** Files that hold keys by their name. Their text never goes to the page. */
-export const isSecret = (path: string) => /(^|\/)(\.env(\.(?!example$|sample$|template$)[^/]*)?|id_(rsa|ed25519|ecdsa)|[^/]*\.(pem|key|p12|pfx|keystore))$/i.test(path);
 
 export function parseChanges(numstat: string, names: string): Change[] {
   const counts = new Map<string, [string, string]>(), n = numstat.split("\0");
@@ -111,11 +110,34 @@ async function baseOf(cwd: string): Promise<{ ref: string; sha: string }> {
   const sha = ref ? (await git(cwd, ["merge-base", ref, "HEAD"]).catch(() => "")).trim() : "";
   return sha ? { ref: ref!, sha } : { ref: "", sha: "HEAD" };
 }
+/** For Git a file behind a linked folder is gone, and only the link itself is there. */
+async function noLinkAbove(cwd: string, path: string): Promise<boolean> {
+  for (let at = dirname(path); at !== "."; at = dirname(at)) if (!(await lstat(join(cwd, at)).catch(() => null))?.isDirectory()) return false;
+  return true;
+}
+/** A file or a link of the repo, as it is on the disk. Never what a link leads to: that can be a file with keys. */
+async function lookAt(cwd: string, path: string): Promise<Stats | null> {
+  const info = await lstat(join(cwd, path)).catch(() => null);
+  return info && (info.isFile() || info.isSymbolicLink()) && await noLinkAbove(cwd, path) ? info : null;
+}
+/** The content as Git keeps it: of a link its address. Null when it cannot be read, or is not what `lookAt` saw any more. */
+async function contentOf(cwd: string, path: string, info: Stats): Promise<Buffer | null> {
+  const full = join(cwd, path);
+  if (info.isSymbolicLink()) return readlink(full, { encoding: "buffer" }).catch(() => null);
+  const handle = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
+  try {
+    // A folder above it can be a link since the look, also only for the moment of the opening. Then the name leads to another file than the handle.
+    const mine = await handle?.stat({ bigint: true });
+    if (!mine?.isFile() || !await noLinkAbove(cwd, path)) return null;
+    const there = await lstat(full, { bigint: true });
+    return there.dev === mine.dev && there.ino === mine.ino ? await handle!.readFile() : null;
+  } catch { return null; } finally { await handle?.close().catch(() => {}); }
+}
 async function untracked(cwd: string): Promise<Change[]> {
   const names = (await git(cwd, ["ls-files", "-o", "--exclude-standard", "-z"])).split("\0").filter(Boolean);
   return Promise.all(names.map(async (path, i): Promise<Change> => {
-    const info = i < MAX_FILES ? await stat(join(cwd, path)).catch(() => null) : null, hidden = isSecret(path);
-    const data = info?.isFile() && !hidden && info.size < 1_000_000 ? await readFile(join(cwd, path)) : null;
+    const info = i < MAX_FILES ? await lookAt(cwd, path) : null, hidden = isSecret(path);
+    const data = info && !hidden && info.size < 1_000_000 ? await contentOf(cwd, path, info) : null;
     const binary = Boolean(data?.subarray(0, 8000).includes(0));
     return { path, kind: "untracked", plus: data && !binary && data.length ? data.toString("latin1").split("\n").length - (data.at(-1) === 10 ? 1 : 0) : 0, minus: 0, binary, hidden };
   }));
@@ -123,13 +145,15 @@ async function untracked(cwd: string): Promise<Change[]> {
 const stamps = new Map<string, { at: string; stamp: string }>();
 /** Another text gives another stamp. A file that was only saved again keeps it. */
 async function stampOf(folder: string, c: Change): Promise<string> {
-  const path = join(folder, c.path), info = await stat(path).catch(() => null);
-  if (!info?.isFile()) return "gone";
+  const path = join(folder, c.path), info = await lookAt(folder, c.path);
+  if (!info) return "gone";
   const at = `${info.size}-${Math.round(info.mtimeMs)}`;
   if (c.hidden || info.size > 5_000_000) return at; // nothing about the text of a file with keys leaves this computer
   let hit = stamps.get(path);
   if (hit?.at !== at) {
-    stamps.set(path, (hit = { at, stamp: createHash("sha1").update(await readFile(path)).digest("hex") }));
+    const data = await contentOf(folder, c.path, info);
+    if (!data) return "gone";
+    stamps.set(path, (hit = { at, stamp: createHash("sha1").update(data).digest("hex") }));
     if (stamps.size > 5_000) stamps.delete(stamps.keys().next().value!);
   }
   return hit.stamp;

@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { call, message } from "./api.ts";
+import { asButton, KEYS_SAY } from "./cards.tsx";
 import { day, FileTools } from "./clean.tsx";
 import { galleryPanel } from "./gallery.tsx";
 import { Icon } from "./icons.tsx";
 import { keepLine, keepStill, leaveReview } from "./layout.tsx";
 import { ago, changedAgo, dialog, fileName, joined, plural, sizeText } from "./lib.ts";
 import { MEDIA, type SetSpot } from "./markdown.tsx";
-import { get, useView, type View } from "./state.ts";
+import { get, toast, useView, type View } from "./state.ts";
 import type { Gallery, Piece } from "./types.ts";
 import { closeDialog, CopyButton, ErrorLine, panel, Soft } from "./ui.tsx";
 import { openViewer, type Frame } from "./viewer.tsx";
@@ -18,7 +19,7 @@ import { openViewer, type Frame } from "./viewer.tsx";
 const fileSrc = (p: { path: string; kind: Piece["kind"] }, changed: number) => `/api/${p.kind === "image" ? "image" : "media"}?path=${encodeURIComponent(p.path)}&v=${Math.round(changed)}`;
 const shotSrc = (v: View, key: string) => `/api/sessions/${v.id}/shot?profile=${v.session!.profile}&key=${key}`;
 const srcOf = (v: View, p: Piece) => (p.show === "copy" ? shotSrc(v, p.copy) : fileSrc(p, p.file?.changed ?? 0));
-export const isThere = (p: Piece) => p.show !== "none";
+export const isThere = (p: Piece) => p.show === "file" || p.show === "copy";
 export const marksOf = (p: Piece) => [p.older ? "Older version" : p.later ? "Changed later" : p.show === "copy" && p.path ? "Saved copy" : ""].filter(Boolean);
 /** Its place in the conversation, when that is on the page. */
 function answerOf(id: string) {
@@ -37,7 +38,7 @@ export function openPieces(of: Piece[], one: Piece) { const all = of.filter(isTh
 
 /* ---------- a file from another place: a step of Claude, a Markdown file ---------- */
 type Info = { path: string; size: number; changed: number; names?: string[] };
-const missing = (path: string, why: ReactNode, more?: ReactNode) => void panel(fileName(path), <>{why}<p className="fullpath"><code>{path}</code><CopyButton text={() => path} label="Copy path" /></p>{more}</>, { kind: "page" });
+export const missing = (path: string, why: ReactNode, more?: ReactNode) => void panel(fileName(path), <>{why}<p className="fullpath"><code>{path}</code><CopyButton text={() => path} label="Copy path" /></p>{more}</>, { kind: "page" });
 /** An image goes with the others in its folder. */
 export async function openMedia(path: string, base: string) {
   const kind = MEDIA.test(path) ? "video" as const : "image" as const;
@@ -47,8 +48,8 @@ export async function openMedia(path: string, base: string) {
   const folder = i.path.slice(0, -fileName(i.path).length), names = i.names ?? [fileName(i.path)], fresh = Date.now();
   openViewer(names.map((name) => { const own = folder + name === i.path, p = { path: folder + name, kind }; return { key: p.path, kind, name, path: p.path, src: fileSrc(p, own ? i.changed : fresh), width: 0, height: 0, about: own ? joined(sizeText(i.size), changedAgo(i.changed)) : "" }; }), Math.max(0, names.indexOf(fileName(i.path))));
 }
-function choose(as: string, choices: string[]) {
-  panel(as, <><Soft>{`${choices.length} files in this conversation have this name.`}</Soft><div className="choices fullnames">{choices.map((path) => <button key={path} type="button" onClick={() => void openMedia(path, "/")}><Icon name="image" /><b>{path}</b></button>)}</div></>, { kind: "page" });
+export function choose(as: string, choices: string[], open: (path: string) => void = (path) => void openMedia(path, "/"), sign = "image") {
+  panel(as, <><Soft>{`${choices.length} files in this conversation have this name.`}</Soft><div className="choices fullnames">{choices.map((path) => <button key={path} type="button" onClick={() => open(path)}><Icon name={sign} /><b>{path}</b></button>)}</div></>, { kind: "page" });
 }
 const notFound = (p: Piece) => (p.deleted ? missing(p.path, <Soft>{`You deleted this file here. It can come back until ${day(p.deleted.until)}.`}</Soft>, <p className="does"><FileTools p={p} done={leave} /></p>) : missing(p.path, <ErrorLine>File not found. It was deleted or moved, or its full path was never written.</ErrorLine>));
 const leave = () => { if (dialog().open) closeDialog(); else leaveReview(); };
@@ -87,7 +88,8 @@ function Paths({ of }: { of: Piece[] }) {
   return <div className="paths">{files.length === 1 ? <Path text={files[0].path} /> : [...folders].map(([folder, all]) => <Path key={folder} text={folder} note={folders.size > 1 || all.length !== of.length ? plural(all.length, "file") : ""} />)}</div>;
 }
 /** A line can end after each part of the path. */
-const Path = ({ text, note }: { text: string; note?: string }) => <p className="fullpath"><code>{text.split(/(?<=\/)/).map((part, i) => <span key={i}>{part}<wbr /></span>)}</code>{note && <small>{note}</small>}<CopyButton text={() => text} /></p>;
+export const Parts = ({ text }: { text: string }) => <code>{text.split(/(?<=\/)/).map((part, i) => <span key={i}>{part}<wbr /></span>)}</code>;
+export const Path = ({ text, note }: { text: string; note?: string }) => <p className="fullpath"><Parts text={text} />{note && <small>{note}</small>}<CopyButton text={() => text} /></p>;
 
 /* ---------- in the answer ---------- */
 const FIRST = 6, MANY = 12;
@@ -101,15 +103,15 @@ function Set({ of, group, every }: { of: Piece[]; group: number; /** All of this
     <Paths of={there} />
   </div>;
 }
-type Drawn = { pieces: Piece[]; group: number }[];
+type Drawn = { pieces: Piece[]; group: number; /** Names of files that can hold keys: a lock and no tile. */ keys: string[] }[];
 /** What shows below each part of a text. The server says which file a name means, and if the text is an answer. */
 function drawnOf(g: Gallery | null | undefined, uuid: string | undefined, spots: SetSpot[]): Drawn {
   const named = (uuid && g?.named[uuid]) || [], used = new Map<string, true>();
   const find = (as: string) => { const n = named.find((x) => x.as === as), piece = n && g!.groups.find((x) => x.id === n.group)?.pieces.find((p) => p.id === n.id); return n && piece ? { n, piece } : null; };
-  const once = (list: SetSpot["names"], take: (x: SetSpot["names"][number]) => boolean) => list.filter(take).flatMap(({ as }) => { const f = find(as); if (!f || !f.n.set || used.has(f.piece.id)) return []; used.set(f.piece.id, true); return [f]; });
+  const once = (list: SetSpot["names"], take: (x: SetSpot["names"][number]) => boolean) => list.filter(take).flatMap(({ as }) => { const f = find(as); if (!f || !f.n.set || f.piece.show === "keys" || used.has(f.piece.id)) return []; used.set(f.piece.id, true); return [f]; });
   // An image that Claude wrote to show has the first right to its place.
   const marked = spots.map((s) => once(s.names, (x) => x.shown)), plain = spots.map((s) => once(s.names, (x) => !x.shown).filter((f) => isThere(f.piece) || f.piece.choices.length));
-  return spots.map((s, i) => { const order = s.names.map((x) => x.as), all = [...marked[i], ...plain[i]].sort((a, b) => order.indexOf(a.n.as) - order.indexOf(b.n.as)); return { pieces: all.map((f) => f.piece), group: all[0]?.n.group ?? 0 }; });
+  return spots.map((s, i) => { const order = s.names.map((x) => x.as), all = [...marked[i], ...plain[i]].sort((a, b) => order.indexOf(a.n.as) - order.indexOf(b.n.as)); return { pieces: all.map((f) => f.piece), group: all[0]?.n.group ?? 0, keys: order.filter((as) => find(as)?.piece.show === "keys") }; });
 }
 export function Sets({ spots, uuid }: { spots: SetSpot[]; uuid?: string }) {
   const gallery = useView((v) => v.gallery), next = drawnOf(gallery, uuid, spots), [drawn, setDrawn] = useState(next), key = JSON.stringify(next), was = useRef(key), every = drawn.flatMap((d) => d.pieces);
@@ -126,13 +128,14 @@ export function Sets({ spots, uuid }: { spots: SetSpot[]; uuid?: string }) {
       for (const { as, link, shown } of s.names) {
         const n = named.find((x) => x.as === as), p = n && gallery!.groups.find((g) => g.id === n.group)?.pieces.find((x) => x.id === n.id);
         if (!p) continue;
-        link.title = p.path; link.classList.toggle("gone", !isThere(p) && !p.choices.length);
-        link.onclick = (e) => { e.preventDefault(); if (isThere(p)) openPieces(has(every, p) ? every : [p], p); else if (p.choices.length) choose(as, p.choices); else notFound(p); };
+        const shut = drawn[i].keys.includes(as), go = (e: Event) => { e.preventDefault(); if (p.show === "keys") toast(KEYS_SAY); else if (isThere(p)) openPieces(has(every, p) ? every : [p], p); else if (p.choices.length) choose(as, p.choices); else notFound(p); };
+        link.title = shut ? KEYS_SAY : p.path; link.onclick = go; link.classList.toggle("withkeys", shut); link.classList.toggle("doclink", !shut); link.classList.toggle("gone", !shut && !isThere(p) && !p.choices.length);
+        if (shut) { link.removeAttribute("href"); asButton(link, go); } else if (!link.hasAttribute("href")) { link.href = "#"; link.onkeydown = null; for (const x of ["role", "tabindex"]) link.removeAttribute(x); }
         link.hidden = shown && s.alone.some((x) => x.contains(link)) && drawn.some((d) => has(d.pieces, p)); // inside a sentence it stays, or the sentence has a hole
       }
       s.spot.hidden = !drawn[i].pieces.length;
-      for (const alone of s.alone) alone.hidden = [...alone.querySelectorAll<HTMLElement>("a.doclink")].every((a) => a.hidden);
+      for (const alone of s.alone) alone.hidden = [...alone.querySelectorAll<HTMLElement>("a.doclink, a.withkeys")].every((a) => a.hidden);
     });
   }, [drawn, gallery]);
-  return drawn.map((d, i) => d.pieces.length > 0 && createPortal(<Set of={d.pieces} group={d.group} every={every} />, spots[i].spot, String(i)));
+  return <>{drawn.map((d, i) => d.pieces.length > 0 && createPortal(<Set of={d.pieces} group={d.group} every={every} />, spots[i].spot, String(i)))}{drawn.flatMap((d, i) => spots[i].names.map(({ as, link }, n) => d.keys.includes(as) && createPortal(<Icon name="lock" />, link, `lock ${i} ${n}`)))}</>;
 }

@@ -62,7 +62,8 @@ const titleOf = (text: string) => text.replace(/@"[^"]*"/g, "").replace(/^\[imag
 
 export function see(seen: Seen, line: any, ref: Ref): void {
   if (!line || line.isSidechain) return;
-  const at = Date.parse(line.timestamp) || 0, content = line.message?.content, cwd = String(line.cwd ?? HOME);
+  if (typeof line.timestamp !== "string") line = { ...line, timestamp: "" }; // `toItems` reads it too
+  const at = Date.parse(line.timestamp) || 0, content = line.message?.content, cwd = typeof line.cwd === "string" ? line.cwd : HOME;
   seen.start ||= at;
   if (line.type === "assistant" && Array.isArray(content)) {
     const names: Spoken[] = [];

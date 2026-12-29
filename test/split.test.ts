@@ -15,7 +15,7 @@ const names = (entry: string) => [...loads(join(ROOT, entry)).keys()].map((f) =>
 
 test("the page service never loads the sessions, and the session service never loads your marks or settings", () => {
   assert.ok(!names("server.ts").some((f) => f === "src/live.ts" || f === "host.ts" || f === "src/reopen.ts" || f === "terminals.ts" || f === "src/terminals.ts"));
-  assert.ok(!names("host.ts").some((f) => /marks|settings|push|prompts|login|link|terminals/.test(f)));
+  assert.ok(!names("host.ts").some((f) => /marks|settings|push|prompts|login|link|terminals|src\/(files|filetext|named|secrets)/.test(f)));
   assert.ok(!names("terminals.ts").some((f) => /marks|settings|push|prompts|login|link|host|live|server/.test(f)));
 });
 

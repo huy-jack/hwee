@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { execFileSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { findMedia, sendMedia } from "./src/media.ts";
+import { KEYS_SAY } from "./src/secrets.ts";
 import { showScreen, touchScreen, withBrowsers } from "./src/browser.ts";
 import { clearLogins, closeBrowser, closeQuiet, sweepUnused } from "./src/tidy.ts";
 import { endHelpers } from "./src/connect.ts";
@@ -11,6 +12,8 @@ import { earlier, promptAt } from "./src/earlier.ts";
 import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
 import { allMedia, cleanAll, othersThan } from "./src/allmedia.ts";
 import { clean, locksIn } from "./src/clean.ts";
+import { filesOf, openFileOf, sendDownload, type Opened } from "./src/files.ts";
+import { textOf } from "./src/filetext.ts";
 import { galleryOf } from "./src/gallery.ts";
 import { emptyTrash, restore, sweepTrash, trashed } from "./src/trash.ts";
 import { lookFolder } from "./src/folders.ts";
@@ -115,7 +118,7 @@ function tryAddress(address: string): { ok: boolean | null; at: number } {
 }
 /** Everything for Settings, Phone and devices, and for the steps to add one. */
 async function phoneState(me: Login, open: boolean) {
-  const now = await askTailscale(PORT), { command: _, config: __, ...tailscale } = now, hears = hearing(), all = logins(), keys = passkeys(), link = shownLink("page"), came = lastCame(), its = came ? all.filter((l) => l.key === came.key) : [];
+  const now = await askTailscale(PORT), { command: _, config: __, sure: ___, ...tailscale } = now, hears = hearing(), all = logins(), keys = passkeys(), link = shownLink("page"), came = lastCame(), its = came ? all.filter((l) => l.key === came.key) : [];
   return {
     // The app of Windows has names that a Linux in WSL does not know, so a try from here says nothing.
     tailscale: { ...tailscale, soon: now.ends !== null && now.ends - Date.now() < ENDS_SOON }, tried: now.app === "windows" || now.state !== "on" ? { ok: null, at: 0 } : tryAddress(now.address), open, now: Date.now(), keys: keys.length, newer: newerVersion(),
@@ -135,10 +138,12 @@ function checkPassword(req: IncomingMessage, value: unknown): void {
 /**
  * A Funnel that sends plain TCP on hides who comes: a stranger looks like you at home. Until it is off, nothing works
  * that the internet must not do. Asked only for those few requests, because Tailscale needs a moment to answer.
+ * One that does not answer closes nothing. The result says if it really answered: only then may somebody remember it.
  */
-async function refuseHidden(what: string): Promise<void> {
+async function refuseHidden(what: string): Promise<boolean> {
   const t = await askTailscale(PORT, { wait: 3_000 });
   if (t.way === "raw") throw new HttpError(403, `Tailscale Funnel sends this port on as plain TCP, so Hwee cannot see who comes from the internet. Until that Funnel is off, nobody can ${what}. On the computer, run: ${t.app === "linux" ? "sudo " : ""}tailscale funnel reset`);
+  return t.sure;
 }
 /** Before a login, a request has this long to arrive as a whole. A sender who holds a line open and sends nothing must not keep it. */
 const SOON = 10_000;
@@ -252,6 +257,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
   }
   if (req.method === "GET" && url.pathname === "/api/doc") {
     const doc = await readDoc(url.searchParams.get("cwd") ?? "", url.searchParams.get("path") ?? "");
+    if (doc === "keys") throw new HttpError(403, KEYS_SAY);
     if (doc === "missing") throw new HttpError(404, "This file does not exist, or it was moved.");
     if (doc === "not-markdown") throw new HttpError(400, "Only Markdown files can be shown here.");
     if (doc === "too-large") throw new HttpError(413, `The file is larger than ${MAX_DOC / 1_000_000} MB.`);
@@ -259,6 +265,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
   }
   if (req.method === "GET" && (url.pathname === "/api/image" || url.pathname === "/api/image/info")) {
     const image = await findImage(url.searchParams.get("cwd") ?? "", url.searchParams.get("path") ?? "");
+    if (image === "keys") throw new HttpError(403, KEYS_SAY);
     if (image === "missing") throw new HttpError(404, "This file does not exist, or it was moved.");
     if (image === "not-image") throw new HttpError(400, "Only PNG, JPEG, GIF and WebP images can be shown here.");
     if (image === "too-large") throw new HttpError(413, `The image is larger than ${MAX_IMAGE / 1_000_000} MB.`);
@@ -269,6 +276,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
   }
   if (req.method === "GET" && (url.pathname === "/api/media" || url.pathname === "/api/media/info")) {
     const media = await findMedia(url.searchParams.get("cwd") ?? "", url.searchParams.get("path") ?? "");
+    if (media === "keys") throw new HttpError(403, KEYS_SAY);
     if (media === "missing") throw new HttpError(404, "This file does not exist, or it was moved.");
     if (media === "not-media") throw new HttpError(400, "Only sound and video files can be played here.");
     if (url.pathname === "/api/media") return sendMedia(req, res, media, url.searchParams.has("save"));
@@ -314,6 +322,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       keepPage(res);
       return showScreen(res, id, name);
     }
+    if (what === "download" || what === "file") await admitFile(req);
     const profile = parseProfile(url.searchParams.get("profile"));
     const path = await findTranscript(profile, id);
     if (what === "targets") {
@@ -348,6 +357,19 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     if (what === "results") return json(res, 200, path ? await readResults(path) : { done: [], links: [], files: [], shots: [], media: [] });
     if (what === "locks") return json(res, 200, { locks: path ? await locksIn(path, await othersThan(id)) : {} });
     if (what === "gallery") return json(res, 200, path ? await galleryOf(path) : { groups: [], named: {} });
+    if (what === "files") return json(res, 200, { ...(path ? await filesOf(path) : { files: [], named: {}, last: "", whole: true }), open: !isPublic(req.headers) });
+    if (what === "download") {
+      const file = await openAsked(path, url.searchParams.get("file"), res), version = url.searchParams.get("v");
+      // Who reads it in parts says which version, and never gets parts of two.
+      if (version !== null && Number(version) !== file.changed) { await file.handle.close(); throw new HttpError(409, "This file changed. Open it again."); }
+      return sendDownload(req, res, file);
+    }
+    if (what === "file") {
+      const file = await openAsked(path, url.searchParams.get("file"), res), line = url.searchParams.get("line") ?? "";
+      try { return json(res, 200, await textOf(file, /^[1-9]\d{0,8}$/.test(line) ? Number(line) : 0)); }
+      catch (e) { throw typeof (e as NodeJS.ErrnoException).errno === "number" ? new HttpError(503, DISK_SAYS_NOTHING) : e; } // only the system gives a number: a mistake here stays one
+      finally { await file.handle.close().catch(() => {}); }
+    }
     if (what === "shot") {
       const shot = path ? await readShot(path, url.searchParams.get("key") ?? "") : null;
       if (!shot) throw new HttpError(404, "This picture is not in the conversation any more.");
@@ -558,6 +580,25 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
 async function admitTerminal(req: IncomingMessage): Promise<void> {
   if (isPublic(req.headers)) throw new HttpError(403, "This is the public address. Turn on Tailscale on this device to use a terminal.");
   await refuseHidden("use a terminal");
+}
+/** The same for a file of a session: the list of names that can hold keys is never complete. A good answer of Tailscale counts for 30 seconds, because a PDF is asked for in many parts. No answer counts only for the one request. */
+let clear = -Infinity;
+async function admitFile(req: IncomingMessage): Promise<void> {
+  if (isPublic(req.headers)) throw new HttpError(403, "This is the public address. Turn on Tailscale on this device to open files.");
+  const now = performance.now();
+  if (now - clear < 30_000) return;
+  if (await refuseHidden("open files")) clear = now;
+}
+const DISK_SAYS_NOTHING = "The disk does not answer. Try again.";
+/** The content of a file of a session, or why not. Who gets it closes the handle. */
+async function openAsked(transcript: string | null, id: string | null, res: ServerResponse): Promise<Opened> {
+  const left = new AbortController(); if (res.destroyed) left.abort(); else res.once("close", () => left.abort()); // it can be gone already: to ask Tailscale takes a while, and "close" comes only once
+  const file = transcript ? await openFileOf(transcript, id ?? "", left.signal) : "missing";
+  if (file === "keys") throw new HttpError(403, KEYS_SAY);
+  if (file === "type") throw new HttpError(403, "This name leads to a file of another type.");
+  if (file === "busy") throw new HttpError(503, DISK_SAYS_NOTHING);
+  if (file === "missing") throw new HttpError(404, "This file is not there any more, or Claude did not name it in this session.");
+  return file;
 }
 const isOwn = (origin: string, host?: string) => URL.canParse(origin) && new URL(origin).host === host;
 const server = createServer({ connectionsCheckingInterval: 5_000 }, async (req, res) => {

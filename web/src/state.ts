@@ -5,7 +5,7 @@ import { fileName, store } from "./lib.ts";
 import type { Log } from "./log.ts";
 import type { Remark } from "./remarks.tsx";
 import type { Speaking } from "./speak.tsx";
-import type { Cleared, Gallery, Halted, Health, Item, Label, Meter, Moves, Pending, Platform, Pr, Profile, Results, Session, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
+import type { Cleared, Gallery, Halted, Health, Item, Label, Meter, Moves, Pending, Platform, Pr, Profile, Results, Session, SessionFiles, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
 
 /** A file you added to a message. `data` is a photo inside the message, `path` is a file that was sent before it. */
 export type Attached = { id: number; name: string; busy: boolean; photo: boolean; data?: string; thumb?: string; path?: string };
@@ -26,6 +26,7 @@ export type View = {
   /** The ticket it works on. Undefined: not asked yet. Null: the server did not say. */ ticket: TicketLook | null | undefined;
   /** What it made. Undefined: not asked yet. Null: the server did not say. */ results: Results | null | undefined;
   /** Its pictures, videos and sound. Undefined: not asked yet. Null: the server did not say. */ gallery: Gallery | null | undefined;
+  /** Its files, and which name in a text means which one. Undefined: not asked yet. Null: the server did not say. */ files: SessionFiles | null | undefined;
   /** Comments on changed lines that are not sent yet. */ remarks: Remark[];
  
   /** The message that you change now: its uuid, or empty. */ edit: string; /** The session service can do that. An older one goes on through an update. */ edits: boolean;

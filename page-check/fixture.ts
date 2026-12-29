@@ -2,15 +2,20 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtempSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
+import { sendDownload, type SessionFiles } from "../src/files.ts";
+import type { FileText } from "../src/filetext.ts";
 import type { Gallery, Piece } from "../src/gallery.ts";
 import { findMedia, sendMedia } from "../src/media.ts";
 import type { Stops } from "../src/live.ts";
 import type { Moves } from "../src/moved.ts";
 import type { TerminalInfo, ToPage } from "../src/terminals.ts";
+import type { Item } from "../src/transcript.ts";
 import * as data from "./data.ts";
+import { report } from "./pdfs.ts";
 
 import type { Link, TicketLook } from "../src/tickets.ts";
 export type Files = (path: string, req: IncomingMessage, res: ServerResponse) => boolean;
@@ -18,6 +23,14 @@ export type Files = (path: string, req: IncomingMessage, res: ServerResponse) =>
 const INVITE = "https://box.example.ts.net/#/invite/";
 const PLAYED = mkdtempSync(join(tmpdir(), "page-media-"));
 for (const [name, bytes] of Object.entries({ "voice.wav": data.WAV, "demo.webm": data.WEBM, "broken.mp4": Buffer.from("no video") })) writeFileSync(join(PLAYED, name), bytes);
+/** What is in each file of a session. */
+export const BYTES = Buffer.from("made up for a test\n"), KEPT = join(PLAYED, "file");
+writeFileSync(KEPT, BYTES);
+/** What the reader gets of a PDF. Only the reader says which version it wants. */
+export const REPORT = report(), PAGES = join(PLAYED, "report.pdf");
+writeFileSync(PAGES, REPORT);
+/** An answer that is a file to keep. The real code sends it. */
+class Sent { path: string; pages: boolean; constructor(path: string, pages: boolean) { this.path = path; this.pages = pages; } }
 type Answer = unknown | ((body: any, url: URL) => unknown);
 
 export class Fixture {
@@ -61,6 +74,8 @@ export class Fixture {
   results: Record<string, object> = {};
   /** Its pictures, videos and sound. Most have none. */
   galleries: Record<string, object> = {};
+  /** Its files. Without an entry: what the texts of its snapshot name. */
+  files: Record<string, SessionFiles> = {};
   /** What you deleted. */ batches: any[] = []; /** Why a picture stays, by its id. */ locks: Record<string, string> = {}; media: any = null; #reads = 0;
   /** The ticket of a session, the ones to choose from, and what Claude is connected to in each profile. */
   tickets: Record<string, TicketLook> = {}; named = data.named; links: Record<string, Link[]> = {};
@@ -143,7 +158,8 @@ export class Fixture {
     try {
       if (this.hold?.test(`${req.method} ${req.url}`)) { this.open--; await new Promise<void>((r) => this.#held.push(r)); this.open++; }
       const own = this.on.get(what), value = own === undefined ? this.#normal(what, url, body) : typeof own === "function" ? own(body, url) : own;
-      if (value === undefined) json(404, { error: "Not found." });
+      if (value instanceof Sent) sendDownload(req, res, { handle: await open(value.pages ? PAGES : KEPT), path: value.path, size: value.pages ? REPORT.length : BYTES.length, changed: data.NOW });
+      else if (value === undefined) json(404, { error: "Not found." });
       else if (Buffer.isBuffer(value)) res.writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=600" }).end(value);
       else if (value instanceof Int16Array) res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store", "x-sample-rate": "44100" }).end(Buffer.from(value.buffer));
       else json(200, value);
@@ -154,6 +170,14 @@ export class Fixture {
   #ticket(id: string, peek: boolean): TicketLook { const t = this.tickets[id] ?? data.ticketLook(); return peek ? { ...t, ticket: null, at: 0, problem: "", trouble: "" } : t; }
   /** The page asks for every session: the server also finds those that the list does not know yet. */
   #pulls(id: string) { const s = this.get(id); return s?.pulls?.length ? { prs: data.bitbucketPrs(), more: 0 } : s?.prs.length ? { prs: data.prs(), more: 2 } : { prs: [], more: 0 }; }
+  #filesOf(id: string): SessionFiles { return this.files[id] ?? data.filesIn((this.snapshot[id] as { items?: Item[] } | undefined)?.items ?? data.items()); }
+  /** With the words of the real server when it refuses. */
+  #fileOf(id: string, file: string | null) {
+    const { files, open } = this.#filesOf(id), f = files.find((x) => x.id === file), no = (status: number, why: string) => Object.assign(new Error(why), { status });
+    if (!open) throw no(403, "This is the public address. Turn on Tailscale on this device to open files.");
+    if (!f) throw no(404, "This file is not there any more, or Claude did not name it in this session.");
+    return f;
+  }
   #normal(what: string, url: URL, body: any): unknown {
     const q = url.searchParams, profile = q.get("profile") ?? body?.profile;
     switch (what) {
@@ -230,6 +254,9 @@ export class Fixture {
     }
     const m = what.match(/^(GET|POST) \/api\/sessions\/[^/]+\/(\w+)$/);
     if (m?.[1] === "GET" && (m[2] === "shot" || m[2] === "photo")) return m[2] === "shot" ? data.pictureOf(`${q.get("key")}-${({ "77-0": "800x600", "9006-0": "390x844" } as Record<string, string>)[q.get("key")!] ?? "1280x800"}.png`) : data.PNG;
+    if (m?.[1] === "GET" && m[2] === "files") return this.#filesOf(what.split("/")[3]);
+    if (m?.[1] === "GET" && m[2] === "download") return new Sent(this.#fileOf(what.split("/")[3], q.get("file")).path, q.has("v"));
+    if (m?.[1] === "GET" && m[2] === "file") { const { path, size, changed } = this.#fileOf(what.split("/")[3], q.get("file")); return { path, size, changed, text: BYTES.toString(), first: 1, end: null, before: 0, left: 0, line: 0 } satisfies FileText; }
     if (m?.[1] === "GET" && m[2] === "output") { const out = data.outputs[q.get("work")!]; if (!out) throw Object.assign(new Error("The output is no longer there. The computer deletes temporary files after some time."), { status: 404 }); return out; }
     if (m?.[1] === "POST" && m[2] === "clean") {
       const all = (this.galleries[what.split("/")[3]] as Gallery).groups.flatMap((g) => g.pieces), go = body.pieces.flatMap((w: any) => all.filter((p) => p.id === w.id && !this.locks[p.id])), files = go.map((p: Piece) => ({ path: p.path, ...p.file! }));

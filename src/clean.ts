@@ -3,15 +3,16 @@ import { basename, dirname, relative, resolve } from "node:path";
 import { infoOf, makeGallery, type Piece } from "./gallery.ts";
 import { DELETED_DIR, FILES_DIR, HOME } from "./paths.ts";
 import { bookOf } from "./results.ts";
+import { KEYS_SAY } from "./secrets.ts";
 import { isTold, type Seen } from "./seen.ts";
 import { trash, type File } from "./trash.ts";
 import { git } from "./work.ts";
 
 /* Which pictures, videos and sound files may be deleted here. A file that Hwee is not sure about stays. */
-export type Lock = "none" | "yours" | "before" | "git" | "unsure" | "link" | "other";
+export type Lock = "none" | "yours" | "before" | "git" | "unsure" | "link" | "other" | "keys";
 export const WHY: Record<Lock, string> = {
   none: "It is only a copy in the conversation, so it takes no space of its own.",
-  yours: "You gave or named this file.", before: "It is older than this session.", git: "It is in Git.", unsure: "Hwee could not ask Git about it.", link: "It is a link to another file.", other: "Another open session uses it.",
+  yours: "You gave or named this file.", before: "It is older than this session.", git: "It is in Git.", unsure: "Hwee could not ask Git about it.", link: "It is a link to another file.", other: "Another open session uses it.", keys: KEYS_SAY,
 };
 /** Files that are saved in Git, and those that Git could not be asked about. One call for each folder, and one for each project. */
 export async function inGit(paths: string[]): Promise<{ saved: Set<string>; unsure: Set<string>; /** In a project of Git, saved there or not. */ inside: Set<string> }> {
@@ -42,7 +43,8 @@ export async function locksOf(pieces: Piece[], mine: Pick<Seen, "start" | "given
   const out = new Map<Piece, Lock>(), left: { p: Piece; real: string }[] = [], given = await withReal(mine.given);
   await Promise.all(pieces.map(async (p) => {
     const info = p.file && await infoOf(p.path), s = info && await lstat(p.path).catch(() => null), own = await realpath(FILES_DIR).catch(() => FILES_DIR);
-    if (!info || !s) out.set(p, "none");
+    if (p.show === "keys") out.set(p, "keys");
+    else if (!info || !s) out.set(p, "none");
     else if (!s.isFile()) out.set(p, "link");
     else if (p.yours || given.has(info.real) || isTold(mine, info.real) || info.real.startsWith(`${DELETED_DIR}/`) || /^[0-9a-f]{8}\//.test(info.real.startsWith(`${own}/`) ? info.real.slice(own.length + 1) : "")) out.set(p, "yours");
     // Some disks do not know when a file was made. Then its age is not known either.

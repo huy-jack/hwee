@@ -6,10 +6,12 @@ import type { Catalog, Folder, Label, Profile, Session, Settings } from "./types
 
 /** You said no to a question, so nothing is wrong and your text stays. */
 class Kept extends Error {}
+/** A restart of Hwee takes a second. */
+const unanswered = (e: Error) => { throw e.name === "AbortError" ? e : Object.assign(new Error("Hwee does not answer. Try again in a few seconds."), { lost: true }); };
+const refused = (status: number, data: { error?: string }) => Object.assign(new Error(data.error?.replace("in the dashboard", "in Hwee") /* the session service has the old name until its next update */ || `Server error ${status}`), { status });
 /** `key`: see send.ts. */
 export async function call<T = any>(path: string, body?: object | null, signal?: AbortSignal, key?: string): Promise<T> {
-  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json", ...(key && { "idempotency-key": key }) }, body: JSON.stringify(body), signal } : { signal })
-    .catch((e) => { throw e.name === "AbortError" ? e : new Error("Hwee does not answer. Try again in a few seconds."); }); // a restart takes a second
+  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json", ...(key && { "idempotency-key": key }) }, body: JSON.stringify(body), signal } : { signal }).catch(unanswered);
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== "/api/login") { showLogin(); throw new Error("Log in first."); }
   if (data.full && body) { // the server is short of memory or disk, so it asks before it starts a session, or refuses
@@ -17,8 +19,16 @@ export async function call<T = any>(path: string, body?: object | null, signal?:
     else if (await askAnyway(data.error)) return call(`${path}?anyway=1`, body, signal, key);
     throw new Kept("Not started.");
   }
-  if (!res.ok) throw Object.assign(new Error(data.error?.replace("in the dashboard", "in Hwee") /* the session service has the old name until its next update */ || `Server error ${res.status}`), { status: res.status });
+  if (!res.ok) throw refused(res.status, data);
   return data;
+}
+/** The bytes of a file from `from` to before `to`. An error has the `status` of the answer, or `lost` when there was none. The browser keeps nothing of it. */
+export async function readPart(path: string, from: number, to: number, signal: AbortSignal): Promise<Uint8Array> {
+  const res = await fetch(path, { headers: { range: `bytes=${from}-${to - 1}` }, cache: "no-store", signal }).catch(unanswered);
+  if (res.status === 401) showLogin();
+  if (res.status !== 206) throw refused(res.status, await res.json().catch(() => ({})));
+  const bytes = new Uint8Array(await res.arrayBuffer().catch(unanswered));
+  return bytes.length === to - from ? bytes : unanswered(new Error("It ended too early."));
 }
 /** Shows an error as a notice. The button cannot be pressed again while it waits, and Enter or your voice cannot do its work a second time either. */
 export async function attempt<T>(button: { disabled: boolean } | null | undefined, fn: () => Promise<T>): Promise<T | undefined> {

@@ -4,6 +4,7 @@ import { call, message } from "./api.ts";
 import { GitDiff } from "./files.tsx";
 import { Icon } from "./icons.tsx";
 import { $, ago, joined, plural } from "./lib.ts";
+import { askPrs } from "./live.ts";
 import { Markdown } from "./markdown.tsx";
 import { go } from "./route.ts";
 import { get, isCurrent, newKey, pullsOf, setView } from "./state.ts";
@@ -38,9 +39,9 @@ function Prs() {
   const load = async (fresh: boolean) => {
     setChecking(fresh);
     try {
-      const r = await call<{ prs: Pr[]; more: number }>(`/api/sessions/${v.id}/prs?profile=${v.session!.profile}${fresh ? "&fresh=1" : ""}`);
+      const r = await askPrs(v, fresh);
       if (!isCurrent(v)) return;
-      setView({ prs: r.prs });
+      setView(r.take());
       setLoaded({ key: newKey(), more: r.more, prs: r.prs.toSorted((a, b) => Number(isLive(b)) - Number(isLive(a)) || b.number - a.number) });
     } catch (e) { setError(message(e)); }
     setChecking(false);

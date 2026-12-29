@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isFinished } from "../src/named.ts";
 import { toItems } from "../src/transcript.ts";
-import { blankOf, fenced, firstNew, handOnly, isCommand, looksLikeFile, promptParts, quoted, risksOf, ticketText } from "../web/src/text.ts";
+import { blankOf, fenced, firstNew, handOnly, isCommand, leadsAway, looksLikeFile, namesFinished, placesOf, promptParts, quoted, risksOf, ticketText } from "../web/src/text.ts";
 
 const named = (t: string, attached?: boolean) => promptParts(t, attached).filter(([, kind]) => kind).map(([text, kind, name]) => (kind === "cmd" ? `cmd ${text}` : `${kind} ${name}`));
 
@@ -75,4 +76,31 @@ test("a ticket for Claude: a quote with its address, after what you wrote, and n
   assert.equal(ticketText("", t), "Work on this Linear ticket: ENG-1, Make the total right\nhttps://linear.app/shop/issue/ENG-1\n\nThis is its text in Linear:\n\n> It is **wrong**.\n>\n> ## Steps\n>\n> **dev-two** commented on 2026-12-21:\n>\n> I see\n> it too.\n\n");
   assert.ok(ticketText("First the tests. \n", t).startsWith("First the tests.\n\nWork on this")); assert.equal(ticketText("", { ...t, text: " ", talk: [] }), "Work on this Linear ticket: ENG-1, Make the total right\nhttps://linear.app/shop/issue/ENG-1\n\n");
   const long = ticketText("", { ...t, text: "x".repeat(50_000) }); assert.ok(long.length < 20_300 && long.endsWith("> (The rest is in Linear.)\n\n"));
+});
+
+test("the names of files in a text: each has only its own words, and the longest goes first", () => {
+  const places = (text: string, ...names: string[]) => placesOf(text, names.map((words, of) => ({ words, of }))).map((p) => `${text.slice(p.from, p.to)}@${p.from}`);
+  assert.deepEqual(places("a.ts, data.ts and src/a.ts", "a.ts", "data.ts", "src/a.ts"), ["a.ts@0", "data.ts@6", "src/a.ts@18"]);
+  assert.deepEqual(places("a.ts, data.ts and src/a.ts", "a.ts"), ["a.ts@0"]);
+  assert.deepEqual(places("report.pdf is not old-report.pdf, report.pdf.bak, _report.pdf, report.pdf2 or ~/report.pdf", "report.pdf", "/report.pdf"), ["report.pdf@0"]);
+  assert.deepEqual(places("server.ts:120 and server.ts", "server.ts", "server.ts:120"), ["server.ts:120@0", "server.ts@18"]);
+  // The end of a sentence is not a part of the name. An ending is.
+  assert.deepEqual(places("I wrote a.ts. (a.ts) “a.ts”, a.ts... a.ts.old", "a.ts"), ["a.ts@8", "a.ts@15", "a.ts@22", "a.ts@29"]);
+  assert.deepEqual(places("ưa.ts và a.ts, a.tsđ", "a.ts"), ["a.ts@9"]); assert.deepEqual(places("𝒳a.ts", "a.ts"), []);
+  assert.deepEqual(places("a (1).pdf, a+b.ts, $x.ts", "a (1).pdf", "a+b.ts", "$x.ts"), ["a (1).pdf@0", "a+b.ts@11", "$x.ts@19"]);
+  assert.deepEqual(placesOf("a.ts a.ts", [{ words: "a.ts", of: 0 }], (_, from) => from > 0).map((p) => p.from), [5]);
+});
+
+test("the page and the server know the same finished files", () => {
+  const cards = "pdf doc docx xls xlsx ppt pptx odt ods odp epub csv tsv zip tar tgz gz 7z apk ipa dmg PDF".split(" "), not = "ts md txt html json png pdfs docs".split(" ");
+  for (const [all, is] of [[cards, true], [not, false]] as const) for (const x of all) assert.deepEqual([x, isFinished(`a.${x}`), namesFinished(`See out/a.${x}, it is new.`)], [x, is, is]);
+});
+
+test("a link in an answer leads away from Hwee, or it is a full address that somebody wrote", () => {
+  for (const here of ["http://127.0.0.1:5197/", "https://box.example.ts.net/"]) {
+    const { origin, host, protocol } = new URL(here), all = (list: string[]) => list.filter((to) => leadsAway(to, here));
+    assert.deepEqual(all([`${protocol}/api/sessions`, `${protocol}api/sessions`, `${protocol.toUpperCase()}/api/sessions`, `${protocol}\\api`, protocol, `//${host}/api`, "/api/sessions", "api", "\\api", "#top", "?a=b", ""]), [], here);
+    assert.deepEqual(all(["src/server.ts", "server.ts:120", "a1.ts:5", "a1.ts:5-9", "http://%zz/", "https://", "\n/api", " /api"]), [], here);
+    const away = ["https://example.com/a.ts", "HTTP://example.com:80", "//example.com/x", "mailto:me@example.com", `${origin}/#/s/acme/1`, `${origin.toUpperCase()}/x`]; assert.deepEqual(all(away), away, here);
+  }
 });

@@ -68,27 +68,28 @@ export const IN_WSL = OS === "linux" && /microsoft/i.test(release());
 const PLACES: [string, App][] = process.env.DASHBOARD_TAILSCALE ? [[process.env.DASHBOARD_TAILSCALE, (process.env.DASHBOARD_TAILSCALE_APP as App) || "linux"]]
   : OS === "darwin" ? [["tailscale", "mac"], ["/usr/local/bin/tailscale", "mac"], ["/opt/homebrew/bin/tailscale", "mac"], ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "mac"]]
   : [["tailscale", "linux"], ["/usr/bin/tailscale", "linux"], ...(IN_WSL ? [[WINDOWS, "windows"]] as [string, App][] : [])];
-type Told = { there: boolean; json: any };
-/** `there` is false only when there is no such program. */
+type Told = { there: boolean; json: any; read: boolean };
+/** `there` is false only when there is no such program. `read`: it gave a whole answer, also when that is "null" for "nothing". */
 const tell = (command: string, args: string[], wait: number) => new Promise<Told>((done) => {
   execFile(command, [...args, "--json"], { timeout: wait, maxBuffer: 20_000_000 }, (e, text) => {
     const there = !["ENOENT", "ENOTDIR", "EACCES"].includes((e as { code?: string } | null)?.code ?? "");
-    try { done({ there, json: JSON.parse(text) }); } catch { done({ there, json: null }); }
+    try { done({ there, json: JSON.parse(text), read: !e }); } catch { done({ there, json: null, read: false }); }
   });
 });
-export type Found = Look & { /** The program that answered, or "". */ command: string; config: Serve };
-const NOTHING: Omit<Found, "app"> = { state: "none", command: "", config: {}, account: "", network: "", name: "", way: "off", address: "", ends: null, peers: [] };
+export type Found = Look & { /** The program that answered, or "". */ command: string; config: Serve; /** Each program that is there answered, and said what it serves. Without this, "off" can also mean "not known". */ sure: boolean };
+const NOTHING: Omit<Found, "app"> = { state: "none", command: "", config: {}, account: "", network: "", name: "", way: "off", address: "", ends: null, peers: [], sure: true };
 async function read(port: number, wait: number): Promise<Found> {
-  let first: Found | null = null;
+  let first: Found | null = null, sure = true;
   for (const [command, app] of PLACES) {
     const status = await tell(command, ["status"], wait);
     if (!status.there) continue;
-    const config: Serve = (status.json && (await tell(command, ["serve", "status"], wait)).json) || {};
-    const found: Found = status.json ? { ...lookOf(app, status.json, config, port), command, config } : { ...NOTHING, app, state: "silent", command };
+    const serve = status.json ? await tell(command, ["serve", "status"], wait) : null, config: Serve = serve?.json || {}, look = status.json ? lookOf(app, status.json, config, port) : { ...NOTHING, app, state: "silent" as const };
+    sure &&= serve?.read === true && look.state !== "silent";
+    const found: Found = { ...look, command, config, sure };
     if (found.state === "on") return found;
     first ??= found;
   }
-  return first ?? { ...NOTHING, app: OS === "darwin" ? "mac" : IN_WSL ? "windows" : "linux" };
+  return first ? { ...first, sure } : { ...NOTHING, app: OS === "darwin" ? "mac" : IN_WSL ? "windows" : "linux" };
 }
 let last: { port: number; at: number; look: Promise<Found> } | null = null;
 /** A page that waits asks every few seconds, and the app of Windows needs almost a second for an answer. So several questions share one. */
