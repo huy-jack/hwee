@@ -1,6 +1,7 @@
 import { browserSupportsWebAuthn, startRegistration } from "@simplewebauthn/browser";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { attempt, call, copyText, message } from "./api.ts";
+import { isNew } from "./first.tsx";
 import { Icon } from "./icons.tsx";
 import { Code } from "./invite.tsx";
 import { ago, plural, store } from "./lib.ts";
@@ -153,7 +154,7 @@ export function PhoneSettings() {
 /* ---------- once, above the list on a computer ---------- */
 const SHOWN = "phoneoffer";
 export function PhoneOffer() {
-  const [shown, setShown] = useState(false), login = useApp((s) => s.login), other = useApp((s) => s.offer), loaded = useApp((s) => s.listLoaded), wide = useMedia("(min-width: 801px)");
+  const [shown, setShown] = useState(false), login = useApp((s) => s.login), other = useApp((s) => s.offer || isNew(s)), loaded = useApp((s) => s.listLoaded), wide = useMedia("(min-width: 801px)");
   // An https address means that it is done already.
   useEffect(() => {
     if (login || !loaded || !wide || location.protocol === "https:" || store.get(SHOWN, "") === "no") return;

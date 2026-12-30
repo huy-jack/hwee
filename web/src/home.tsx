@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { attempt, call, outgoing, refreshList } from "./api.ts";
 import { boxes } from "./boxes.ts";
 import { EffortPick, MessageBox, ModelPick, ModePick, useModels } from "./compose.tsx";
+import { isNew, startedOne } from "./first.tsx";
 import { folderDialog } from "./folder.tsx";
 import { Icon } from "./icons.tsx";
 import { filesOf } from "./kept.ts";
 import { KEY, store } from "./lib.ts";
 import { sendOnce, wentOut } from "./send.ts";
-import { set, useApp, type State } from "./state.ts";
+import { get, set, useApp, type State } from "./state.ts";
 import { QuietSelect, useMedia } from "./ui.tsx";
 
 const HINTS = [[`${KEY}K`, "find anything"], ["?", "all keys"]];
@@ -37,9 +38,9 @@ function NewSession({ home: { profile: p, start, known: first } }: { home: NonNu
   };
   const pickMode = (m: string) => { if (!start.mode) store.set("mode", m); setMode(m); /* with a setting, another mode is for one session */ };
   const submit = () => attempt(send.current, async () => {
-    const { value: text } = boxes.home!.text, sent = [...filesOf(draft)], what = { profile: p, cwd, ...outgoing(text, sent), worktree: apart };
+    const { value: text } = boxes.home!.text, sent = [...filesOf(draft)], what = { profile: p, cwd, ...outgoing(text, sent), worktree: apart }, wasNew = isNew(get());
     await sendOnce(draft, "/api/sessions", { ...what, mode, model: model === "default" ? undefined : model, effort: effort || undefined }, what);
-    store.set(`cwd:${p}`, cwd);
+    store.set(`cwd:${p}`, cwd); startedOne(wasNew);
     if (start.model) setModel(start.model); if (start.effort) setEffort(start.effort); if (start.mode) setMode(start.mode);
     setApart(git && start.worktree); if (start.folder) setCwd(start.folder);
     wentOut(draft, text, sent);

@@ -87,11 +87,14 @@ async function main(): Promise<void> {
   say("2. Version");
   if (now === version) say("  ok    has this number already");
   else {
-    const readme = readFileSync(join(ROOT, "README.md"), "utf8"), next = readme.replaceAll(`/v${now}/`, `/${tag}/`).replaceAll(`hwee-${now}.tgz`, name);
-    if (next === readme) throw new Stop(`README.md does not name hwee-${now}.tgz, so it would show an old file.`);
+    const guides = ["README.md", "README.vi.md"].map((guide) => {
+      const text = readFileSync(join(ROOT, guide), "utf8"), next = text.replaceAll(`/v${now}/`, `/${tag}/`).replaceAll(`hwee-${now}.tgz`, name);
+      if (next === text) throw new Stop(`${guide} does not name hwee-${now}.tgz, so it would show an old file.`);
+      return [guide, next] as const;
+    });
     execFileSync("npm", ["version", version, "--no-git-tag-version", "--ignore-scripts"], { cwd: ROOT, stdio: "ignore" });
-    writeFileSync(join(ROOT, "README.md"), next);
-    git("commit", "--quiet", "-m", `Hwee ${version}`, "--", "package.json", "package-lock.json", "README.md");
+    for (const [guide, next] of guides) writeFileSync(join(ROOT, guide), next);
+    git("commit", "--quiet", "-m", `Hwee ${version}`, "--", "package.json", "package-lock.json", ...guides.map(([guide]) => guide));
     say("  ok    committed here, not pushed");
   }
   const commit = git("rev-parse", "HEAD"), file = join(KEEP, name);

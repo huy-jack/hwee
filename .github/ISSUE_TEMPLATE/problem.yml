@@ -1,0 +1,36 @@
+name: Something does not work / Báo lỗi
+description: Write in English or Vietnamese. Bạn có thể viết bằng tiếng Việt.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Everybody can read this report. Do not put passwords, keys, emails or private code in it, also not in a picture.
+
+        Ai cũng đọc được báo cáo này. Đừng ghi mật khẩu, khóa, email hoặc code riêng tư, kể cả trong ảnh.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened? / Chuyện gì đã xảy ra?
+      description: What did you do, what did you see, and what did you expect? / Bạn đã làm gì, thấy gì, và mong đợi điều gì?
+    validations:
+      required: true
+  - type: textarea
+    id: checks
+    attributes:
+      label: The text of "hwee doctor --share" / Kết quả của lệnh "hwee doctor --share"
+      description: Run it in a terminal on the computer with Hwee. It leaves out your profile names, email and address. Does the command not work? Write what it says. / Chạy lệnh này trong terminal trên máy cài Hwee. Kết quả không có tên profile, email và địa chỉ của bạn. Nếu lệnh không chạy, hãy ghi lại thông báo.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: device
+    attributes:
+      label: Where did you see it? / Bạn gặp lỗi ở đâu?
+      options:
+        - On the computer with Hwee / Trên máy cài Hwee
+        - On a phone or tablet / Trên điện thoại hoặc máy tính bảng
+        - On another computer / Trên máy tính khác
+        - In the terminal / Trong terminal
+    validations:
+      required: true

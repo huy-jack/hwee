@@ -51,16 +51,23 @@ export type State = {
   /** The answer whose summary you hear now. */ speaking: Speaking | null;
   /** By profile. Undefined: not asked yet. */ saved: Partial<Record<Profile, string[]>>;
   installed: boolean;
+  /** The hint for somebody new that comes next. "": none. */ steps: "start" | "ask" | ""; /** Of the guide and the hints. */ lang: "vi" | "en";
   /** Memory and disk of the server. Null: nothing measures them. */ health: Health | null; /** New versions of Hwee. Null: not known. */ update: UpdateNow | null; /** False on a Linux without python3: there are no numbers, so the page shows nothing about them. */ measures: boolean; /** False on a Mac, and on a Linux without systemd: a session has no memory limit. */ limits: boolean;
 };
 
 const NO_START: StartWith = { folder: "", model: "", effort: "", mode: "", worktree: false };
 let seen = {};
+/** Who started a session on this device before the hints were there needs none. */
+function nextHint(): State["steps"] {
+  const kept = store.get("firststeps", ""); if (kept) return kept === "start" || kept === "ask" ? kept : "";
+  try { return Object.keys(localStorage).some((k) => k.startsWith("cwd:")) ? "" : "start"; } catch { return ""; /* it could not remember that you closed it */ }
+}
+const kept = store.get("helplang", "");
 try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
   profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], labels: {}, recall: "", cleared: {}, moves: {}, carries: false, tells: [], listErrors: [], listLoaded: false,
   settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", updates: "tell" },
-  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, drives: "", viewer: null, toast: { text: "", shown: false }, speaking: null, saved: {}, installed: true, health: null, update: null, measures: true, limits: true,
+  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, drives: "", viewer: null, toast: { text: "", shown: false }, speaking: null, saved: {}, installed: true, steps: nextHint(), lang: kept === "vi" || kept === "en" ? kept : /^vi\b/i.test(navigator.language) ? "vi" : "en", health: null, update: null, measures: true, limits: true,
 };
 const listeners = new Set<() => void>();
 export const get = () => state;

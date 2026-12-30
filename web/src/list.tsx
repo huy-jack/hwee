@@ -5,6 +5,7 @@ import { attempt, call, message, outgoing, refreshList } from "./api.ts";
 import { askLine, askPanel, HaltedButtons } from "./asks.tsx";
 import { boxes } from "./boxes.ts";
 import { MessageBox } from "./compose.tsx";
+import { answeredOne, AskHint } from "./first.tsx";
 import { Icon } from "./icons.tsx";
 import { canMove, carryPanel } from "./carry.tsx";
 import { filesOf } from "./kept.ts";
@@ -127,9 +128,13 @@ function Card({ s, on }: { s: Session; on: boolean }) {
     <a href={hrefOf(s)}><TagOf id={s.id} /><b>{s.title}</b>{where && <span className="p">{where}</span>}<time>{ago(s.updatedAt)}</time></a>
     <p>{s.halted ? "Stopped by a restart" : ask ? askLine(ask) : s.control === "view" ? `Waits for you in ${appOf(s.held)}` : "Waits for your answer"}</p>
     {ask?.text ? <Request ask={ask} /> : said && <span className="part">{said}</span>}
-    {!open && s.ask?.options && !s.browsing && !s.halted && <Options s={s} ask={s.ask} options={s.ask.options} />}{!open && <CardActions s={s} />}{/* else the full request is already on the screen */}
+    {!open && s.ask?.options && !s.browsing && !s.halted && <Options s={s} ask={s.ask} options={s.ask.options} />}{!open && canAllow(s) && <CardHint id={s.id} />}{!open && <CardActions s={s} />}{/* else the full request is already on the screen */}
   </div>;
 }
+/** Its card has the buttons Allow and Deny. */
+const canAllow = (s: Session) => Boolean(s.ask?.whole && s.ask.tool !== "AskUserQuestion" && !s.halted);
+/** On the first card only, and not in the narrow list beside a session. */
+const CardHint = ({ id }: { id: string }) => useApp((x) => !x.view && !x.setPage && needing(x.sessions).find(canAllow)?.id === id) && <AskHint allow="Allow" />;
 function Request({ ask }: { ask: NonNullable<Session["ask"]> }) {
   const cls = ask.whole ? undefined : "part", text = ask.whole || ask.tool === "Bash" ? ask.text : shortPath(ask.text);
   return ask.tool === "AskUserQuestion" ? <span className={cls}>{text}</span> : <code className={cls}>{text}</code>;
@@ -139,7 +144,7 @@ const answerFrom = (s: Session, answer: object) => async (e: React.MouseEvent<HT
   if (!isSteady()) return;
   const buttons = [...e.currentTarget.closest(".card")!.querySelectorAll("button")];
   for (const b of buttons) b.disabled = true;
-  try { await call(`/api/sessions/${s.id}/answer`, { requestId: s.ask!.requestId, ...answer }); } catch (e) { toast(message(e)); }
+  try { await call(`/api/sessions/${s.id}/answer`, { requestId: s.ask!.requestId, ...answer }); if (s.ask!.tool !== "AskUserQuestion") answeredOne(); } catch (e) { toast(message(e)); }
   await refreshList();
   for (const b of buttons) b.disabled = false;
 };

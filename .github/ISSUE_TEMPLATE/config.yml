@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Hướng dẫn tiếng Việt
+    url: https://github.com/huy-jack/hwee/blob/main/README.vi.md
+    about: Cài đặt, sử dụng và sửa các lỗi thường gặp.
+  - name: Guide in English
+    url: https://github.com/huy-jack/hwee/blob/main/README.md#help
+    about: Install, use and fix common problems.

@@ -17,6 +17,8 @@ See what each one does, answer its questions, read its changes and start new one
 
 [Install](#install) · [What it does](#what-it-does) · [On your phone](#on-your-phone-or-another-computer) · [Help](#help)
 
+English · [Tiếng Việt](README.vi.md)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/home-dark.png">
   <img src="docs/home-light.png" alt="The list of sessions on the left: two need you, two are working, four are ready. On the right, the conversation of one session with a diagram and a command to run.">
@@ -288,12 +290,12 @@ Then open http://localhost:5198. The microphone works there too.
 
 ## Help
 
-**Something does not work?** Run `hwee doctor`. It checks everything and says what to do.
+**Something does not work?** Run `hwee doctor`. It checks everything and says what to do. Still stuck? [Report the problem](https://github.com/huy-jack/hwee/issues/new?template=problem.yml), in English or Vietnamese, with the text of `hwee doctor --share`. **Settings, Help** has a short guide, in English and Vietnamese.
 
 | Command | What it does |
 |---|---|
 | `hwee status` | Says if it runs, and where |
-| `hwee doctor` | Checks everything it needs |
+| `hwee doctor` | Checks everything it needs. With `--share` for a public report: it leaves out your profile names, email and address |
 | `hwee password` | Sets a new password |
 | `hwee voice` | Loads the speech models |
 | `hwee init --port 6000` | Another port. `--host` sets another address |

@@ -9,6 +9,7 @@ import { InvitePage } from "./invite.tsx";
 import { $ } from "./lib.ts";
 import { List } from "./list.tsx";
 import { Login, PasskeyOffer } from "./login.tsx";
+import { StartHint } from "./first.tsx";
 import { NextStep, PhoneOffer, PhonePage } from "./phone.tsx";
 import { keepPush, pushPanel } from "./push.tsx";
 import { RecallCard } from "./recall.tsx";
@@ -58,6 +59,7 @@ function Side() {
     </header>
     <UpdateRow />
     <PasskeyOffer />
+    <StartHint />
     <PhoneOffer />
     <Meter />
     <SearchBox />

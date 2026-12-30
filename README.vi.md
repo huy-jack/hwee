@@ -1,0 +1,141 @@
+<div align="center">
+
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" width="280" alt="Hwee">
+  </picture>
+</h1>
+
+Tất cả phiên Claude Code của bạn trên một trang web.<br>Dùng trên máy tính và trên điện thoại.
+
+[English](README.md) · Tiếng Việt
+
+[Cài đặt](#1-cài-đặt) · [Phiên đầu tiên](#2-mở-phiên-đầu-tiên) · [Trả lời Claude](#3-trả-lời-claude) · [Điện thoại](#4-dùng-trên-điện-thoại) · [Khi gặp lỗi](#5-khi-gặp-lỗi)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/home-dark.png">
+  <img src="docs/home-light.png" alt="Bên trái là danh sách phiên: hai phiên đang chờ bạn, hai phiên đang chạy. Bên phải là cuộc trò chuyện của một phiên.">
+</picture>
+
+</div>
+
+Hwee chạy ngay trên máy của bạn và dùng tài khoản Claude bạn đang có. Bạn không cần API key và không cần tạo tài khoản Hwee.
+
+Đây là bản hướng dẫn ngắn cho những việc thường làm nhất. [Bản tiếng Anh](README.md) có đầy đủ mọi tính năng. Bạn cũng đọc được hướng dẫn này ngay trong Hwee: mở **Settings**, mục **Help**.
+
+> [!NOTE]
+> Các nút trong Hwee dùng tiếng Anh. Trong hướng dẫn này, chữ **in đậm** luôn là chữ bạn thấy trên màn hình.
+
+## 1. Cài đặt
+
+Bạn cần máy Mac, Linux hoặc Windows có WSL 2, và hai thứ sau:
+
+- [Node.js](https://nodejs.org) phiên bản 24 trở lên. Xem phiên bản đang có bằng lệnh `node --version`.
+- [Claude Code](https://claude.com/claude-code), đã đăng nhập bằng lệnh `claude auth login`.
+
+Mở terminal và chạy hai lệnh này. Trên Windows, hãy chạy trong cửa sổ WSL.
+
+```sh
+npm install -g https://github.com/huy-jack/hwee/releases/download/v1.33.1/hwee-1.33.1.tgz
+hwee init
+```
+
+`hwee init` hỏi về profile và mật khẩu. Mỗi profile là một tài khoản Claude. Mật khẩu cần ít nhất 8 ký tự.
+
+| Máy của bạn | Làm gì tiếp |
+|---|---|
+| Mac | Chạy `hwee start` và để cửa sổ terminal đó mở. Đóng cửa sổ thì Hwee dừng |
+| Linux, WSL 2 | Không cần làm gì thêm. Hwee tự chạy cùng máy. Với WSL, hãy để một cửa sổ WSL mở |
+
+Cuối cùng, mở http://127.0.0.1:5197 trong trình duyệt và đăng nhập bằng mật khẩu vừa đặt.
+
+> [!IMPORTANT]
+> Ai có mật khẩu này đều chạy được lệnh trên máy của bạn. Hãy đặt mật khẩu dài và không gửi cho người khác.
+
+## 2. Mở phiên đầu tiên
+
+1. Ở ô nhập bên dưới danh sách, chọn thư mục dự án. Nếu chưa thấy thư mục của bạn, chọn **Another folder…**
+2. Viết việc bạn muốn Claude làm. Bạn có thể viết bằng tiếng Việt.
+3. Nhấn Enter, hoặc bấm nút mũi tên lên.
+
+Danh sách phiên được chia thành các nhóm:
+
+| Nhóm | Nghĩa là |
+|---|---|
+| **Needs you** | Claude đang chờ bạn trả lời |
+| **Working** | Claude đang làm việc |
+| **Ready** | Claude đã xong, bạn có thể nhắn tiếp |
+| **Earlier** | Phiên đã đóng. Nhắn một tin là phiên mở lại |
+
+Khi không cần một phiên nữa, bấm dấu × trên dòng của phiên đó. Cuộc trò chuyện không bị xóa, phiên chỉ chuyển xuống **Earlier**.
+
+## 3. Trả lời Claude
+
+Phiên nào cần bạn sẽ nằm trên cùng, trong nhóm **Needs you**. Bạn có thể trả lời ngay từ danh sách.
+
+| Claude cần gì | Bạn bấm |
+|---|---|
+| Xin phép chạy lệnh hoặc sửa file | **Allow once** để cho phép lần này, hoặc **Deny** để từ chối. Trong danh sách, nút cho phép tên là **Allow** |
+| Xin phép cùng một việc nhiều lần | **Always allow in this session** để Claude không hỏi lại việc đó trong phiên này |
+| Hỏi bạn một câu | Chọn một đáp án hoặc tự viết, rồi bấm **Send answers**. Bấm **Skip** để bỏ qua |
+
+Hãy đọc lệnh trước khi cho phép. Nếu bạn không hiểu lệnh đó, bấm **Deny** và hỏi Claude lệnh đó làm gì.
+
+Muốn nghe tóm tắt câu trả lời bằng tiếng Việt:
+
+1. Chạy `hwee voice speak` một lần để tải giọng đọc (0,13 GB).
+2. Mở **Settings**, mục **Messages**, rồi chọn **Tiếng Việt** ở phần **Spoken summary**.
+3. Bấm **Speak** dưới câu trả lời của Claude. Bản tóm tắt có tính vào giới hạn sử dụng Claude của bạn.
+
+Nhập tin nhắn bằng giọng nói hiện chỉ hiểu tiếng Anh.
+
+## 4. Dùng trên điện thoại
+
+Hwee phải đang chạy trên máy tính. Hãy chạy lệnh này trên máy đó:
+
+```sh
+hwee phone
+```
+
+1. Lệnh này cài và bật [Tailscale](https://tailscale.com), một mạng riêng giữa các thiết bị của bạn. Trước mỗi thay đổi, lệnh đều hỏi bạn.
+2. Trên điện thoại, cài ứng dụng Tailscale, đăng nhập cùng tài khoản với máy tính và bật lên.
+3. Dùng camera điện thoại quét mã QR trong terminal. Mã dùng được một lần, trong 10 phút. Đừng đưa mã cho người khác.
+4. Bấm **Go on** và xác nhận bằng khuôn mặt, vân tay hoặc mã PIN. Bạn không cần nhập mật khẩu.
+5. Với iPhone, làm theo màn hình để thêm Hwee vào màn hình chính, rồi mở Hwee từ đó. iPhone chỉ nhận thông báo theo cách này.
+6. Bấm **Turn on notifications** để biết khi Claude cần bạn.
+
+Nếu thích làm trên trang web, mở **Settings**, mục **Phone and devices**.
+
+Nếu mất điện thoại, mở **Settings**, mục **Security**, đăng xuất điện thoại đó và xóa cả passkey của nó.
+
+> [!WARNING]
+> Lệnh `hwee phone --public` cho phép dùng Hwee mà không cần Tailscale trên điện thoại, nhưng khi đó ai trên internet cũng mở được trang đăng nhập. Cách này rủi ro hơn. Hãy đọc [phần tiếng Anh](README.md#on-your-phone-or-another-computer) trước khi dùng.
+
+## 5. Khi gặp lỗi
+
+Trước hết, hãy chạy lệnh này. Lệnh kiểm tra mọi thứ, và dòng nào có dấu `!!` là chỗ cần xem lại.
+
+```sh
+hwee doctor
+```
+
+| Bạn thấy | Cách xử lý |
+|---|---|
+| npm báo `EACCES`, hoặc Node.js quá cũ | Cài Node.js bằng [nvm](https://github.com/nvm-sh/nvm#installing-and-updating), mở terminal mới, chạy `nvm install 24`, rồi cài lại Hwee. Đừng dùng `sudo` |
+| Không mở được trang trên Mac | Chạy lại `hwee start` và để cửa sổ terminal mở |
+| Không mở được trang trên Linux hoặc WSL 2 | Chạy `hwee status` để xem Hwee có đang chạy không |
+| Quên mật khẩu | Chạy `hwee password` để đặt mật khẩu mới |
+| Nhập sai mật khẩu 5 lần | Chờ 15 phút rồi thử lại |
+| Điện thoại không mở được Hwee | Bật Tailscale trên điện thoại, dùng cùng tài khoản với máy tính |
+| Mã QR hết hạn | Chạy lại `hwee phone` để tạo mã mới |
+| Claude hết giới hạn sử dụng | Hwee cho biết khi nào giới hạn được đặt lại |
+
+Khi có phiên bản mới, một dòng thông báo hiện phía trên danh sách. Mở **Settings**, mục **Updates**, rồi bấm **Update now**.
+
+### Vẫn chưa được?
+
+1. Chạy `hwee doctor --share`. Kết quả không có tên profile, email và địa chỉ của bạn.
+2. Mở [mẫu báo lỗi](https://github.com/huy-jack/hwee/issues/new?template=problem.yml) và dán kết quả vào. Bạn cần tài khoản GitHub, và có thể viết bằng tiếng Việt.
+
+Ai cũng đọc được báo cáo trên GitHub. Đừng ghi mật khẩu, khóa hoặc code riêng tư, kể cả trong ảnh chụp màn hình.

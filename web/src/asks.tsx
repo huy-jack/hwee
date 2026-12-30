@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { answeredIn, attempt, call, refreshList } from "./api.ts";
 import { browserPanel, freeBrowser, takeBrowser } from "./browser.tsx";
 import { Code, Coloured, useColours } from "./colour.tsx";
+import { answeredOne, AskHint } from "./first.tsx";
 import { handoffOf, SKIP } from "./handoff.ts";
 import { KEY, shortPath, toolName } from "./lib.ts";
 import { askMoved, sawAll } from "./shortcuts.tsx";
@@ -24,11 +25,12 @@ type Reply = (button: HTMLButtonElement, answer: Answer) => void;
 export function AskCard({ p, id, after }: { p: Pending; id: string; after?: () => Promise<void> }) {
   const reason = useRef<HTMLInputElement>(null), /** Claude has the answer to this one. The card stays until the session says so, and a second press must not send it again. */ answered = useRef("");
   useLayoutEffect(() => { askMoved(); return askMoved; }, []);
-  const reply: Reply = (button, answer) => void attempt(button, async () => { if (answered.current === p.requestId) return; try { await call(`/api/sessions/${id}/answer`, { requestId: p.requestId, ...answer }); answered.current = p.requestId; if (!after) answeredIn(id); } finally { await after?.(); } });
+  const reply: Reply = (button, answer) => void attempt(button, async () => { if (answered.current === p.requestId) return; try { await call(`/api/sessions/${id}/answer`, { requestId: p.requestId, ...answer }); answered.current = p.requestId; if (p.tool !== "AskUserQuestion") answeredOne(); if (!after) answeredIn(id); } finally { await after?.(); } });
   if (p.tool === "AskUserQuestion") return <QuestionCard id={p.requestId} of={id} questions={p.input.questions as Question[]} reply={reply} folds={!after} />;
   const i = p.input as { command?: string; plan?: string; description?: string; file_path?: string };
   return <section className="ask" data-request={p.requestId}><h3>{`Allow ${toolName(p.tool)}?`}</h3>{(i.description || i.file_path) && <p>{i.description ?? shortPath(i.file_path!)}</p>}
     {p.diff ? <DiffView diff={p.diff} path={i.file_path ?? ""} /> : i.plan ? <Markdown text={i.plan} /> : <Code text={i.command ?? JSON.stringify(i, null, 2)} language={i.command ? "shellscript" : "json"} />}
+    <AskHint allow="Allow once" />
     <input ref={reason} placeholder="Reason, if you deny (optional)" aria-label="Reason for denying" />
     <div className="actions"><button className="btn bad" title={`Deny (${KEY}Backspace)`} onClick={(e) => reply(e.currentTarget, { decision: "deny", reason: reason.current!.value })}>Deny</button><button className="btn primary" title={`Allow once (${KEY}Enter)`} onClick={(e) => { if (sawAll(e.currentTarget)) reply(e.currentTarget, { decision: "allow" }); }}>Allow once</button></div>
     {p.always.length > 0 && <button className="btn wide" onClick={(e) => reply(e.currentTarget, { decision: "always" })}>Always allow in this session<small>{p.always.join("\n")}</small></button>}

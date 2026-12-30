@@ -47,6 +47,7 @@ ${LINUX ? `  hwee update      Put the version of this command live
   start:           --older   also when your last update from the page is newer than this command
   phone:           --public    no app on the phone, but everybody can open the login page
                    --private   only your own devices can open it
+  doctor:          --share     for a problem report: without your name, email and address
   voice:           v3 or small (to talk) or speak (to hear), for one of the models${LINUX ? `
   update:          --sessions   also when open sessions stop for a moment
                    --older      also to an older version than the one that runs` : ""}`;
@@ -67,7 +68,7 @@ const hasSystemd = () => LINUX && works("systemctl", ["--user", "show", "-p", "V
 const isActive = (unit: string) => works("systemctl", ["--user", "-q", "is-active", unit]);
 
 const { positionals: [does = "help", ...rest], values: flags } = (() => {
-  try { return parseArgs({ allowPositionals: true, options: { host: { type: "string" }, port: { type: "string" }, yes: { type: "boolean" }, sessions: { type: "boolean" }, older: { type: "boolean" }, public: { type: "boolean" }, private: { type: "boolean" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" } } }); }
+  try { return parseArgs({ allowPositionals: true, options: { host: { type: "string" }, port: { type: "string" }, yes: { type: "boolean" }, sessions: { type: "boolean" }, older: { type: "boolean" }, public: { type: "boolean" }, private: { type: "boolean" }, share: { type: "boolean" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" } } }); }
   catch (e) { console.error(`${(e as Error).message}\n\n${HELP}`); process.exit(2); }
 })();
 
@@ -128,48 +129,50 @@ const asksLive = (w: Where) => about(socketAt(DIR, w.port), "/live"), asksTermin
 /** The name of the version of the session service that runs. */
 const livePart = async (w: Where): Promise<string> => (await asksLive(w))?.part ?? "";
 const openCount = async (w: Where): Promise<number> => (await asksLive(w))?.sessions?.length ?? -1;
-async function doctor(): Promise<boolean> {
+/** With `share` the answer can stand on a public page: each line is only the fixed `name` of the check, so nothing that this computer says can get in. */
+async function doctor(share = false): Promise<boolean> {
   let fine = true;
-  const check = (good: boolean, yes: string, no: string, must = true) => { if (good) ok(yes); else { bad(no); if (must) fine = false; } };
+  const line = (good: boolean, name: string, text: string) => (good ? ok : bad)(share ? name : text);
+  const check = (good: boolean, name: string, yes: string, no: string, must = true) => { line(good, name, good ? yes : no); if (!good && must) fine = false; };
   say(`Hwee ${BUILD?.version ?? "(from the project folder)"}, Node.js ${process.version}, ${OS === "darwin" ? "macOS" : OS} ${arch()}\n`);
   const bin = claudeBin();
-  check(Boolean(bin), `Claude Code: ${bin}`, "Claude Code was not found. Install it: https://claude.com/claude-code");
-  if (bin) for (const p of profiles()) { const r = await checkProfile(p.id); check(r.ok, `Profile ${p.name}: ${r.text}`, `Profile ${p.name}: ${r.text}${p.keys ? "" : ` Run this in a terminal: ${loginCommand(p)}`}`); }
-  check(existsSync(PASSWORD), "A password is set", "No password yet: run hwee password");
+  check(Boolean(bin), "Claude Code", `Claude Code: ${bin}`, "Claude Code was not found. Install it: https://claude.com/claude-code");
+  if (bin) for (const [i, p] of profiles().entries()) { const r = await checkProfile(p.id); check(r.ok, `Login of profile ${i + 1}`, `Profile ${p.name}: ${r.text}`, `Profile ${p.name}: ${r.text}${p.keys ? "" : ` Run this in a terminal: ${loginCommand(p)}`}`); }
+  check(existsSync(PASSWORD), "Password", "A password is set", "No password yet: run hwee password");
   const systemd = hasSystemd(), w = saved(), tail = await askTailscale(w.port, { fresh: true, wait: 20_000 }), funnel = funnelOf(tail.config, w.port), keys = readState<{ keys: unknown[] }>("passkeys.json", { keys: [] }).keys.length;
-  check(funnel !== "raw", funnel === "web" ? `Tailscale Funnel puts the page on the internet. Only a passkey logs in there: you have ${keys}` : "The page is not on the internet through Tailscale Funnel", `Tailscale Funnel sends the port ${w.port} on as plain TCP. Hwee cannot see then that somebody comes from the internet, so it takes no password. Stop it: tailscale funnel reset. Then: tailscale funnel --bg ${urlOf(w)}`);
-  if (funnel === "web" && !keys) bad("No passkey yet, so nobody can log in on the public address. Add one in Settings, Security, with Tailscale on");
+  check(funnel !== "raw", "Tailscale Funnel", funnel === "web" ? `Tailscale Funnel puts the page on the internet. Only a passkey logs in there: you have ${keys}` : "The page is not on the internet through Tailscale Funnel", `Tailscale Funnel sends the port ${w.port} on as plain TCP. Hwee cannot see then that somebody comes from the internet, so it takes no password. Stop it: tailscale funnel reset. Then: tailscale funnel --bg ${urlOf(w)}`);
+  if (funnel === "web" && !keys) line(false, "Passkey for the public address", "No passkey yet, so nobody can log in on the public address. Add one in Settings, Security, with Tailscale on");
   // Warnings only: the doctor still says that all works.
-  if (funnel === "web") { const live = currentVersion(), say = publicUpdates(live ? basename(live) : BUILD?.version ?? "", foundRelease()?.version ?? "", settings().updates); if (say.good) ok(say.good); for (const line of say.warn) bad(line); }
+  if (funnel === "web") { const live = currentVersion(), say = publicUpdates(live ? basename(live) : BUILD?.version ?? "", foundRelease()?.version ?? "", settings().updates); if (say.good) line(true, "Updates of a public address", say.good); for (const text of say.warn) line(false, "Updates of a public address", text); }
   if (tail.address) {
-    ok(`Your other devices open ${tail.address}`);
+    line(true, "Address for other devices", `Your other devices open ${tail.address}`);
     const days = tail.ends === null ? Infinity : Math.ceil((tail.ends - Date.now()) / 86_400_000);
-    check(tail.state === "on", "This computer is in Tailscale", "Tailscale is off or not logged in, so your other devices cannot open Hwee. Run: hwee phone", false);
-    check(days > 14, days === Infinity ? "The Tailscale login of this computer does not end" : `The Tailscale login of this computer lasts ${days} more days`, `In ${days} days the Tailscale login of this computer ends, and your other devices cannot open Hwee then. Run hwee phone to see how to keep it`, false);
-  } else ok("Only this computer opens Hwee. To use it on your phone too: hwee phone");
-  if (LINUX) check(systemd, "systemd runs for this user", "No systemd for this user, so there are no services and no memory limits. hwee start works.", false);
+    check(tail.state === "on", "Tailscale", "This computer is in Tailscale", "Tailscale is off or not logged in, so your other devices cannot open Hwee. Run: hwee phone", false);
+    check(days > 14, "Tailscale login lasts more than 14 days", days === Infinity ? "The Tailscale login of this computer does not end" : `The Tailscale login of this computer lasts ${days} more days`, `In ${days} days the Tailscale login of this computer ends, and your other devices cannot open Hwee then. Run hwee phone to see how to keep it`, false);
+  } else line(true, "Only this computer opens Hwee", "Only this computer opens Hwee. To use it on your phone too: hwee phone");
+  if (LINUX) check(systemd, "systemd for this user", "systemd runs for this user", "No systemd for this user, so there are no services and no memory limits. hwee start works.", false);
   else {
     // Without this list, a session that is open in a terminal still shows as open, but it cannot be closed from the page.
-    check(await psNow().then(() => true, () => false), "The list of programs can be read", "The list of programs cannot be read, so the page cannot close a session that is open in a terminal", false);
+    check(await psNow().then(() => true, () => false), "List of programs", "The list of programs can be read", "The list of programs cannot be read, so the page cannot close a session that is open in a terminal", false);
     const m = await measureMac().catch(() => null);
-    check(Boolean(m), `Memory and disk can be measured. macOS says that memory is ${m?.pressure === 4 ? "almost used up" : m?.pressure === 2 ? "low" : "fine"}: ${gb(m?.avail_mb ?? 0)} of ${gb(m?.total_mb ?? 0)} is free, and ${gb(m?.disk_free_mb ?? 0)} of the disk`, "Memory and disk cannot be measured, so they do not show and nothing warns you", false);
-    check(await answers(w), `The page answers on ${urlOf(w)}`, `The page does not run now. Start it with: hwee start`, false);
+    check(Boolean(m), "Memory and disk", `Memory and disk can be measured. macOS says that memory is ${m?.pressure === 4 ? "almost used up" : m?.pressure === 2 ? "low" : "fine"}: ${gb(m?.avail_mb ?? 0)} of ${gb(m?.total_mb ?? 0)} is free, and ${gb(m?.disk_free_mb ?? 0)} of the disk`, "Memory and disk cannot be measured, so they do not show and nothing warns you", false);
+    check(await answers(w), "The page answers", `The page answers on ${urlOf(w)}`, `The page does not run now. Start it with: hwee start`, false);
   }
   if (systemd && existsSync(join(UNITS, PAGE))) {
-    for (const u of [PAGE, SESSIONS, TERMINALS]) check(isActive(u), `${u} runs`, `${u} does not run. Look at: journalctl --user -u ${u} -n 50`);
-    check(await answers(w), `The page answers on ${urlOf(w)}`, `The page does not answer on ${urlOf(w)}`);
-    if (works("python3", ["--version"])) check(isActive(RECORDER), "Memory and disk are measured", `Memory and disk are not measured. Run: systemctl --user enable --now ${RECORDER}`, false);
-    check(existsSync(`/var/lib/systemd/linger/${userInfo().username}`), "It also runs while you are not logged in", "It stops when you log out of this computer. To change that: sudo loginctl enable-linger $USER", false);
+    for (const u of [PAGE, SESSIONS, TERMINALS]) check(isActive(u), `Service ${u}`, `${u} runs`, `${u} does not run. Look at: journalctl --user -u ${u} -n 50`);
+    check(await answers(w), "The page answers", `The page answers on ${urlOf(w)}`, `The page does not answer on ${urlOf(w)}`);
+    if (works("python3", ["--version"])) check(isActive(RECORDER), "Memory and disk", "Memory and disk are measured", `Memory and disk are not measured. Run: systemctl --user enable --now ${RECORDER}`, false);
+    check(existsSync(`/var/lib/systemd/linger/${userInfo().username}`), "Runs while you are not logged in", "It also runs while you are not logged in", "It stops when you log out of this computer. To change that: sudo loginctl enable-linger $USER", false);
   }
-  check(works("git", ["--version"]), "git is there", "git is missing, so the changes of a session do not show", false);
-  check(works("gh", ["auth", "status"]), "gh is logged in to GitHub", "gh is missing or not logged in, so the pull requests of GitHub do not show", false);
-  if (LINUX) check(works("python3", ["--version"]), "python3 is there", "python3 is missing, so memory and disk do not show", false);
+  check(works("git", ["--version"]), "git", "git is there", "git is missing, so the changes of a session do not show", false);
+  check(works("gh", ["auth", "status"]), "gh, logged in", "gh is logged in to GitHub", "gh is missing or not logged in, so the pull requests of GitHub do not show", false);
+  if (LINUX) check(works("python3", ["--version"]), "python3", "python3 is there", "python3 is missing, so memory and disk do not show", false);
   // In a process of its own: a native library that does not fit can end the whole process.
-  check(spawnSync(process.execPath, ["-e", 'require("sherpa-onnx-node")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "The speech library loads", "The speech library does not load on this computer, so the microphone button does not work", false);
-  check(spawnSync(process.execPath, ["-e", 'require("@lydell/node-pty")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "Terminals can open", "The library for terminals does not load on this computer, so the Terminal button does not work", false);
+  check(spawnSync(process.execPath, ["-e", 'require("sherpa-onnx-node")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "Speech library", "The speech library loads", "The speech library does not load on this computer, so the microphone button does not work", false);
+  check(spawnSync(process.execPath, ["-e", 'require("@lydell/node-pty")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "Terminal library", "Terminals can open", "The library for terminals does not load on this computer, so the Terminal button does not work", false);
   const voices = VOICE_KEYS.filter(voiceFiles);
-  check(voices.includes(settings().voice), `Speech models: ${voices.join(", ")}`, `The speech model "${settings().voice}" is not here. For the microphone button, run: hwee voice`, false);
-  check(speakerFiles() !== null, "The voice for spoken summaries is here", "The voice for spoken summaries is not here. For the Speak button, run: hwee voice speak", false);
+  check(voices.includes(settings().voice), "Speech models", `Speech models: ${voices.join(", ")}`, `The speech model "${settings().voice}" is not here. For the microphone button, run: hwee voice`, false);
+  check(speakerFiles() !== null, "Voice for spoken summaries", "The voice for spoken summaries is here", "The voice for spoken summaries is not here. For the Speak button, run: hwee voice speak", false);
   return fine;
 }
 
@@ -419,7 +422,7 @@ async function voice(): Promise<void> {
   if (!(await getVoices(voices))) process.exitCode = 1;
 }
 
-const DOES: Record<string, () => unknown> = { init, start, status, update, job, uninstall, voice, phone, password: async () => { await setPassword(); say("The password is changed. It works at once."); }, doctor: async () => { if (!(await doctor())) process.exitCode = 1; }, help: () => say(HELP) };
+const DOES: Record<string, () => unknown> = { init, start, status, update, job, uninstall, voice, phone, password: async () => { await setPassword(); say("The password is changed. It works at once."); }, doctor: async () => { if (!(await doctor(flags.share))) process.exitCode = 1; }, help: () => say(HELP) };
 try {
   if (flags.version) say(BUILD?.version ?? "project folder");
   else if (flags.help || !Object.hasOwn(DOES, does)) { say(HELP); if (!flags.help) process.exitCode = 2; }

@@ -2245,6 +2245,39 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.limits = false; await t.go("#/settings/sessions"); await t.page.reload(); await t.settle(600); const rows = (await t.page.locator(".setbody").textContent())!; await t.snap("without-systemd");
     t.check(!rows.includes("Memory for each session") && rows.includes("Protect the server"), "without systemd there is no limit, but there are numbers");
   },
+  /** Settings, Help: the guide itself, and how you find it. */
+  async help(t) {
+    const guide = t.page.locator(".guide"), text = () => guide.innerText();
+    await t.go("#/settings/help"); await t.snap("english"); t.check((await text()).includes("choose the folder of your project"), "a browser that is not Vietnamese begins in English, with the first part open");
+    await t.click('.setbody label:has-text("Tiếng Việt")'); await t.snap("vietnamese"); t.check((await text()).includes("chọn thư mục dự án") && !(await text()).includes("npm install"), "the guide in Vietnamese, without the install");
+    for (const n of [1, 2, 3]) { await t.click(".guide summary >> nth=0"); await t.click(`.guide summary >> nth=${n}`); await t.snap(`part-${n + 1}`); t.check(!(await text()).includes("[!"), "nothing that only GitHub knows"); await t.click(`.guide summary >> nth=${n}`); await t.click(".guide summary >> nth=0"); }
+    await t.page.reload(); await t.settle(600); t.check((await text()).includes("chọn thư mục dự án"), "this device remembers the language");
+    await t.click(".guide summary >> nth=3"); await t.click(".guide .code button"); t.check(await t.page.evaluate(() => navigator.clipboard.readText()) === "hwee doctor", "Copy takes the command");
+    t.check(await guide.locator('a[href$="template=problem.yml"]').getAttribute("target") === "_blank", "the report form opens in a new tab");
+    const tabs = t.page.context().pages().length; await t.click('.guide a[href="#/settings/updates"]'); await t.settle(300); t.check(t.page.url().endsWith("#/settings/updates") && t.page.context().pages().length === tabs, "a part of the settings opens here");
+    if (t.phone) return;
+    await t.go(); await t.key("Control+k"); await t.page.keyboard.type("huong dan"); await t.settle(); await t.snap("found-in-vietnamese"); await t.key("Enter"); t.check(t.page.url().endsWith("#/settings/help"), "the search opens it, also with Vietnamese words");
+  },
+  /** The two hints for somebody new: before the first session, and at the first request. Each comes once. */
+  async first(t) {
+    const hint = t.page.locator("#starthint"), asks = t.page.locator(".askhint"), all = t.fx.sessions, kept = () => t.page.evaluate(() => localStorage.getItem("firststeps"));
+    await t.go(); t.check(!(await hint.count()) && !(await asks.count()), "sessions are open here, so nobody is new");
+    t.fx.snapshot[ID.bash] = { pending: [data.question, data.bash, data.edit] };
+    const requests = async () => {
+      await t.go(); await t.settle(5100); t.check(await asks.count() === 1 && (await asks.innerText()).includes("Allow: cho phép lần này"), `on the first card only: ${await asks.allInnerTexts()}`); await asks.scrollIntoViewIfNeeded(); await t.snap("request-in-the-list");
+      await t.go(session(ID.bash)); await t.settle(300); const seen = t.page.locator(".askhint:visible"); t.check(await seen.count() === 1 && (await seen.innerText()).includes("Allow once: cho phép lần này"), `once, with the name of the button there: ${await seen.allInnerTexts()}`); await t.snap("request-in-the-session");
+      await t.page.locator('.ask button:text-is("Deny")').first().click(); await t.settle(300); t.check(await kept() === "no", "the first answer ends it"); await t.go(); t.check(!(await asks.count()), "it does not come again");
+    };
+    t.fx.sessions = []; await t.go("#/settings/look"); await t.page.reload(); await t.settle(600); t.check(!(await hint.count()), "not beside the settings"); await t.go();
+    if (t.size.width <= 800) { t.check(!(await hint.count()), "a phone comes later, so it has no hint"); t.fx.sessions = all; await t.page.evaluate(() => { localStorage.setItem("firststeps", "ask"); localStorage.setItem("helplang", "vi"); }); await t.page.reload(); await t.settle(600); await requests(); return; }
+    t.check(await hint.count() === 1 && !(await t.page.locator("#phoneoffer").count()), "one thing at a time: the offer for the phone waits"); await t.snap("start");
+    await t.click('#starthint button:text-is("Tiếng Việt")'); await t.snap("start-in-vietnamese"); t.check((await hint.innerText()).includes("Bắt đầu từ đây"), "in Vietnamese with one click");
+    await t.click('#starthint a'); await t.settle(300); t.check((await t.page.locator(".guide").innerText()).includes("chọn thư mục dự án"), "the guide is in the same language"); await t.go(); t.check(await hint.count() === 1, "it stays until the first session");
+    await t.page.locator("#compose textarea").fill("Go"); await t.settle(); await t.click("#compose [type=submit]"); await t.settle(300); t.check(await kept() === "ask" && !(await hint.count()), "the first session ends it");
+    t.fx.sessions = all; await requests();
+    await t.page.evaluate(() => { localStorage.removeItem("firststeps"); }); t.fx.sessions = []; await t.page.reload(); await t.settle(600); t.check(!(await hint.count()), "who started a session on this device before needs no hint");
+    await t.page.evaluate(() => localStorage.clear()); await t.page.reload(); await t.settle(600); await t.click('#starthint button:text-is("I know this")'); await t.page.reload(); await t.settle(600); t.check(!(await hint.count()) && await kept() === "no", "I know this ends both"); t.fx.sessions = all;
+  },
   /** New versions of Hwee: the line above the list, and each state of the settings part. */
   async updates(t) {
     const at = data.NOW - 2 * 3_600_000, next = { version: "1.3.0", date: "2026-12-20T09:00:00Z", notes: "- **Updates**: a button for a new version.\n- The list is faster.\n\nSee the [README](https://example.com).", stops: true, terminals: 0, open: 3, working: 1, node: null as number | null, url: "https://github.com/huy-jack/hwee/releases/download/v1.3.0/hwee-1.3.0.tgz" };
