@@ -150,7 +150,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.fail("POST /api/speak/sound", "The voice is not on this computer yet. Run: hwee voice speak"); await press(0); await t.page.locator("#toast").waitFor(); await quietNow("a failure leaves nothing open"); await t.snap("no-voice"); await quiet(t); t.fx.on.delete("POST /api/speak/sound");
     // By itself: off at first, and only for an answer.
     answer("b1", "Not spoken."); t.fx.send(ID.idle, { type: "status", status: "idle" }); await t.settle(300); await quietNow("off at first");
-    await t.go("#/settings/messages"); await t.page.locator('label:has-text("Tiếng Việt")').click(); await t.settle(); const flip = t.page.locator('.setbody :is(button, label):has-text("Speak by itself")').first();
+    await t.go("#/settings/messages"); await t.page.locator('fieldset:has(legend:text-is("Spoken summary")) label:has-text("Tiếng Việt")').click(); await t.settle(); const flip = t.page.locator('.setbody :is(button, label):has-text("Speak by itself")').first();
     t.fx.fail("POST /api/speak/wake", "The voice is not on this computer yet. Run: hwee voice speak"); await flip.click(); await t.settle(300); t.check(await t.page.evaluate(() => localStorage.getItem("speakalone")) !== "yes", "no voice: it stays off"); await quiet(t); t.fx.on.delete("POST /api/speak/wake");
     await flip.click(); await t.settle(300); await flip.scrollIntoViewIfNeeded(); await t.snap("settings"); t.check(await t.page.evaluate(() => localStorage.getItem("speakalone")) === "yes", "it is on");
     await t.go(session(ID.idle)); const before = posts("words").length, last = async () => (await t.page.locator(".speak").count()) - 1;
