@@ -1,5 +1,6 @@
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline, type Duplex } from "node:stream";
+import type { Uses } from "./door.ts";
 import { HttpError } from "./http.ts";
 import type { Meter } from "./live.ts";
 import { moveMarks, takeAlong } from "./marks.ts";
@@ -56,6 +57,10 @@ export const closeUnused = (hours: number): Promise<void> => ask("POST", "/close
 export const holdBrowser = (name: string, on: boolean): Promise<{ ready: boolean }> => ask("POST", "/hold", { name, on });
 /** Before the dashboard closes the browser of a session. `quiet`: only when nobody used it for that long. Always undo it with the next one. */
 export const shutBrowser = (name: string, quiet?: number): Promise<{ ready: boolean }> => ask("POST", "/shut", { name, on: true, quiet });
+/** This session works in your own Chrome, or not any more. */
+export const useChrome = (name: string, uses: Uses | null): Promise<void> => ask("POST", "/chrome", { name, uses });
+/** What this Chrome allows now, and the sessions that wait there for you to finish with a password. */
+export const tellSites = (id: string, sites: string[], waits: string[]): Promise<void> => ask("POST", "/chrome-sites", { id, sites, waits });
 export const unshutBrowser = (name: string, gone: boolean): Promise<void> => ask("POST", "/shut", { name, on: false, gone });
 
 /** Hands a request over, and its answer back as it comes. When you leave the page, the session service hears that too. */

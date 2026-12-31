@@ -2,6 +2,7 @@ import { browserSupportsWebAuthn, platformAuthenticatorIsAvailable, startAuthent
 import { useEffect, useRef, useState } from "react";
 import { attempt, call, refreshList } from "./api.ts";
 import { ago, plural, store } from "./lib.ts";
+import { ChromePart } from "./chromes.tsx";
 import { InvitePart, type Invite } from "./invite.tsx";
 import { endpointHere, keepPush } from "./push.tsx";
 import { isPhoneApp, nextStep } from "./phone.tsx";
@@ -14,7 +15,7 @@ import { confirmDialog, Soft } from "./ui.tsx";
 /** What works at this address. On the open internet the password does not. */
 type Ways = { password: boolean; passkey: boolean };
 /** At the start, and each time you come back: you were in Tailscale to turn it on, and an installed app has no button to load the page again. */
-function useLook(look: () => void) {
+export function useLook(look: () => void) {
   useEffect(() => {
     const back = () => { if (!document.hidden) look(); };
     look(); document.addEventListener("visibilitychange", back);
@@ -87,7 +88,7 @@ type Seen = {
   passkeys: { id: string; name: string; invited: boolean; made: number; used: number | null; /** Another address, or "". */ site: string }[];
   /** This page came over the open internet. */ open: boolean; /** A passkey can be added here. */ can: boolean; /** The link that works now. */ invite: Invite | null;
 };
-const since = (t: number) => (ago(t) === "now" ? "now" : `${ago(t)} ago`);
+export const since = (t: number) => (ago(t) === "now" ? "now" : `${ago(t)} ago`);
 export function Security() {
   const send = useRef<HTMLButtonElement>(null), out = useRef<HTMLButtonElement>(null), more = useRef<HTMLButtonElement>(null), [seen, setSeen] = useState<Seen | null>(null);
   const last = useRef<Seen | null>(null);
@@ -124,6 +125,7 @@ export function Security() {
     <div className="set">{can && browserSupportsWebAuthn() ? <div className="actions"><button ref={more} className="btn primary" type="button" onClick={add}>Add a passkey</button></div>
       : <small>{open ? "To add a passkey, turn on Tailscale on this device and come back here." : can ? "This browser has no passkeys." : <>To add a phone or another computer, go to <a href="#/settings/phone">Phone and devices</a>.</>}</small>}</div>
     <InvitePart invite={seen.invite} open={open} can={can} load={load} />
+    <ChromePart />
     <h3>Password</h3>{open ? <div className="set"><small>The password does not work at the public address. To change it, turn on Tailscale on this device and come back here.</small></div>
       : <form className="set" onSubmit={change}><label>Current password<input type="password" required autoComplete="current-password" /></label><label>New password<small>At least 8 characters.</small><input type="password" required minLength={8} maxLength={200} autoComplete="new-password" /></label><div className="actions"><button ref={send} className="btn primary" type="submit">Change password</button></div></form>}
     <h3>Devices</h3><div className="set"><small>{others ? `${plural(others, "other device")} ${others === 1 ? "is" : "are"} logged in. Log out a phone or a computer that is lost, and remove its passkey too.` : "Only this device is logged in. One that was logged in before can still get notifications: the button below stops them."}</small></div>

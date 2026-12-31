@@ -1,6 +1,8 @@
 import type { McpServerConfig, McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { doorFor, type Uses } from "./door.ts";
 import { CACHE } from "./paths.ts";
 import { DIR, readState, writeState } from "./state.ts";
 
@@ -30,8 +32,19 @@ export function ownServers(all: Pick<McpServerStatus, "name" | "status" | "confi
   return out;
 }
 
-/** `open`: a browser was open when this was written. */
-type Known = { name: string; used: number; open: boolean };
+/* ---------- your own Chrome ---------- */
+/** The server of Playwright for it. Another name than the one of Claude's own browser, so an "Always allow" for that one does not count here. */
+export const MINE = "my-chrome", MINE_TOOL = `mcp__${MINE}__`;
+/** Under this name Playwright shares it with the Browser panel. Not a name of a profile, so nothing here ever closes it or deletes something of it. */
+export const mineName = (browser: string) => `${browser}-mine`;
+/** The Playwright that belongs to this version of Hwee: the extension permits exactly what this one needs. */
+export const mineServer = (browser: string, uses: Uses): McpServerConfig => ({
+  type: "stdio", command: process.execPath, args: [join(dirname(createRequire(import.meta.url).resolve("@playwright/mcp/package.json")), "cli.js")],
+  env: { PLAYWRIGHT_MCP_BIND: mineName(browser), PLAYWRIGHT_MCP_IDLE_TIMEOUT: "0", ...doorFor(uses) },
+});
+
+/** `open`: a browser was open when this was written. `chrome`: the session used your own Chrome. */
+type Known = { name: string; used: number; open: boolean; chrome?: Uses };
 // One list for each port: two copies of this app would write over each other.
 const FILE = `browsers-${process.env.DASHBOARD_PORT ?? 5197}.json`, KEEP_MS = 60 * 86_400_000;
 let known: Record<string, Known> | null = null;
@@ -40,7 +53,7 @@ export const freshName = () => `dashboard-${randomBytes(9).toString("hex")}`;
 export const knownBrowser = (id: string): Known | undefined => (Object.hasOwn(all(), id) && OWN_NAME.test(all()[id].name) ? all()[id] : undefined);
 /** The same by the name of the browser, and always from the file: the page service only reads what the session service writes. */
 export const notedBrowser = (name: string): Known | undefined => Object.values(readState<{ of: Record<string, Known> }>(FILE, { of: {} }).of).filter((k) => k.name === name).sort((a, b) => b.used - a.used)[0];
-export function rememberBrowser(id: string, name: string, open: boolean, now = Date.now()): void {
-  known = Object.fromEntries(Object.entries({ ...all(), [id]: { name, used: now, open } }).filter(([, k]) => now - k.used < KEEP_MS));
+export function rememberBrowser(id: string, name: string, open: boolean, now = Date.now(), chrome: Uses | null = null): void {
+  known = Object.fromEntries(Object.entries({ ...all(), [id]: { name, used: now, open, ...(chrome && { chrome }) } }).filter(([, k]) => now - k.used < KEEP_MS));
   try { writeState(FILE, { of: known }); } catch (e) { console.error(`The browser of a session was not noted: ${(e as Error).message}`); } // a full disk must not stop Claude's step
 }

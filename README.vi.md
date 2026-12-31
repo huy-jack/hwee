@@ -11,7 +11,7 @@ Tất cả phiên Claude Code của bạn trên một trang web.<br>Dùng trên 
 
 [English](README.md) · Tiếng Việt
 
-[Cài đặt](#1-cài-đặt) · [Phiên đầu tiên](#2-mở-phiên-đầu-tiên) · [Trả lời Claude](#3-trả-lời-claude) · [Điện thoại](#4-dùng-trên-điện-thoại) · [Khi gặp lỗi](#5-khi-gặp-lỗi)
+[Cài đặt](#1-cài-đặt) · [Phiên đầu tiên](#2-mở-phiên-đầu-tiên) · [Trả lời Claude](#3-trả-lời-claude) · [Điện thoại](#4-dùng-trên-điện-thoại) · [Chrome của bạn](#5-cho-claude-dùng-chrome-của-bạn) · [Khi gặp lỗi](#6-khi-gặp-lỗi)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/home-dark.png">
@@ -112,7 +112,30 @@ Nếu mất điện thoại, mở **Settings**, mục **Security**, đăng xuấ
 > [!WARNING]
 > Lệnh `hwee phone --public` cho phép dùng Hwee mà không cần Tailscale trên điện thoại, nhưng khi đó ai trên internet cũng mở được trang đăng nhập. Cách này rủi ro hơn. Hãy đọc [phần tiếng Anh](README.md#on-your-phone-or-another-computer) trước khi dùng.
 
-## 5. Khi gặp lỗi
+## 5. Cho Claude dùng Chrome của bạn
+
+Claude có trình duyệt riêng, nhưng trình duyệt đó chưa đăng nhập vào đâu cả. Khi cần một trang web mà bạn đã đăng nhập, Claude có thể làm việc trong Chrome trên máy của bạn.
+
+Kết nối Chrome đó một lần:
+
+1. Mở Hwee trong Chrome mà bạn muốn Claude dùng. Vào **Settings**, mục **Security**, rồi cài tiện ích từ đường dẫn ở đó.
+2. Bấm **Connect a Chrome**. Sau đó bấm nút Hwee ở góc trên bên phải của Chrome và đặt tên cho Chrome này.
+
+Sau đó, trong một phiên:
+
+1. Mở khung trình duyệt và bấm **Use my Chrome**.
+2. Một cửa sổ nhỏ hiện ra trong Chrome. Nhập trang web mà Claude cần, rồi bấm **Allow**.
+3. Claude mở các tab riêng ở đó. Khi Claude cần trang web khác, cửa sổ nhỏ sẽ hỏi bạn lần nữa.
+
+Muốn dừng, bấm **Stop** trong khung trình duyệt hoặc ở nút Hwee trên Chrome. Quyền này cũng tự hết sau 30 phút Claude không làm gì.
+
+> [!WARNING]
+> Trên trang web bạn đã cho phép, Claude làm được mọi thứ bạn làm được: gửi, mua và xóa. Một trang web cũng có thể chứa chỉ dẫn giả để đánh lừa Claude. Hãy cho phép ít trang thôi, và đừng cho phép email hay ngân hàng nếu không thật sự cần.
+
+- Trang web đã cho phép sẽ mở cho mọi phiên chạy trên Hwee này, cho đến khi bạn dừng.
+- Claude không lấy được cookie đăng nhập và file trên máy của bạn. Khi trong trang có mật khẩu do bạn hoặc Chrome điền, Claude không xem được trang đó.
+
+## 6. Khi gặp lỗi
 
 Trước hết, hãy chạy lệnh này. Lệnh kiểm tra mọi thứ, và dòng nào có dấu `!!` là chỗ cần xem lại.
 

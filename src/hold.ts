@@ -9,6 +9,13 @@ export const HOLD_MS = 120_000;
 export const HELD = "The user has control of the browser now, for example to log in. Do not try again now, and do not use the browser in another way. Wait with AskUserQuestion until the user is done. Nobody tells you when the browser is free: after each new answer or message of the user, try your step again.";
 export const LEFT = "The user had control of the browser and did not give it back, so a password can still be in a page. Ask with AskUserQuestion, with exactly the options Done and Skip this, to look at the browser once more: the page shows the user how to give it back. Without the user, you can only close the browser with browser_close and open it again, which can lose a login. Do not look at the page in another way. Nobody tells you when the browser is free: after each new answer or message of the user, try your step again.";
 export const SHUT = "The dashboard closes this browser now. Wait a few seconds, then do this step again. It opens a new browser.";
+/** Only one browser at a time, so it is always clear which one Claude means. */
+export const OTHER = "The user lets you work in their own Chrome now, with their logins. Use the browser tools of the server my-chrome, such as mcp__my-chrome__browser_navigate. Get them with ToolSearch when you do not have them yet. This other browser is refused as long as that is so.";
+export const ENDED = "The user ended the access to their own Chrome. Do not look for another way to it. Use the other browser tools if you have some, or ask the user.";
+/** The extension refuses these steps itself. Playwright then tries again for 30 seconds and says only "Timeout", so Claude hears it here first, with the reason. */
+export const PASSWORD = "A password is in this page of the user's Chrome, and you did not type it, so you get no picture, no text and no script of this tab. The user must send it or empty the field. Do not try another way. Ask with AskUserQuestion, with exactly the options Done and Skip this, that the user finishes this in Chrome. Then try again.";
+/** These work also then: they leave the page or show none of it. */
+export const LEAVES = /__browser_(navigate|navigate_back|tabs|close|handle_dialog)$/;
 /** Long enough to close a browser. It ends by itself when the page service stops in the middle. */
 const SHUT_MS = 30_000;
 export const SENT = "The user had control of this browser, so what a page sent can hold a password. Only the parts response-headers and response-body can be read, until you close the browser. Do not read it in another way.";

@@ -25,7 +25,7 @@ test("the guides name only commands that are there, and the same file as the REA
 });
 test("the page shows both guides: the same parts, names and commands, and its own places open in it", () => {
   const sections = Object.fromEntries([...read("web/src/settings.tsx").matchAll(/(\w+): \["([^"]+)", "\w+", "[^"]+", /g)].map((m) => [m[2], m[1]]));
-  const vi = topicsOf(guide, sections).slice(1), en = topicsOf(english, sections); assert.equal(sections.Help, "help"); assert.equal(en.length, 4);
+  const vi = topicsOf(guide, sections).slice(1), en = topicsOf(english, sections); assert.equal(sections.Help, "help"); assert.equal(en.length, 5);
   const what = (t: { text: string }) => ({ names: [...namesIn(t.text)].sort(), commands: [...new Set([...t.text.matchAll(/hwee [a-z]+(?: --\w+)?/g)].map((m) => m[0]))].sort(), rows: t.text.match(/^\|/gm)?.length, links: [...t.text.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]) });
   assert.deepEqual(vi.map(what), en.map(what));
   for (const { text, title } of [...vi, ...en]) { assert.doesNotMatch(title, /^\d/); assert.doesNotMatch(text, /\[!|\]\((?!https:|#\/settings\/)/, "no line that only GitHub knows, and no link that leads nowhere in Hwee"); assert.equal(text.match(/\*\*Settings\*\*/g)?.length, text.match(/\]\(#\/settings\/\w+\)/g)?.length, "each part of the settings opens"); }

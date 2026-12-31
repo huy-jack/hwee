@@ -203,7 +203,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
   if (req.method === "GET" && url.pathname === "/live") {
     const all = [...live.values()];
     await Promise.all(all.map(async (s) => s.takeName(await savedNames(s.profile, s.id).catch(() => ({ name: "", made: "" })))));
-    return json(res, 200, { sessions: all.map((s) => ({ ...s.summary(), browser: s.browser, used: s.browserUsed })), limits: all.map((s) => ({ profile: s.profile, fiveHour: s.meter.fiveHour })), moves, part: PART, started: STARTED, waits: waits(), carries: true } satisfies Open);
+    return json(res, 200, { sessions: all.map((s) => ({ ...s.summary(), browser: s.browser, used: s.browserUsed, ...(s.chrome && { chrome: s.chrome }) })), limits: all.map((s) => ({ profile: s.profile, fiveHour: s.meter.fiveHour })), moves, part: PART, started: STARTED, waits: waits(), carries: true } satisfies Open);
   }
   // What a move of this session stops, and what goes along by itself.
   if (req.method === "GET" && url.pathname === "/leaves") {
@@ -232,6 +232,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     const session = [...live.values()].find((s) => s.browser === body.name);
     if (!session) throw new HttpError(409, "This session is not open in the dashboard.");
     return json(res, 200, { ready: session.hold(body.on === true) });
+  }
+  if (url.pathname === "/chrome-sites") { for (const s of live.values()) if (s.chrome?.id === body.id) s.setSites(body.sites, Array.isArray(body.waits) && body.waits.includes(s.chrome!.key)); return json(res, 200, {}); }
+  if (url.pathname === "/chrome") {
+    const session = [...live.values()].find((s) => s.browser === body.name);
+    if (!session) throw new HttpError(409, "This session is not open in the dashboard.");
+    await session.useChrome(body.uses ?? null);
+    return json(res, 200, {});
   }
   if (url.pathname === "/shut") {
     const session = [...live.values()].find((s) => s.browser === body.name);

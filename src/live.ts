@@ -2,10 +2,11 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerStatus, type ModelInfo, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKRateLimitInfo, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
-import { BROWSER_TOOL, Hold } from "./hold.ts";
+import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerConfig, type McpServerStatus, type ModelInfo, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKRateLimitInfo, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
+import type { Uses } from "./door.ts";
+import { BROWSER_TOOL, ENDED, Hold, LEAVES, OTHER, PASSWORD } from "./hold.ts";
 import { chosenFor, rememberChosen, renewChosen, typedEffort } from "./chosen.ts";
-import { freshName, knownBrowser, ownServers, PROFILES, rememberBrowser, STARTED } from "./own.ts";
+import { freshName, knownBrowser, MINE, MINE_TOOL, mineServer, ownServers, PROFILES, rememberBrowser, STARTED } from "./own.ts";
 import { endedText, groupState, start } from "./contain.ts";
 import { EFFORTS, type Mode } from "./modes.ts";
 import { claudeEnv, FILES_DIR, sessionEnv, type Profile } from "./profile.ts";
@@ -114,7 +115,7 @@ export function listAsk(pending: Pending[]): Ask | undefined {
 /** The page puts a Run button on every such block, so a block must be ready to run as it is. */
 const RUN_RULE = `The user reads your answers in a web page. Each fenced block marked bash has a Run button there: it runs the whole block with bash on this computer, in this session's folder, for at most 2 minutes. So when you give the user a command to run, put it in its own bash block, complete and ready to run: one task for each block, without a prompt sign, output or explanation in it. Write a part that the user must fill in as <name>. Mark a block as text when it is an example, output, or a command for another computer.`;
 /** Claude cannot log in for you, and must not ask for a password in the conversation: that is saved. */
-const BROWSER_RULE = `The user can see and use the browser of your Playwright tools from this web page, with the Browser button. When a page needs something that only the user can do (log in, a password, a code, a captcha, a payment), never ask for the secret itself. Leave the browser open on that page, then call AskUserQuestion: one question, with exactly the options "Done" and "Skip this". Say in one short sentence which site it is and what it needs, for example "shop.example.com needs your login." Do not explain any buttons: the page shows them. After the answer, look at the page again before you go on. While the user has control of the browser, your browser tools are refused: do not work around it, but wait with AskUserQuestion. Nobody tells you when the browser is free: after each new answer or message of the user, try your step again.`;
+const BROWSER_RULE = `The user can see and use the browser of your Playwright tools from this web page, with the Browser button. When a page needs something that only the user can do (log in, a password, a code, a captcha, a payment), never ask for the secret itself. Leave the browser open on that page, then call AskUserQuestion: one question, with exactly the options "Done" and "Skip this". Say in one short sentence which site it is and what it needs, for example "shop.example.com needs your login." Do not explain any buttons: the page shows them. After the answer, look at the page again before you go on. While the user has control of the browser, your browser tools are refused: do not work around it, but wait with AskUserQuestion. Nobody tells you when the browser is free: after each new answer or message of the user, try your step again. The user can also let you work in their own Chrome, with their logins: then you have the browser tools of a server named my-chrome, and the other browser tools are refused. There you can only open the sites that the user allows, in a window of that Chrome.`;
 /** The page draws these (web/src/drawing.tsx). A terminal does not, so this is only for sessions of the dashboard. */
 const DRAW_RULE = `The page draws a fenced block marked mermaid as a picture. When you show the user a diagram in an answer or a plan (boxes with arrows, a flow, a sequence, states, or tables with their relations), write it as a mermaid block, not as text characters. This replaces every other instruction to draw ASCII diagrams, because this page shows pictures. It is not for files, commit messages, tickets or posts: those keep their own rules. Prefer a flow that goes down (flowchart TB) and short labels, because the page is narrow. Do not set colours or a theme: the page has its own. Put a label with special characters in double quotes. Keep a plain text block for a folder tree or a field-by-field list.`;
 /** The page shows these files in the answer (web/src/media.tsx). Each session has its own folder, so a second "after.png" never takes the place of another one. */
@@ -235,7 +236,15 @@ export class LiveSession {
   #hold = new Hold();
   /** Tools of the servers that have a profile of this session. */
   #ownTools: string[] = [];
+  /** Those servers. Each change of the list must name them all. */
+  #servers: Record<string, McpServerConfig> = {};
   #own: Promise<void>;
+  /** Your own Chrome, while this session uses it. */
+  chrome: Uses | null = null;
+  /** The sites that you allowed there. */
+  #sites: string[] = [];
+  /** In your Chrome, a password that Claude did not type is in the tab where Claude works. */
+  #password = false;
   /** When Claude last did a step in a browser. */
   browserUsed = 0;
   /** A restart of the dashboard closed its browser. */
@@ -264,6 +273,7 @@ export class LiveSession {
     const was = o.resume ? knownBrowser(o.resume) : undefined, mine = was && ![...live.values()].some((s) => s.browser === was.name);
     this.browser = mine ? was.name : freshName();
     this.#lost = Boolean(mine && was.open && was.used < STARTED);
+    this.chrome = (mine && was.chrome) || null; // the extension still says no when it ended meanwhile
     const last = this.items.findLast((i) => i.kind === "text");
     if (last?.kind === "text") this.#line = statusLine(last.text);
     this.#query = query({
@@ -333,12 +343,38 @@ export class LiveSession {
   /** Starts Playwright's server again with a profile of this session. Its tools keep their names, and so your permissions. */
   async #ownProfile(): Promise<void> {
     try {
-      const own = ownServers(await inTime(this.#query.mcpServerStatus()), join(PROFILES, this.browser));
-      if (!Object.keys(own).length) return;
-      const { errors } = await inTime(this.#query.setMcpServers(own));
+      const own = (this.#servers = ownServers(await inTime(this.#query.mcpServerStatus()), join(PROFILES, this.browser)));
+      if (!Object.keys(own).length && !this.chrome) return;
+      const errors = await this.#putServers();
       this.#ownTools = Object.keys(own).map((name) => `mcp__${name.replace(/[^a-zA-Z0-9_-]/g, "_")}__`);
       for (const [name, why] of Object.entries(errors)) console.error(`Session ${this.id.slice(0, 8)}: ${name} did not start with its own profile: ${why.slice(0, 200)}`);
     } catch (e) { if (!this.#ended) console.error(`Session ${this.id.slice(0, 8)} shares the browser profile of its folder: ${(e as Error).message}`); }
+  }
+  async #putServers(): Promise<Record<string, string>> { return (await inTime(this.#query.setMcpServers({ ...this.#servers, ...(this.chrome && { [MINE]: mineServer(this.browser, this.chrome) }) }))).errors; }
+  /** You gave Claude your own Chrome, or took it back. Null: the tools are gone, and a step that runs ends. */
+  async useChrome(uses: Uses | null): Promise<void> {
+    await this.#own;
+    const before = this.chrome;
+    if (before?.id === uses?.id && before?.key === uses?.key) return;
+    this.chrome = uses; this.#sites = []; this.#password = false; // from now on the hook below looks at it
+    this.#hold.giveBack(); // it was control of the other browser
+    try {
+      const why = (await this.#putServers())[MINE];
+      if (why) throw new Error(`Playwright did not start: ${why.slice(0, 200)}`);
+    } catch (e) { if (uses) this.chrome = before; throw e; } finally { rememberBrowser(this.id, this.browser, knownBrowser(this.id)?.open ?? false, undefined, this.chrome); }
+  }
+  /** Of your Chrome. Claude asks "Allow x in Chrome" while a window there asks the same. Your yes in that window answers both. */
+  setSites(sites: string[], password: boolean): void {
+    this.#sites = sites; this.#password = password;
+    for (const p of this.pending) {
+      const all = p.tool === "AskUserQuestion" ? (p.input as { questions?: { question?: unknown; options?: { label?: unknown }[] }[] }).questions : undefined, question = all?.length === 1 ? String(all[0].question) : "";
+      if (sites.includes(question.match(/^Allow (\S+) in Chrome\??$/)?.[1] ?? "") && all![0].options?.some((o) => o?.label === "Done")) this.answer(p.requestId, { behavior: "allow", updatedInput: { ...p.input, answers: { [question]: "Done" } } });
+    }
+  }
+  /** Why this step in a browser may not run now. */
+  #refuses(tool: string, input: unknown): string | null {
+    if (tool.startsWith(MINE_TOOL) !== Boolean(this.chrome)) return this.chrome ? OTHER : ENDED;
+    return this.#hold.refuses(tool, input) ?? (this.#password && !LEAVES.test(tool) ? PASSWORD : null);
   }
   #stepIsFree(): boolean { return this.#hold.isFree([...this.#waiting.values()].map((w) => w.toolUseId)); }
   /** You take or give back the browser. True when no step of Claude runs in it. */
@@ -359,13 +395,13 @@ export class LiveSession {
     if (gone) { this.#hold.giveBack(); this.#hold.closed(); this.#note(false); }
   }
   /** Kept only after a first step in a browser: most sessions never use one. */
-  #note(open: boolean): void { if (open || knownBrowser(this.id)) rememberBrowser(this.id, this.browser, open); }
+  #note(open: boolean): void { if (open || knownBrowser(this.id)) rememberBrowser(this.id, this.browser, open, undefined, this.chrome); }
   #browserHooks(): Options["hooks"] {
     const ends: HookCallbackMatcher = { matcher: BROWSER_TOOL, hooks: [async (_, id) => { if (id) this.#hold.end(id); this.browserUsed = Date.now(); return {}; }] };
     return {
       // "block": when this check itself fails, the tool does not run.
       PreToolUse: [{ matcher: BROWSER_TOOL, onFailure: "block", hooks: [async (e, id) => {
-        const why = e.hook_event_name === "PreToolUse" ? this.#hold.refuses(e.tool_name, e.tool_input) : null;
+        const why = e.hook_event_name === "PreToolUse" ? this.#refuses(e.tool_name, e.tool_input) : null;
         if (why) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } };
         if (id) this.#hold.begin(id);
         this.browserUsed = Date.now();
@@ -623,7 +659,7 @@ export class LiveSession {
     return new Promise((resolve) => {
       const settle = (r: PermissionResult) => {
         if (!this.#waiting.delete(ctx.requestId)) return;
-        const why = r.behavior === "allow" ? this.#hold.refuses(tool, input) : null; // you can take control while it waits
+        const why = r.behavior === "allow" ? (tool.startsWith(MINE_TOOL) ? this.#refuses(tool, input) : this.#hold.refuses(tool, input)) : null; // you can take control while it waits
         if (why) r = { behavior: "deny", message: why };
         if (r.behavior === "deny") this.#hold.end(ctx.toolUseID);
         resolve(r);
@@ -631,6 +667,7 @@ export class LiveSession {
       };
       const rules = ctx.suppressAlwaysAllowRule || ctx.autoModeUnchecked ? { updates: [], labels: [] } : sessionRules(ctx.suggestions);
       this.#waiting.set(ctx.requestId, { pending: { requestId: ctx.requestId, tool, input, reason: ctx.decisionReason, diff: toolDiff(tool, input), always: rules.labels }, toolUseId: ctx.toolUseID, rules: rules.updates, settle });
+      if (this.#sites.length) this.setSites(this.#sites, this.#password); // you were faster than the question
       ctx.signal.addEventListener("abort", () => settle({ behavior: "deny", message: "The request was cancelled." }), { once: true });
       this.#emitPending();
     });
@@ -741,7 +778,7 @@ export class LiveSession {
     const browser = knownBrowser(this.id), chosen = chosenFor(this.id);
     this.id = id;
     rememberChosen(id, chosen);
-    if (browser?.name === this.browser) rememberBrowser(id, this.browser, browser.open);
+    if (browser?.name === this.browser) rememberBrowser(id, this.browser, browser.open, undefined, this.chrome);
     live.set(id, this);
     this.items = [{ kind: "note", text: "New conversation. The earlier one is saved in the list." }];
     this.todos = [];

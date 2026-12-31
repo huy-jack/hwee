@@ -6,7 +6,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { findMedia, sendMedia } from "./src/media.ts";
 import { KEYS_SAY } from "./src/secrets.ts";
 import { showScreen, touchScreen, withBrowsers } from "./src/browser.ts";
+import { askChrome, beginDoor, isDoor, joinDoor, joinLine, LINE, stopChrome } from "./src/my-chrome.ts";
 import { clearLogins, closeBrowser, closeQuiet, sweepUnused } from "./src/tidy.ts";
+import { CHROME_PATH, endLine, isExtension, joinChrome, newLine, removeChrome, shownChromes } from "./src/chromes.ts";
 import { endHelpers } from "./src/connect.ts";
 import { earlier, promptAt } from "./src/earlier.ts";
 import { earlierPrompts, findDocs, findFiles, findImage, imagesBeside, MAX_DOC, MAX_IMAGE, MAX_UPLOAD, readDoc, saveFile, searchAll, searchConversation, sweepFiles } from "./src/extras.ts";
@@ -101,7 +103,7 @@ function logIn(req: IncomingMessage, res: ServerResponse, key?: string): void {
   res.setHeader("set-cookie", cookieOf(secret, https));
 }
 /** The password works only here and through Tailscale. On the open internet everybody could try it. */
-const NOT_PUBLIC: Record<string, string> = { "/api/login": "log in with the password", "/api/password": "change the password", "/api/passkeys/new": "add a passkey", "/api/passkeys/add": "add a passkey", "/api/invite/new": "invite a person", "/api/phone/new": "add a device" };
+const NOT_PUBLIC: Record<string, string> = { "/api/login": "log in with the password", "/api/password": "change the password", "/api/passkeys/new": "add a passkey", "/api/passkeys/add": "add a passkey", "/api/invite/new": "invite a person", "/api/phone/new": "add a device", "/api/chromes/new": "connect a Chrome" };
 /** The address that a passkey is for. */
 function siteFor(req: IncomingMessage) {
   const site = siteOf(req.headers);
@@ -513,6 +515,10 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       return json(res, 200, newLink(address, me.id));
     }
     case "/api/phone/cancel": endLink(); return json(res, 200, {});
+    // The page is open in the browser that you connect, so its own address is the right one.
+    case "/api/chromes/new": return json(res, 200, newLine(`${isHttps(req.headers) ? "https" : "http"}://${req.headers.host}`, me.id));
+    case "/api/chromes/cancel": endLine(); return json(res, 200, {});
+    case "/api/chromes/remove": removeChrome(body.id); return json(res, 200, {});
     case "/api/push/on": {
       const device = parseDevice(body);
       if (!device) throw new HttpError(400, "This browser sent a bad subscription.");
@@ -551,6 +557,12 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       await (body.do === "close" ? closeBrowser(name) : clearLogins(name));
       return json(res, 200, {});
     }
+    case "chrome": {
+      const session = (await openSessions()).sessions.find((s) => s.id === id);
+      if (!session?.browser) throw new HttpError(409, "This session is not open in Hwee.");
+      if (body.do === "use") askChrome(session.browser, session.title, body.chrome); else if (body.do === "stop") await stopChrome(session.browser); else throw new HttpError(400, "Choose use or stop.");
+      return json(res, 200, {});
+    }
     case "clean": {
       const path = await findTranscript(parseProfile(body.profile), id), pieces: any[] = Array.isArray(body.pieces) ? body.pieces : [];
       if (!path || !pieces.length || pieces.length > 5_000) throw new HttpError(400, "Choose what to delete first.");
@@ -576,6 +588,11 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
   }
 }
 
+/** The same for your own Chrome as for a terminal. */
+async function admitChrome(req: IncomingMessage): Promise<void> {
+  if (isPublic(req.headers)) throw new HttpError(403, "This is the public address. Turn on Tailscale on this device to use its Chrome.");
+  await refuseHidden("connect a Chrome");
+}
 /** A terminal is only for you at home or through Tailscale, also to look at. */
 async function admitTerminal(req: IncomingMessage): Promise<void> {
   if (isPublic(req.headers)) throw new HttpError(403, "This is the public address. Turn on Tailscale on this device to use a terminal.");
@@ -664,6 +681,7 @@ const server = createServer({ connectionsCheckingInterval: 5_000 }, async (req, 
         passkeys: keys.map(({ id, name, invited = false, made, used, site: at }) => ({ id, name, invited, made, used, site: at === site?.name ? "" : at })), open, can: Boolean(site) && !open, invite: shownInvite(),
       });
     }
+    if (at === "GET /api/chromes") return json(res, 200, { ...shownChromes(), open });
     if (at === "GET /api/phone") return json(res, 200, await phoneState(me, open));
     await api(req, res, url, me);
   } catch (e) {
@@ -678,13 +696,22 @@ const server = createServer({ connectionsCheckingInterval: 5_000 }, async (req, 
 server.maxHeadersCount = 0;
 // The headers of a request are short, so they come at once. Node waits a minute for them, which is long for a line that a stranger holds.
 server.headersTimeout = SOON;
-/** A WebSocket: only a terminal has one. A browser lets every site open one to here and sends your login along, so its origin must be this page. */
+/** A WebSocket: of a terminal, or of the extension in your own Chrome. A browser lets every site open one to here and sends your login along, so for a terminal the origin must be this page. The extension has a secret of its own, and a login counts nothing there. */
 server.on("upgrade", (req, socket, head) => void (async () => {
   socket.on("error", () => socket.destroy());
   try {
     const url = URL.canParse(req.url ?? "", "http://dashboard") ? new URL(req.url!, "http://dashboard") : null, id = url?.pathname.match(/^\/api\/terminals\/([0-9a-f-]{36})\/ws$/)?.[1];
     if (!isKnown(req.headers.host) && !isKnown(req.headers.host, ownNames(HOST))) throw new HttpError(403, refusal(req.headers.host));
-    if (!url || !id || req.headers.upgrade?.toLowerCase() !== "websocket") throw new HttpError(404, "Not found.");
+    const path = url?.pathname ?? "", ticket = path.match(LINE)?.[1];
+    if (!url || !(id || ticket || isDoor(path) || path === CHROME_PATH) || req.headers.upgrade?.toLowerCase() !== "websocket") throw new HttpError(404, "Not found.");
+    if (isDoor(path)) { pages.add(socket); socket.on("close", () => pages.delete(socket)); return await joinDoor(req, socket, head, path); }
+    if (!id) {
+      if (!isExtension(req.headers.origin)) throw new HttpError(403, "Wrong origin.");
+      pages.add(socket); socket.on("close", () => pages.delete(socket));
+      await admitChrome(req);
+      if (!socket.destroyed) ticket ? joinLine(req, socket, head, ticket) : joinChrome(req, socket, head);
+      return;
+    }
     if (!req.headers.origin || !isOwn(req.headers.origin, req.headers.host)) throw new HttpError(403, "Wrong origin.");
     const me = whoIs(req.headers);
     if (!me) throw new HttpError(401, "Log in first.");
@@ -697,6 +724,7 @@ server.on("upgrade", (req, socket, head) => void (async () => {
 /** With DASHBOARD_SPLIT=1 the sessions are in their own service (host.ts), and a restart here does not stop them. Without it, this one service runs both. */
 const host = process.env.DASHBOARD_SPLIT === "1" ? null : await import("./host.ts"), shells = process.env.DASHBOARD_SPLIT === "1" ? null : await import("./terminals.ts");
 await host?.listen(); await shells?.listen();
+beginDoor(HOST);
 await new Promise<void>((done) => server.listen(PORT, HOST, done));
 console.log(`Hwee on http://${HOST}:${PORT}, token in ${TOKEN_FILE}`);
 host?.begin();

@@ -13,11 +13,16 @@
     "dev": "vite",
     "build": "vite build",
     "prepare": "vite build",
-    "check": "tsc && tsc -p web",
+    "check": "tsc && tsc -p web && tsc -p extension",
     "test": "node --test",
     "check:page": "node page-check/run.ts --new",
     "check:motion": "node page-check/motion.ts",
     "shots": "node page-check/shots.ts",
+    "extension": "node scripts/extension.ts",
+    "check:extension": "node page-check/extension.ts",
+    "check:attack": "node page-check/attack.ts",
+    "check:tools": "node page-check/own-tools.ts",
+    "check:whole": "node page-check/own-whole.ts --window",
     "package": "node scripts/pack.ts",
     "release": "node scripts/release.ts",
     "release:key": "node scripts/release-key.ts",
@@ -26,6 +31,7 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.357",
     "@lydell/node-pty": "1.2.0-beta.19",
+    "@playwright/mcp": "0.0.88",
     "@simplewebauthn/browser": "14.2.0",
     "@simplewebauthn/server": "14.2.1",
     "@xterm/addon-fit": "0.11.0",
@@ -48,6 +54,7 @@
     "ws": "8.23.4"
   },
   "devDependencies": {
+    "@types/chrome": "0.3.10",
     "@types/node": "24.9.2",
     "@types/pngjs": "6.0.5",
     "@types/react": "19.3.4",

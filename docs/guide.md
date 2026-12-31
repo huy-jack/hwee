@@ -63,7 +63,30 @@ Is the phone lost? Open **Settings**, **Security**, log it out and remove its pa
 > [!WARNING]
 > With `hwee phone --public` the phone needs no Tailscale, but everybody on the internet can open the login page. This is the way with more risk. Read [the README](../README.md#on-your-phone-or-another-computer) first.
 
-## 4. When something does not work
+## 4. Let Claude use your own Chrome
+
+Claude has a browser of its own, without your logins. When it needs a website where you are logged in, it can work in the Chrome on your computer.
+
+Connect that Chrome once:
+
+1. Open Hwee in the Chrome that Claude should use. Go to **Settings**, **Security**, and add the extension with the link there.
+2. Press **Connect a Chrome**. Then press the Hwee button at the top right of Chrome, and give this Chrome a name.
+
+Then, in a session:
+
+1. Open the browser panel and press **Use my Chrome**.
+2. A small window opens in Chrome. Write the website that Claude needs, and press **Allow**.
+3. Claude opens tabs of its own there. When it needs another website, the small window asks you again.
+
+To end it, press **Stop**, in the panel or on the Hwee button in Chrome. It also ends after 30 minutes without a step of Claude.
+
+> [!WARNING]
+> On a website that you allow, Claude can do all that you can do there: send, buy and delete. A page can also contain false instructions for Claude. Allow few websites, and no mail or bank without a good reason.
+
+- An allowed website is open to every session that runs on this Hwee, until you stop.
+- The cookies of your logins and the files of your computer stay closed to Claude. While there is a password in a page that you or Chrome wrote, Claude cannot look at that page.
+
+## 5. When something does not work
 
 Run this first. It checks everything, and a line with `!!` is one to look at.
 

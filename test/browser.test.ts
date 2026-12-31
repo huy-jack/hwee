@@ -74,7 +74,7 @@ test("you see Claude's browser, log in there, and give it back", async (t) => {
   let browser;
   try { browser = await chromium.launch(); } catch { return t.skip("No Chromium for this Playwright on this computer."); }
   const NAME = "dashboard-test", held: boolean[] = []; let ready = false;
-  const host = createServer(async (req, res) => { const b = await readBody(req); held.push(b.on); assert.equal(b.name, NAME); res.end(JSON.stringify({ ready })); });
+  const host = createServer(async (req, res) => { if (req.url === "/live") return void res.end(JSON.stringify({ sessions: [{ id: "s1", browser: NAME }], moves: [] })); const b = await readBody(req); held.push(b.on); assert.equal(b.name, NAME); res.end(JSON.stringify({ ready })); });
   await listen(host, SOCKET);
   const site = createServer((req, res) => { res.setHeader("content-type", "text/html"); res.end(req.url === "/two" ? "<title>Second</title>code" : `<title>Login</title><body style="margin:0"><input id=u style="display:block;height:40px;width:300px"><input id=p type=password style="display:block;height:40px;width:300px"><button style="display:block;height:40px" onclick="document.title='in as '+u.value+'/'+p.value;p.value='';window.open('/two')">Go</button>`); });
   await listen(site);
@@ -95,7 +95,7 @@ test("you see Claude's browser, log in there, and give it back", async (t) => {
   return { got, of, post, act: (...events: Touch[]) => post({ events }), control: () => of("control").at(-1)?.control };
   };
   const { got, of, post, act, control } = panel(stop);
-  await until("a picture", () => of("frame").length);
+  await until("a picture and the tabs", () => of("frame").length && of("tabs").length); // in any order
   assert.deepEqual([of("frame")[0].width, of("frame")[0].height, Buffer.from(of("frame")[0].data, "base64").subarray(0, 2).toString("hex")], [800, 600, "ffd8"]);
   assert.equal(of("tabs").at(-1)!.tabs[0].title, "Login");
 

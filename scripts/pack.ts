@@ -15,7 +15,7 @@ const ROOT = join(import.meta.dirname, ".."), OUT = join(ROOT, "out"), STAGE = j
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")), lock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8")).packages;
 const tool = (name: string, ...args: string[]) => execFileSync(process.execPath, [join(ROOT, "node_modules", name), ...args], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
 /** The server and the command `hwee` need only these. The rest of `dependencies` is inside the built page, and `qr` is in both. */
-const SERVER = ["@anthropic-ai/claude-agent-sdk", "web-push", "sherpa-onnx-node", "@simplewebauthn/server", "qr", ...TERM_PACKAGES];
+const SERVER = ["@anthropic-ai/claude-agent-sdk", "web-push", "sherpa-onnx-node", "@simplewebauthn/server", "qr", "@playwright/mcp", ...TERM_PACKAGES];
 
 rmSync(OUT, { recursive: true, force: true }); mkdirSync(APP, { recursive: true });
 tool("vite/bin/vite.js", "build", "--logLevel", "error");
@@ -39,7 +39,7 @@ function part(entry: string, packages: string): string {
   for (const [file, text] of [...loads(join(ROOT, entry))].sort(([a], [b]) => (a < b ? -1 : 1))) hash.update(`\0${file.slice(ROOT.length)}\0${text}`);
   return hash.digest("hex").slice(0, 12);
 }
-const build: Build & { unit: string } = { version: pkg.version, date: new Date().toISOString().slice(0, 10), part: part("host.ts", pkg.dependencies[SERVER[0]]), terminals: part("terminals.ts", TERM_PACKAGES.map((d) => pkg.dependencies[d]).join(" ")), unit: unitPrint() };
+const build: Build & { unit: string } = { version: pkg.version, date: new Date().toISOString().slice(0, 10), part: part("host.ts", `${pkg.dependencies[SERVER[0]]} ${pkg.dependencies["@playwright/mcp"]}`), terminals: part("terminals.ts", TERM_PACKAGES.map((d) => pkg.dependencies[d]).join(" ")), unit: unitPrint() };
 writeFileSync(join(APP, "build.json"), JSON.stringify(build));
 
 /** What is built into the page keeps its licence. A package without a licence file is named with its licence. */

@@ -1,0 +1,14 @@
+Hwee extension
+
+Parts of this extension are made from the extension of Playwright:
+  Copyright (c) Microsoft Corporation, licensed under the Apache License, Version 2.0 (see LICENSE.txt).
+  Source: https://github.com/microsoft/playwright, folder packages/extension, commit 0b42939eb4c6c2a6920eebefa130c29e52f411a2
+
+Changed by Hwee, in client.js, tabs.js and groups.js of the source (built into background.js):
+  - The extension opens the connection itself, to your own Hwee. The page to connect and the list of tabs are gone.
+  - Commands are refused unless they are on a list. The original has a list of refused ones.
+  - Only sites that you allowed can open in these tabs. Events and answers of other sites are not passed on.
+  - Cookies, Authorization headers and the body of requests are taken out.
+  - Files and the clipboard of your computer are refused.
+  - A password that Claude did not type pauses the tab.
+  - A tab that you move into the group is not taken over.

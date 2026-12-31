@@ -44,6 +44,8 @@ export class Fixture {
   locked = false;
   /** Whether an invite link opens from the internet. */
   funnel: boolean | null = true;
+  /** Your own Chromes, in Settings, Security. */
+  chromes = { left: 0, open: false, chromes: [] as { id: string; name: string; made: number; seen: number; on: boolean }[] };
   /** What the login screen offers, and what Settings, Security shows. */
   ways = { password: true, passkey: false };
   access: any = { open: false, can: true, invite: null, passkeys: [{ id: "k1", name: "iPhone, Safari", made: data.NOW - 3 * 86_400_000, used: data.NOW - 7_200_000, site: "" }, { id: "k2", name: "Mac, Chrome", made: data.NOW - 40 * 86_400_000, used: null, site: "old-name.example.ts.net" }],
@@ -191,6 +193,10 @@ export class Fixture {
       case "POST /api/invite/cancel": this.access = { ...this.access, invite: null }; return {};
       case "POST /api/invite/ask": return { challenge: "AAAA", rp: { name: "Hwee", id: "127.0.0.1" }, user: { id: "AAAA", name: "Anna", displayName: "Anna" }, pubKeyCredParams: [{ alg: -7, type: "public-key" }] };
       case "POST /api/invite/add": return {};
+      case "GET /api/chromes": return this.chromes;
+      case "POST /api/chromes/new": this.chromes = { ...this.chromes, left: 300_000 }; return { line: `https://box.example.ts.net/#/chrome/${"0123456789abcdef".repeat(4)}`, left: 300_000 };
+      case "POST /api/chromes/cancel": this.chromes = { ...this.chromes, left: 0 }; return {};
+      case "POST /api/chromes/remove": this.chromes = { ...this.chromes, chromes: this.chromes.chromes.filter((c) => c.id !== body.id) }; return {};
       case "GET /api/phone": return this.phone;
       case "POST /api/phone/new": this.phone = { ...this.phone, link: { made: data.NOW, left: 600_000 } }; return { link: `https://box.example.ts.net/#/phone/${"0123456789abcdef".repeat(4)}`, made: data.NOW };
       case "POST /api/phone/cancel": this.phone = { ...this.phone, link: null }; return {};

@@ -60,6 +60,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **Free the disk** | Delete the pictures and videos of a session, or, for all sessions together, the pictures in temporary folders that Claude only looked at. A file that you gave, that is in Git or that another session uses stays. What you delete can come back for 7 days |
 | **See diagrams** | A diagram in an answer is a picture. Zoom in, copy it or save it |
 | **Watch the browser** | See the page that Claude has open, and take over for a login |
+| **Lend Claude your own Chrome** | Claude works in the Chrome on your computer, where you are logged in. You allow each website there, and one press ends it. See [how it works](#your-own-chrome) |
 | **Keep work and private apart** | A profile for each Claude login, with its own folders |
 | **Go on when a limit stops you** | Hwee says which limit it is and when it resets. A session can continue in another profile, with its whole conversation or a short brief |
 | **Choose the look** | Six themes, one of them in the colours of Dracula, and your own main colour, fonts and sizes. Each device keeps its own |
@@ -280,6 +281,7 @@ Then open http://localhost:5198. The microphone works there too.
 - After 5 wrong passwords in 15 minutes, that device waits. Your other devices can still log in. After 20 wrong ones from all devices together, everybody waits. At a public address the password never works.
 - A page of another site cannot reach Hwee through your browser: Hwee answers only under its own names, and a request with the origin of another site is refused.
 - A terminal opens only at home or through Tailscale, never at the public address. Hwee writes down nothing of what you type there, and Claude sees nothing of it until you send it.
+- Your own Chrome: the extension in Chrome decides what Claude may do there, not Hwee. Claude can run commands on the computer of Hwee, so a rule there would not hold.
 - Your password is saved only as a hash. Hwee never sees the password or the token of your Claude login.
 - Linear, Jira and Bitbucket: Hwee uses the connection of Claude and keeps no key. It changes a ticket only when you press a button, and it changes nothing in Bitbucket.
 - A device stays logged in for 90 days, or until you do not use it for 30 days.
@@ -338,6 +340,38 @@ Hwee uses the connections of Claude Code, and each profile has its own. **Settin
 - Only bitbucket.org works, not a Bitbucket server of your own (Data Center).
 </details>
 
+<a id="your-own-chrome"></a>
+<details>
+<summary><b>Your own Chrome: what Claude can do there</b></summary>
+
+Connect it in **Settings, Security**. The [guide](docs/guide.md#4-let-claude-use-your-own-chrome) has the steps. Chrome opens the connection to Hwee, so your computer needs no open port and no tunnel.
+
+What the extension holds back:
+
+- Every website that you did not allow, also as a link, a popup or a frame. The names are exact: `accounts.example.com` does not open `mail.example.com`. Only `www.` counts as the same.
+- Hwee itself. On its page Claude could answer its own requests, so its address is always closed, also when you allow the name of that computer. Other ports there work.
+- Cookies, login headers, files of your computer and its clipboard.
+- A page with a password that you or Chrome wrote, until the field is empty. You can press **Continue anyway** on the Hwee button.
+- Your other tabs. Claude gets tabs of its own, in a group with the name of the session.
+
+What stays possible, so allow few websites:
+
+- On an allowed website Claude can do all that you can do there: send, buy, delete. A page can also contain false instructions for Claude.
+- An allowed website is open to every session, not only to one, until **Stop** or 30 minutes without a step.
+- A script on an allowed page can read the cookies that the website leaves open to scripts. The cookie of a login is normally closed to them.
+- When you give Claude the page back after a login in the panel, what you typed there counts as Claude's. The panel warns you if a password is still in the page.
+- A script that Claude put in its tab before you type a password there can copy that password, also after the page is loaded again. The safe way is to log in in a tab of your own: the login then counts in Claude's tab too.
+- A popup to another website sends one request, with your cookies for it, before it is closed. Claude reads nothing of the answer.
+- What Claude downloads there is saved on your computer.
+
+Good to know:
+
+- Chrome shows a bar that says the extension is debugging this browser. **Cancel** there ends the access too.
+- Back in a tab of Claude loads the page again, so text that was typed there is gone.
+- Some other extensions, such as a password manager, put a frame of their own in a page. Chrome then stops our extension in that tab, and Claude has to open a new one.
+- The extension is off until you turn it on, and again after each start of Chrome.
+</details>
+
 <details>
 <summary><b>Terminals: what goes on and what ends</b></summary>
 
@@ -391,6 +425,11 @@ That writes `out/hwee-<version>.tgz`, the same kind of file as in Releases. For 
 | `npm run check` | Checks the types |
 | `npm test` | Runs the tests |
 | `npm run check:page` | Checks the page in a browser. Load that once: `npx playwright-core install chromium` |
+| `npm run extension` | Builds the extension for your own Chrome, in `out/extension` |
+| `npm run check:extension` | Checks that extension in a real Chromium, with a real Hwee |
+| `npm run check:attack` | Tries to break the rules of the extension: other websites, cookies, files, passwords |
+| `npm run check:tools` | Claude's real browser tools, through the extension |
+| `npm run check:whole` | Your own Chrome from the first press to Stop, with a real Claude Code and a made-up API. It opens a window: without a screen, put `xvfb-run -a -s "-screen 0 1600x1100x24"` before it |
 | `npm run shots` | Draws the pictures of this page again |
 
 ---

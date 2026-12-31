@@ -3,6 +3,7 @@ import { accessSync, constants, existsSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
+import type { Uses } from "./door.ts";
 import { holderOf, type Holder } from "./holder.ts";
 import { claudeEnv, dirOf, HOME, nameOf, profileIds, type Profile } from "./profile.ts";
 import { stopIn, type Stop } from "./stop.ts";
@@ -52,6 +53,8 @@ export type Session = {
   runs?: string[];
   /** The name under which its browsers are shared. Only between the two services: the page gets `browsing`. */
   browser?: string;
+  /** Your own Chrome, when this session uses it. Only between the two services. */
+  chrome?: Uses;
   /** When Claude last did a step in a browser. Only between the two services. */
   used?: number;
   /** The dashboard restarted at this time, and that closed its browser. */

@@ -4,9 +4,11 @@ import { readdir, readFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { connect } from "node:net";
 import { join } from "node:path";
+import type { Uses } from "./door.ts";
 import { HttpError } from "./http.ts";
-import { holdBrowser, openSessions } from "./link.ts";
-import { notedBrowser } from "./own.ts";
+import { holdBrowser, openSessions, useChrome } from "./link.ts";
+import { isOver, mineOf, onMine, type Mine } from "./my-chrome.ts";
+import { mineName, notedBrowser } from "./own.ts";
 import type { Session } from "./sessions.ts";
 import { hasProfile } from "./tidy.ts";
 import { CACHE, EXT } from "./paths.ts";
@@ -39,7 +41,7 @@ export type FromView = { type: "frame"; data: string; width: number; height: num
 type Checked = { type: "checked"; secret: boolean };
 type Owned = { type: "owned" };
 /** What the page gets. `control`: "wait" means Claude first finishes its step. */
-export type ScreenEvent = FromView | { type: "open"; view: string } | /** `logins`: the session has a profile. `others`: sessions that use the same Chrome on your Mac. `hidden`: Claude has a browser open, but it is not found. */ { type: "about"; logins: boolean; remote: boolean; others: string[]; hidden: boolean } | { type: "control"; control: "claude" | "wait" | "you"; text?: string };
+export type ScreenEvent = FromView | { type: "open"; view: string } | /** `logins`: the session has a profile. `others`: sessions that use the same Chrome on your Mac. `hidden`: Claude has a browser open, but it is not found. */ { type: "about"; logins: boolean; remote: boolean; others: string[]; hidden: boolean; /** Your own Chromes, and the one that this session uses. */ mine: Mine } | { type: "control"; control: "claude" | "wait" | "you"; text?: string };
 
 /* ---------- which browsers there are ---------- */
 /** One such file never changes: a new browser gets a new one. Old ones stay there for weeks, so each is read once. */
@@ -73,8 +75,8 @@ export async function sharedBrowsers(names: Set<string>, dir = SHARED): Promise<
 
 /** Marks the sessions that have a browser open, for the button on the page. The name itself stays here. */
 export async function withBrowsers(sessions: Session[]): Promise<Session[]> {
-  const open = new Set((await sharedBrowsers(new Set(sessions.flatMap((s) => s.browser ?? [])))).map((b) => b.name));
-  return sessions.map(({ browser, used, ...s }) => (browser && open.has(browser) ? { ...s, browsing: true } : s));
+  const nameNow = (s: Session) => (s.browser && s.chrome ? mineName(s.browser) : s.browser), open = new Set((await sharedBrowsers(new Set(sessions.flatMap((s) => nameNow(s) ?? [])))).map((b) => b.name));
+  return sessions.map((all) => { const { browser: _, used: __, chrome: ___, ...s } = all, name = nameNow(all); return name && open.has(name) ? { ...s, browsing: true } : s; });
 }
 
 /* ---------- what you do in it ---------- */
@@ -113,13 +115,14 @@ export function endControl(name: string): void { for (const v of views.values())
 /** Claude opened a browser, and did not close it. The first step is noted before the browser is there, so a short time without one is normal. */
 export const isMissing = (name: string, now = Date.now()): boolean => { const n = notedBrowser(name); return n?.open === true && now - n.used > 10_000; };
 /** What the panel says about the browser, next to its picture. */
-async function about(name: string, mine: Shared[]): Promise<ScreenEvent> {
-  const remote = mine.some((b) => b.remote), others: string[] = [];
+async function about(name: string, mine: Shared[], uses?: Uses): Promise<ScreenEvent> {
+  // In your own Chrome each session has tabs of its own.
+  const remote = !uses && mine.some((b) => b.remote), others: string[] = [];
   if (remote) {
     const open = (await openSessions()).sessions.filter((s) => s.browser && s.browser !== name), there = await sharedBrowsers(new Set(open.map((s) => s.browser!)));
     others.push(...open.filter((s) => there.some((b) => b.remote && b.name === s.browser)).map((s) => s.title));
   }
-  return { type: "about", logins: await hasProfile(name), remote, others, hidden: !mine.length && isMissing(name) };
+  return { type: "about", logins: await hasProfile(name), remote, others, hidden: !uses && !mine.length && isMissing(name), mine: mineOf(name, uses) };
 }
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -128,11 +131,15 @@ export async function showScreen(res: ServerResponse, session: string, name: str
   const child = fork(join(import.meta.dirname, `browser-view${EXT}`), [], { env: VIEW_ENV(), execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
   const view: View = { id: randomUUID(), session, name, child, control: "claude", fits: false, closed: false, tell: (e) => { if (!view.closed) res.write(`data: ${JSON.stringify(e)}\n\n`); } };
   views.set(view.id, view);
-  let said = "";
+  let said = "", chrome: string | undefined, first = true;
   const look = async () => {
-    const browsers = await sharedBrowsers(new Set([name]));
+    let uses = (await openSessions()).sessions.find((s) => s.browser === name)?.chrome;
+    if (uses && isOver(uses)) { await useChrome(name, null); uses = undefined; }
+    if (!first && uses?.key !== chrome) endControl(name); // what you controlled is not shown any more
+    first = false; chrome = uses?.key;
+    const browsers = await sharedBrowsers(new Set([uses ? mineName(name) : name]));
     if (child.connected) child.send({ type: "browsers", browsers } satisfies ToView);
-    const e = await about(name, browsers), now = JSON.stringify(e);
+    const e = await about(name, browsers, uses), now = JSON.stringify(e);
     if (now !== said) { said = now; view.tell(e); }
   };
   const timers = [
@@ -140,8 +147,9 @@ export async function showScreen(res: ServerResponse, session: string, name: str
     setInterval(() => { if (view.control === "you") holdBrowser(name, true).catch(() => {}); }, RENEW_MS),
     setInterval(() => res.write(": keep-alive\n\n"), 20_000),
   ];
+  const off = onMine(() => void look().catch(() => {}));
   // Your control is not given back here: a phone drops the page when you look up a code in another app.
-  const end = () => { if (view.closed) return; view.closed = true; timers.forEach(clearInterval); views.delete(view.id); if (child.connected) child.disconnect(); res.end(); };
+  const end = () => { if (view.closed) return; view.closed = true; timers.forEach(clearInterval); off(); views.delete(view.id); if (child.connected) child.disconnect(); res.end(); };
   res.on("close", end);
   child.on("error", end); child.on("exit", end); // the page connects again by itself
   child.on("message", (m: FromView | Checked | Owned) => { if (m.type !== "checked" && m.type !== "owned") view.tell(m); });

@@ -3,14 +3,15 @@ import { takeOver } from "./actions.tsx";
 import { answeredIn, attempt, call, copyText, message } from "./api.ts";
 import { useBack } from "./ask.tsx";
 import { stepWords } from "./browser-step.ts";
-import { DONE, handoffOf, SKIP } from "./handoff.ts";
+import { DONE, handoffOf, siteOf, SKIP } from "./handoff.ts";
 import { dialog, fine, isLogin, slim, store } from "./lib.ts";
 import { Icon } from "./icons.tsx";
 import { leaveReview } from "./layout.tsx";
 import { askFirst } from "./moves.tsx";
+import { MineGuide, MineLine, MineOffer, useMine, useWords } from "./my-chrome.tsx";
 import { get, set, toast, useApp, useView } from "./state.ts";
 import { BLANK, isUsedUp, typed } from "./typed.ts";
-import type { ScreenEvent, Tab, Touch } from "./types.ts";
+import type { Mine, ScreenEvent, Tab, Touch } from "./types.ts";
 import { closeDialog, confirmDialog, ErrorLine, panel, Small, Soft } from "./ui.tsx";
 
 /* The browser that Claude uses, on this screen. You look at it, or you take control: then your mouse, finger and keys work in it, and Claude's browser tools wait. */
@@ -38,12 +39,12 @@ function tell(button: HTMLButtonElement | null, text: string, then?: () => void)
     await call(`/api/sessions/${v.id}/message`, { profile: s.profile, mode: s.control === "full" ? v.mode : store.get("mode", "default"), text }); answeredIn(v.id); then?.(); }));
 }
 /** No browser is open: what this is for, and a start. */
-function Guide({ title, text }: { title: string; text: string }) {
+function Guide({ title, text, own }: { title: string; text: string; /** It is your own Chrome. */ own?: boolean }) {
   const [sent, setSent] = useState(false);
   const start = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget, what = String(new FormData(form).get("what")).trim();
-    if (what) tell(form.querySelector("button"), `Use your browser for this: ${what}${/[.!?]$/.test(what) ? "" : "."} If the page needs something that only I can do, such as a login, ask me and I do it in the Browser panel.`, () => { form.reset(); setSent(true); });
+    if (what) tell(form.querySelector("button"), `Use ${own ? "my own Chrome" : "your browser"} for this: ${what}${/[.!?]$/.test(what) ? "" : "."} If the page needs something that only I can do, such as a login, ask me and I do it in the Browser panel.`, () => { form.reset(); setSent(true); });
   };
   return <div className="guide"><h4>{title}</h4><p>{text}</p>
     <form onSubmit={start}><input name="what" required maxLength={4_000} aria-label="Website, and what Claude does there" placeholder="shop.example.com, check my last order" autoComplete="off" autoCapitalize="off" /><button className="btn primary" type="submit">Ask Claude</button></form>
@@ -76,7 +77,7 @@ function useSteps(): { live: boolean; now: string; last: string; before: string 
       if (block.kind === "user" && !block.queued && found.length) break;
       if (block.kind !== "steps") continue;
       for (let t = block.tools.length - 1; t >= 0 && found.length < 2; t--) {
-        const words = stepWords(block.tools[t].name, block.tools[t].detail);
+        const words = block.tools[t].failed ? null : stepWords(block.tools[t].name, block.tools[t].detail); // a refused step opened nothing
         if (words) { if (!found.length) live = block.live && t === block.tools.length - 1; found.push(words); }
       }
     }
@@ -87,10 +88,10 @@ function useSteps(): { live: boolean; now: string; last: string; before: string 
 function Screen({ id, profile, takes = false }: { id: string; profile: string; takes?: boolean }) {
   const [tabs, setTabs] = useState<{ list: Tab[]; shown: number } | null>(null), [control, setControl] = useState<Control>("claude"), [size, setSize] = useState({ width: 0, height: 0 });
   const shown = tabs?.list.find((t) => t.id === tabs.shown);
-  const [error, setError] = useState(""), [lost, setLost] = useState(false), [secret, setSecret] = useState(false), [large, setLarge] = useState(false), [hide, setHide] = useState(false), [about, setAbout] = useState({ logins: false, remote: false, others: [] as string[], hidden: false });
+  const [error, setError] = useState(""), [lost, setLost] = useState(false), [secret, setSecret] = useState(false), [large, setLarge] = useState(false), [hide, setHide] = useState(false), [about, setAbout] = useState({ logins: false, remote: false, others: [] as string[], hidden: false, mine: { chromes: [] } as Mine }), /** Claude works in your own Chrome. */ has = about.mine.has;
   const [menu, setMenu] = useState(false), [writes, setWrites] = useState(false), /** You write another address. */ [goes, setGoes] = useState(false), /** The page gets the size of this phone while you have control. */ [fits, setFits] = useState(() => slim() && !fine());
   const steps = useSteps(), busy = useView((v) => v.session?.status === "busy"), question = useView((v) => v.pending.find((p) => handoffOf(p))), /** Your answer to this one is on its way. */ [gone, setGone] = useState("");
-  const handoff = question && question.requestId !== gone ? handoffOf(question) : "";
+  const handoff = question && question.requestId !== gone ? handoffOf(question) : "", site = siteOf(handoff);
   const lostAt = useApp((s) => s.sessions.find((x) => x.id === id)?.lost);
   const view = useRef(""), picture = useRef<HTMLImageElement>(null), frame = useRef<HTMLDivElement>(null), /** You had control when the connection broke. */ again = useRef(takes), now = useRef<Control>("claude");
   /** The first picture can come before its place is on the screen, so it is drawn from here. */
@@ -259,10 +260,10 @@ function Screen({ id, profile, takes = false }: { id: string; profile: string; t
 
   /** A phone gives the page its own size, so you can read it. The server puts it back before Claude looks. */
   useEffect(() => {
-    if (!you || about.remote || !shown) return;
+    if (!you || about.remote || has || !shown) return;
     const r = frame.current!.getBoundingClientRect(), side = (n: number) => Math.max(240, Math.min(2_000, Math.round(n)));
     if (fits) { void send({ t: "fit", width: side(r.width), height: side(r.height) }); return () => { if (now.current === "you") void send({ t: "own" }); }; }
-  }, [you, fits, about.remote, !tabs?.list.length]);
+  }, [you, fits, about.remote || Boolean(has), !tabs?.list.length]);
   // An iPhone lays its keyboard over the page. The panel ends above it, so the bar and the keys stay in view.
   useEffect(() => {
     const seen = window.visualViewport, box = frame.current?.closest("dialog");
@@ -285,26 +286,31 @@ function Screen({ id, profile, takes = false }: { id: string; profile: string; t
   const rows: (false | [sign: string, label: string, fn: () => unknown, note?: string])[] = [
     you && phone && ["back", "Back", nav("back")], you && phone && ["reload", "Reload", nav("reload")],
     ["copy", "Copy address", async () => toast((await copyText(shown!.url)) ? "Address copied." : "Could not copy the address.")],
-    web && ["out", "Open in my own browser", () => window.open(shown!.url, "_blank", "noopener,noreferrer"), "A login there does not count for Claude"],
+    web && ["out", "Open in my own browser", () => window.open(shown!.url, "_blank", "noopener,noreferrer"), has ? undefined : "A login there does not count for Claude"],
     ["zoom", large ? "Fit" : "Larger", () => setLarge(!large)],
-    you && !about.remote && phone && ["phone", fits ? "Show the page as on a computer" : "Show the page as on a phone", () => setFits(!fits)],
+    you && !about.remote && !has && phone && ["phone", fits ? "Show the page as on a computer" : "Show the page as on a phone", () => setFits(!fits)],
     you && phone && ["pencil", writes ? "Hide the text field" : "Write the text first", () => setWrites(!writes), "For a long text, or from a password app"],
-    !about.remote && ["close", "Close Claude's browser", () => finish("close"), "Its logins are kept"],
-    about.logins && ["trash", "Clear logins", askClear],
+    ...(has || about.mine.asks ? [] : about.mine.chromes.filter((c) => c.on)).map((c): [string, string, () => unknown, string] => ["web", useWords(about.mine.chromes, c.name), () => useMine(id, c.id), "It asks you there first"]),
+    !about.remote && !has && ["close", "Close Claude's browser", () => finish("close"), "Its logins are kept"],
+    about.logins && !has && ["trash", "Clear logins", askClear],
   ];
 
   if (!shown) return <div className="screen"><div ref={frame} hidden />
     {lost ? <Soft>Connection lost. Trying again…</Soft> : !tabs ? <Soft>Connecting to the browser…</Soft>
+      : MineGuide({ id, mine: about.mine }) ?? (has ? <Guide own title={`Claude uses ${has.name}`} text="It works there in tabs of its own. The page shows here, live." />
       : lostAt ? <Guide title="No browser is open" text={`Hwee restarted at ${time(lostAt)}. That closes every browser. Claude can open it again.`} />
       : about.hidden ? <div className="guide"><h4>Hwee cannot find Claude's browser</h4><p>Claude opened one, and may still use it. Hwee looks again every 2 seconds.</p><button className="btn" type="button" onClick={(e) => tell(e.currentTarget, "The Browser panel cannot find your browser. Close it with browser_close, and open the same page again.")}>Ask Claude to open it again</button></div>
-      : <Guide title="Send Claude to a website" text="The page shows here, live. You can take over at any time, for example to log in." />}
+      : <Guide title="Send Claude to a website" text="The page shows here, live. You can take over at any time, for example to log in." />)}
+    {!lost && tabs && !about.mine.asks && !about.hidden && (!has || has.on) && <MineOffer id={id} mine={about.mine} />}
     {error && <ErrorLine>{error}</ErrorLine>}
-    {!lost && tabs && about.logins && <div className="ends"><Small label="Clear logins" sign="trash" title="Deletes the logins, cookies and history of this browser" onClick={askClear} /></div>}
+    {!lost && tabs && about.logins && !has && <div className="ends"><Small label="Clear logins" sign="trash" title="Deletes the logins, cookies and history of this browser" onClick={askClear} /></div>}
   </div>;
   const [title, note, wait]: [string, string, boolean?] = lost ? ["Connection lost", "Trying again…", true]
     : secret ? ["A password may still be in the page", "Press the login button in the page first, or empty the field. Else Claude can read it."]
     : you ? ["You have control", `Claude waits and cannot look at the page.${fine() ? " Shift+Esc leaves the page." : ""}`]
     : control === "wait" ? ["Claude finishes its step first", "Then you have control.", true]
+    : has?.password ? ["A password is in the page", "Claude waits, and sees nothing of this tab. Send it, or empty the field.", true]
+    : site ? [`Allow ${site}?`, `A small window in ${has?.name ?? "your Chrome"} asks you.`]
     : handoff ? [handoff, `${fine() ? "Click" : "Tap"} the page to start.`]
     : steps.live && busy ? [`Claude ${steps.now}`, steps.before && `Before that: ${steps.before}`, true]
     : [busy ? "Claude works" : "You are watching", steps.last && `Last step here: ${steps.last}`, busy];
@@ -318,7 +324,8 @@ function Screen({ id, profile, takes = false }: { id: string; profile: string; t
       {menu && <Menu rows={rows.filter((x) => x !== false)} close={() => setMenu(false)} />}
     </div>
     {about.others.length > 0 && <p className="shared"><b>Also in use by {about.others.map((t) => `"${t}"`).join(" and ")}.</b> It is Chrome on your computer, and all sessions share it. Let one session work at a time.</p>}
-    <div ref={frame} id="screen" className={large ? "large" : undefined} data-control={control} data-asks={handoff && control === "claude" ? "" : undefined} tabIndex={you ? 0 : -1} role={you ? "application" : "img"} aria-label={you ? "The page in Claude's browser. Your keys go there. Shift+Escape leaves it." : "The page in Claude's browser"} onClick={handoff && control === "claude" ? take : undefined} {...(you ? keys : {})}>
+    <MineLine id={id} mine={about.mine} />
+    <div ref={frame} id="screen" className={large ? "large" : undefined} data-control={control} data-asks={handoff && !site && control === "claude" ? "" : undefined} tabIndex={you ? 0 : -1} role={you ? "application" : "img"} aria-label={you ? "The page in Claude's browser. Your keys go there. Shift+Escape leaves it." : "The page in Claude's browser"} onClick={handoff && !site && control === "claude" ? take : undefined} {...(you ? keys : {})}>
       <img ref={paint} alt="" draggable={false} {...(you ? pointer : {})} />
       {you && <textarea ref={pad} defaultValue={BLANK} onInput={onPad} tabIndex={-1} aria-label="Keyboard for the page" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} />}
     </div>
@@ -335,7 +342,7 @@ function Screen({ id, profile, takes = false }: { id: string; profile: string; t
       {!lost && <div>{secret ? <><button className="btn" type="button" onClick={(e) => void answer(e.currentTarget, DONE, true)}>{handoff || question ? "Continue anyway" : "Give back anyway"}</button><button className="btn primary" type="button" onClick={() => { setSecret(false); frame.current?.focus({ preventScroll: true }); }}>Back to the page</button></>
         : you ? <button className="btn primary giveback" type="button" onClick={(e) => void answer(e.currentTarget, DONE)}>{handoff || question ? "Done, continue" : "Give back"}</button>
         : control === "wait" ? <button className="btn giveback" type="button" onClick={(e) => void attempt(e.currentTarget, () => giveBack())}>Cancel</button>
-        : <>{handoff && <button className="btn" type="button" onClick={(e) => void answer(e.currentTarget, SKIP)}>Skip this</button>}<button className={handoff ? "btn primary" : "btn"} type="button" onClick={(e) => void attempt(e.currentTarget, () => post({ control: true }))}>Take control</button></>}</div>}
+        : <>{handoff && <button className="btn" type="button" onClick={(e) => void answer(e.currentTarget, SKIP)}>Skip this</button>}{site ? <button className="btn primary" type="button" onClick={(e) => void answer(e.currentTarget, DONE)}>{DONE}</button> : <button className={handoff ? "btn primary" : "btn"} type="button" onClick={(e) => void attempt(e.currentTarget, () => post({ control: true }))}>Take control</button>}</>}</div>}
     </div>
   </div>;
 }
@@ -359,5 +366,5 @@ function Menu({ rows, close }: { rows: [sign: string, label: string, fn: () => u
     const all = [...node.current!.querySelectorAll("button")], at = all.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); all.at((at + (e.key === "ArrowDown" ? 1 : -1)) % all.length)!.focus(); }
   };
-  return <div ref={node} className="webmenu" onKeyDown={key}>{rows.map(([sign, label, fn, note]) => <button key={sign} type="button" data-end={sign === "close" ? "" : undefined} onClick={() => { back(); close(); void fn(); }}><Icon name={sign} /><span>{label}{note && <small>{note}</small>}</span></button>)}</div>;
+  return <div ref={node} className="webmenu" onKeyDown={key}>{rows.map(([sign, label, fn, note]) => <button key={label} type="button" data-end={sign === "close" ? "" : undefined} onClick={() => { back(); close(); void fn(); }}><Icon name={sign} /><span>{label}{note && <small>{note}</small>}</span></button>)}</div>;
 }

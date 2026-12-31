@@ -111,7 +111,7 @@ test("a browser closes when you say so, or when nobody used it, and never while 
     await touchScreen("s1", { view: events.find((e) => e.type === "open").view, control: true }); await until("control", () => control() === "you");
     await touchScreen("s1", { view: events.find((e) => e.type === "open").view, events: [{ t: "fit", width: 390, height: 700 }] });
     await closeBrowser(NAME); await until("control ends", () => control() === "claude"); await until("the guide", () => events.findLast((e) => e.type === "tabs").tabs.length === 0);
-    assert.deepEqual(events.findLast((e) => e.type === "about"), { type: "about", logins: true, remote: false, others: [], hidden: false });
+    assert.deepEqual(events.findLast((e) => e.type === "about"), { type: "about", logins: true, remote: false, others: [], hidden: false, mine: { chromes: [] } });
     // Claude's next browser has its own size, and not the one of your phone.
     browser = await open(); const next = browser.contexts()[0].pages()[0]; await until("the next browser", () => events.findLast((e) => e.type === "tabs").tabs.length === 1); await new Promise((r) => setTimeout(r, 500)); assert.equal(await next.evaluate(() => innerWidth), 1280);
     rememberBrowser("s1", NAME, true, Date.now() - 20_000); assert.ok(isMissing(NAME)); assert.equal(events.findLast((e) => e.type === "about").hidden, false, "it is there"); await browser.close();

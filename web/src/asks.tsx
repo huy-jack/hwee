@@ -4,7 +4,7 @@ import { answeredIn, attempt, call, refreshList } from "./api.ts";
 import { browserPanel, freeBrowser, takeBrowser } from "./browser.tsx";
 import { Code, Coloured, useColours } from "./colour.tsx";
 import { answeredOne, AskHint } from "./first.tsx";
-import { handoffOf, SKIP } from "./handoff.ts";
+import { DONE, handoffOf, siteOf, SKIP } from "./handoff.ts";
 import { KEY, shortPath, toolName } from "./lib.ts";
 import { askMoved, sawAll } from "./shortcuts.tsx";
 import { Icon } from "./icons.tsx";
@@ -50,7 +50,11 @@ function QuestionCard({ id, of, questions, reply, folds }: { id: string; /** The
     if (open >= 0) { e.currentTarget.querySelectorAll("fieldset")[open].querySelector("input")!.focus(); return toast("Answer every question, or press Skip."); }
     void answer(send.current!, { decision: "allow", answers });
   };
-  const [own, setOwn] = useState(false), drives = useApp((s) => s.drives === of), handoff = folds && browsing && !own ? handoffOf({ tool: "AskUserQuestion", input: { questions } }) : "";
+  const [own, setOwn] = useState(false), drives = useApp((s) => s.drives === of), asked = folds && !own ? handoffOf({ tool: "AskUserQuestion", input: { questions } }) : "", site = siteOf(asked), handoff = browsing || site ? asked : "";
+  if (site) return <section className="ask handoff" data-request={id}><p className="who"><Icon name="web" />Claude waits for you in your own Chrome</p>
+    <h4>{`Allow ${site}?`}</h4><p>A small window asks you there. Your yes in it is enough.</p>
+    <div className="actions"><button className="copy" type="button" onClick={() => setOwn(true)}>Write an answer</button><button className="btn" type="button" onClick={(e) => void answer(e.currentTarget, { decision: "allow", answers: { [handoff]: SKIP } })}>{SKIP}</button><button className="btn primary" type="button" onClick={(e) => void answer(e.currentTarget, { decision: "allow", answers: { [handoff]: DONE } })}>{DONE}</button></div>
+  </section>;
   // Claude waits for you in its browser. The panel says the same, and answers for you when you are done.
   if (handoff) return <section className="ask handoff" data-request={id}><p className="who"><Icon name="web" />{drives ? "You have the browser. Claude waits." : "Claude waits for you in its browser"}</p>
     {!drives && <><h4>{handoff}</h4><div className="actions"><button className="copy" type="button" onClick={() => setOwn(true)}>Write an answer</button><button className="btn" type="button" onClick={(e) => void answer(e.currentTarget, { decision: "allow", answers: { [handoff]: SKIP } })}>{SKIP}</button><button className="btn primary" type="button" onClick={takeBrowser}>Take control</button></div></>}

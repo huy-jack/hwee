@@ -11,6 +11,7 @@ export type { Item, Todo } from "../../src/transcript.ts";
 export type { Catalog, Halted, McpServer, Meter, Pending, Work } from "../../src/live.ts";
 export type { TerminalInfo } from "../../src/terminals.ts";
 export type { ScreenEvent, Tab, Touch } from "../../src/browser.ts";
+export type { Mine } from "../../src/my-chrome.ts";
 export type { Doc, Match } from "../../src/extras.ts";
 export type { FolderLook } from "../../src/folders.ts";
 export type { Done, Output, Results } from "../../src/results.ts";

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Hwee</title><link rel="stylesheet" href="./src/popup.css"></head>
+<body>
+  <p id="status" role="status"></p>
+  <form id="connect" hidden>
+    <div id="found" class="says" hidden><small>Connect this Chrome to</small><strong id="where"></strong></div>
+    <label id="paste">Line from Hwee<small>In Hwee: Settings, Security, Connect a Chrome. Then open this window again, on that page.</small><textarea id="line" rows="3" required spellcheck="false"></textarea></label>
+    <label>Name of this Chrome<small>Hwee shows it, so you always know which one is used</small><input id="name" maxlength="40" required autocomplete="off" placeholder="Mac, private"></label>
+    <small id="notice">While it is on, this extension sends the pages that Claude opens on the sites you allow, as text and pictures, to your own Hwee. Hwee gives them to Claude, a service of Anthropic. Nothing goes to the makers of Hwee. <a href="https://github.com/huy-jack/hwee/blob/main/docs/privacy.md" target="_blank" rel="noopener noreferrer">Privacy</a></small>
+    <button class="main">Agree and connect</button>
+  </form>
+  <section id="known" hidden>
+    <h1 id="who"></h1><small id="site"></small>
+    <section id="used" hidden>
+      <div id="passwords"></div>
+      <h2>Claude can use</h2><ul id="sites"></ul><small id="none">No site yet. Claude asks for each one.</small>
+      <form id="add"><input id="more" autocomplete="off" spellcheck="false" placeholder="example.com" aria-label="Another site"><button>Allow</button></form>
+      <div id="stopped" hidden><h2>Was blocked</h2><ul id="blocked"></ul></div>
+    </section>
+    <button id="turn" class="main" type="button"></button>
+    <button id="forget" type="button">Forget this Chrome</button>
+  </section>
+  <script type="module" src="./src/popup.ts"></script>
+</body>
+</html>

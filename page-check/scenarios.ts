@@ -187,7 +187,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.get(id).browsing = true; await t.settle(5100); await t.snap("button"); t.check((await state()) === "on", "a page is open");
     if (t.phone) { await menu(t); await t.snap("menu"); await t.click(".tiles [data-kind=web]"); } else await t.click("#views [data-kind=web]");
     await t.snap("connecting");
-    t.fx.send(at, { type: "open", view: "v1" }, { type: "about", logins: true, remote: false, others: [], hidden: false }, { type: "tabs", tabs: [], shown: 0 }); await t.snap("no-browser");
+    t.fx.send(at, { type: "open", view: "v1" }, { type: "about", logins: true, remote: false, others: [], hidden: false, mine: { chromes: [] } }, { type: "tabs", tabs: [], shown: 0 }); await t.snap("no-browser");
     await ready(); await t.snap("watching"); t.check(posts('"t":"seen"') === 1, "the page says that the picture arrived");
     await t.page.locator("#screen img").click({ position: { x: 20, y: 20 } }); t.check(!posts('"t":"down"'), "without control a click does nothing");
     t.check((await t.page.locator(".address").innerText()).startsWith("shop.test/account") && !(await t.page.locator("button.address").count()), "the site is there to read"); t.check(!(await t.page.locator(".webtabs").count()), "one tab needs no list");
@@ -276,7 +276,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
   },
   /** No page is open yet: each kind of session says what to do. Then the two ways to end a browser. */
   async browserStart(t) {
-    const id = ID.idle, at = `screen ${id}`, none = { type: "tabs", tabs: [], shown: 0 }, about = (more = {}) => ({ type: "about", logins: false, remote: false, others: [], hidden: false, ...more });
+    const id = ID.idle, at = `screen ${id}`, none = { type: "tabs", tabs: [], shown: 0 }, about = (more = {}) => ({ type: "about", logins: false, remote: false, others: [], hidden: false, mine: { chromes: [] }, ...more });
     const web = async () => { await quiet(t); if (t.phone) { await menu(t); await t.click(".tiles [data-kind=web]"); } else await t.click("#views [data-kind=web]"); };
     const ask = async (what: string) => { await t.page.locator(".guide [name=what]").fill(what); await t.click('.guide button:text-is("Ask Claude")'); await t.settle(300); }, sent = () => t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${id}/message`));
     await t.go(session(id)); await t.page.locator(box).fill("My own words"); await web(); t.fx.send(at, { type: "open", view: "v1" }, about(), none); await t.snap("guide");
@@ -301,6 +301,36 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     if (t.wide && (await t.page.locator(".webbar").count())) await t.click('.webbar [aria-label="Close"]');
 
     for (const [name, other] of [["terminal", ID.terminal], ["background", ID.background], ["stopped", ID.stopped]] as const) { await t.go(session(other)); await web(); await t.snap(name); if (t.wide) await shut(t); else await shutAny(t); }
+  },
+  /** Claude in your own Chrome: the button, your yes, the sites, a password, and the end. */
+  async myChrome(t) {
+    const id = ID.idle, at = `screen ${id}`, none = { type: "tabs", tabs: [], shown: 0 }, one = { id: "c1", name: "Mac, private", on: true }, two = { id: "c2", name: "Work computer", on: false };
+    const about = (mine: object = {}, more = {}) => ({ type: "about", logins: false, remote: false, others: [], hidden: false, mine: { chromes: [one], ...mine }, ...more });
+    const text = () => t.page.locator(".screen").innerText(), press = async (name: string) => { await t.click(`.screen button:text-is("${name}")`); await t.settle(300); }, asked = (what: object) => t.fx.log.filter((l) => l === `POST /api/sessions/${id}/chrome ${JSON.stringify(what)}`).length;
+    const shows = async (...all: object[]) => { t.fx.send(at, ...all); await t.settle(300); };
+    t.fx.on.set(`POST /api/sessions/${id}/chrome`, {}); await t.go(session(id)); if (t.phone) { await menu(t); await t.click(".tiles [data-kind=web]"); } else await t.click("#views [data-kind=web]");
+    await shows({ type: "open", view: "v1" }, about({ chromes: [] }), none); await t.snap("none-connected"); t.check(await t.page.locator('.screen a[href="#/settings/security"]:text-is("Connect a Chrome")').count() === 1, "the way to connect one");
+    await shows(about({ chromes: [two] })); await t.snap("asleep"); t.check((await text()).includes("Work computer: not connected now.") && !await t.page.locator('.guide.own button').count(), "one that is not there cannot be used");
+    await shows(about({ chromes: [one, two] })); await t.snap("two"); t.check(await t.page.locator('button:text-is("Use my Chrome: Mac, private")').count() === 1, "with two, the name is on the button");
+    await shows(about()); await t.snap("offer"); await press("Use my Chrome"); t.check(asked({ do: "use", chrome: "c1" }) === 1, "Hwee asks that Chrome");
+    await shows(about({ asks: "Mac, private" })); await t.snap("say-yes"); t.check((await text()).includes("Say yes in Chrome: Mac, private") && !(await text()).includes("Send Claude to a website"), "it says where the yes is"); await press("Cancel"); t.check(asked({ do: "stop" }) === 1, "you can stop asking");
+    await shows(about({ text: "You said no in Mac, private, or nobody answered." })); await t.snap("no"); t.check((await text()).includes("You said no in Mac, private"), "and why it ended");
+    const has = { name: "Mac, private", on: true, password: false, sites: [] as string[] }; await shows(about({ has })); await t.snap("in-use"); t.check((await text()).includes("Claude uses Mac, private"), "no page is open yet");
+    t.fx.on.set(`POST /api/sessions/${id}/message`, {}); await t.page.locator(".guide [name=what]").fill("shop.test, my last order"); await press("Ask Claude"); t.check(t.fx.log.some((l) => l.includes("/message") && l.includes("Use my own Chrome for this: shop.test, my last order.")), "Claude hears that it is your own Chrome");
+    await shows(about({ has: { ...has, on: false } })); await t.snap("lost"); t.check((await text()).includes("Mac, private is not connected"), "the computer sleeps");
+
+    const picture = await t.page.evaluate(() => { const c = document.createElement("canvas"); c.width = 1000; c.height = 640; const d = c.getContext("2d")!; d.fillStyle = "#f4f5f7"; d.fillRect(0, 0, 1000, 640); d.fillStyle = "#fff"; d.fillRect(60, 60, 880, 200); d.fillStyle = "#111"; d.font = "28px Inter, sans-serif"; d.fillText("Your last order: blue shoes", 100, 130); return c.toDataURL("image/jpeg", 0.7).split(",")[1]; });
+    const page = { type: "tabs", tabs: [{ id: 1, url: "https://shop.test/orders", title: "Orders" }], shown: 1 }, frame = { type: "frame", data: picture, width: 1000, height: 640 }, more = async () => { await t.click('[aria-label="More for this page"]'); await t.settle(); };
+    t.fx.get(id).browsing = true; await t.settle(5100); await shows(about({ has: { ...has, sites: ["shop.test", "mail.test"] } }, { logins: true }), page, frame); await t.snap("watching"); t.check((await text()).includes("Your own Chrome: Mac, private") && (await text()).includes("Claude can use shop.test and mail.test"), "whose browser it is, and what it may");
+    await more(); const rows = await t.page.locator(".webmenu").innerText(); await t.snap("menu"); t.check(!/Close Claude|Clear logins|on a phone/.test(rows), `nothing here closes or changes your Chrome: ${rows}`); await t.key("Escape");
+    await shows({ type: "control", control: "you" }); t.check(!t.fx.log.some((l) => l.includes('"t":"fit"')), "your page keeps its size"); await shows({ type: "control", control: "claude" });
+    await shows(about({ has: { ...has, password: true, sites: ["shop.test"] } })); await t.snap("password"); t.check((await text()).includes("A password is in the page"), "Claude waits"); await shows(about({ has: { ...has, sites: ["shop.test", "a.test", "b.test", "c.test"] } })); t.check((await text()).includes("Claude can use 4 sites"), "many sites");
+    // A new site. The window in Chrome asks the same.
+    const ask = (n: number) => { t.fx.send(id, { type: "pending", pending: [{ ...data.question, requestId: `m${n}`, input: { questions: [{ question: "Allow news.test in Chrome", header: "Website", multiSelect: false, options: ["Done", "Skip this"].map((label) => ({ label, description: "" })) }] } }] }); return t.settle(300); }, answers = () => t.fx.log.filter((l) => l.startsWith(`POST /api/sessions/${id}/answer`));
+    t.fx.on.set(`POST /api/sessions/${id}/answer`, {}); t.fx.on.set(`POST /api/sessions/${id}/touch`, {}); await ask(1); await t.snap("new-site"); t.check((await text()).includes("Allow news.test?") && !await t.page.locator('.lead button:text-is("Take control")').count(), "there is nothing to take control of"); await t.click('.lead button:text-is("Skip this")'); await t.settle(300); t.check(answers()[0]?.includes('{"Allow news.test in Chrome":"Skip this"}'), "skipped");
+    t.fx.send(id, { type: "pending", pending: [] }); await t.settle(300); await press("Stop"); t.check(asked({ do: "stop" }) === 2, "Stop is always there");
+    await shows(about(), page, frame); await more(); await t.click('.webmenu button:has-text("Use my Chrome")'); await t.settle(300); t.check(asked({ do: "use", chrome: "c1" }) === 2, "also from the menu"); await shows(about({ asks: "Mac, private" })); await t.snap("say-yes-over-a-page");
+    await t.click('.webbar [aria-label="Close"]'); await t.settle(300); await ask(2); await t.snap("new-site-card"); t.check(await t.page.locator("#foot .handoff h4").innerText() === "Allow news.test?" && !await t.page.locator('#foot button:text-is("Take control")').count(), "the card says it too"); await t.click('#foot .handoff button:text-is("Done")'); await t.settle(300); t.check(answers().length === 2 && answers()[1].includes('"Done"'), "answered");
   },
   async list(t) {
     t.fx.hold = /GET \/api\/sessions\?/;
@@ -1592,6 +1622,21 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.fail("POST /api/invite/ask", "This link does not work.", 403); await t.page.evaluate((token) => { location.hash = `#/invite/${token}0`; }, token); await t.settle(300); await t.snap("page-dead"); t.check((await main.innerText()).includes("This link does not work") && !await main.locator('button:text-is("Add a passkey")').count(), "a dead link says so at once"); t.fx.on.clear();
     await open(false); await t.snap("page-no-passkeys"); t.check((await main.innerText()).includes("open it in Safari or Chrome") && !await main.locator('button:text-is("Add a passkey")').count(), "a browser without passkeys says where to go");
   },
+  /** Your own Chromes in Settings, Security: connect one with a line, see it, remove it. */
+  async chromes(t) {
+    const body = t.page.locator(".setbody"), card = t.page.locator('[aria-label="Line for the extension"]'), asked = (what: string) => t.fx.log.filter((l) => l.startsWith(`POST /api/chromes/${what}`)).length, again = async () => { await t.go("#/settings/look"); await t.go("#/settings/security"); await body.locator('h3:text-is("Your own Chrome")').scrollIntoViewIfNeeded(); };
+    const one = (id: string, name: string, on: boolean) => ({ id, name, on, made: data.NOW - 86_400_000 * 3, seen: data.NOW - (on ? 0 : 7_200_000) });
+    await again(); await t.snap("none"); t.check(!await card.count(), "no line before you ask for one");
+    await t.click('.setbody button:text-is("Connect a Chrome")'); await card.waitFor(); await card.scrollIntoViewIfNeeded(); await t.snap("line");
+    const line = await card.locator("code").innerText(); await t.click('[aria-label="Line for the extension"] .command button'); t.check((await t.page.evaluate(() => navigator.clipboard.readText())) === line && line.includes("/#/chrome/"), "Copy gives the line"); t.check(await card.locator("[data-hwee-line]").getAttribute("data-hwee-line") === line, "the extension can read it from the page"); t.check((await card.innerText()).includes("5 minutes left"), "the time that is left"); await quiet(t);
+    await again(); await card.scrollIntoViewIfNeeded(); await t.snap("shown-once"); t.check(!await card.locator("code").count() && await card.count() === 1, "the line is shown only once");
+    await t.click('.setbody button:text-is("Cancel the line")'); await t.settle(300); t.check(asked("cancel") === 1 && !await card.count(), "cancelled");
+    await t.click('.setbody button:text-is("Connect a Chrome")'); await card.waitFor(); t.fx.chromes = { ...t.fx.chromes, left: 0, chromes: [one("c1", "Mac, private", true)] }; await t.settle(2500); t.check(!await card.count() && (await t.page.locator("#toast").innerText()) === "Mac, private is connected.", "you see at once that it is used"); await quiet(t);
+    t.fx.chromes = { ...t.fx.chromes, chromes: [one("c1", "Mac, private", true), one("c2", "Work computer with a long name of forty", false)] }; await again(); await t.snap("two"); t.check((await body.innerText()).includes("Connected now") && (await body.innerText()).includes("Not connected, last here"), "one is there, one is not");
+    await t.click('.setbody button[aria-label="Remove Mac, private"]'); await t.snap("remove-asks"); t.check(!asked("remove"), "it asks first"); await t.click("#dialog .primary"); await t.settle(300); t.check(asked("remove") === 1 && !(await body.innerText()).includes("Mac, private"), "removed"); await quiet(t);
+    t.fx.fail("POST /api/chromes/new", "You have 10 Chromes. Remove one first."); await t.click('.setbody button:text-is("Connect a Chrome")'); await t.settle(300); await t.snap("no-room"); t.check(!await card.count(), "no line without room"); t.fx.on.clear(); await quiet(t);
+    t.fx.chromes = { ...t.fx.chromes, open: true }; await again(); await t.snap("on-the-internet"); t.check(!await body.locator('button:text-is("Connect a Chrome")').count() && (await body.innerText()).includes("turn on Tailscale"), "not from the open internet");
+  },
   /** Settings, Phone and devices, and the steps on the computer. Each step begins by itself when the one before it is there. */
   async phone(t) {
     const body = t.page.locator(".setbody"), text = () => body.innerText(), asked = (what: string) => t.fx.log.filter((l) => l.startsWith(`POST /api/phone/${what}`)).length, normal = t.fx.phone;
@@ -2260,9 +2305,9 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     const guide = t.page.locator(".guide"), text = () => guide.innerText();
     await t.go("#/settings/help"); await t.snap("english"); t.check((await text()).includes("choose the folder of your project"), "a browser that is not Vietnamese begins in English, with the first part open");
     await t.click('.setbody label:has-text("Tiếng Việt")'); await t.snap("vietnamese"); t.check((await text()).includes("chọn thư mục dự án") && !(await text()).includes("npm install"), "the guide in Vietnamese, without the install");
-    for (const n of [1, 2, 3]) { await t.click(".guide summary >> nth=0"); await t.click(`.guide summary >> nth=${n}`); await t.snap(`part-${n + 1}`); t.check(!(await text()).includes("[!"), "nothing that only GitHub knows"); await t.click(`.guide summary >> nth=${n}`); await t.click(".guide summary >> nth=0"); }
+    for (const n of [1, 2, 3, 4]) { await t.click(".guide summary >> nth=0"); await t.click(`.guide summary >> nth=${n}`); await t.snap(`part-${n + 1}`); t.check(!(await text()).includes("[!"), "nothing that only GitHub knows"); await t.click(`.guide summary >> nth=${n}`); await t.click(".guide summary >> nth=0"); }
     await t.page.reload(); await t.settle(600); t.check((await text()).includes("chọn thư mục dự án"), "this device remembers the language");
-    await t.click(".guide summary >> nth=3"); await t.click(".guide .code button"); t.check(await t.page.evaluate(() => navigator.clipboard.readText()) === "hwee doctor", "Copy takes the command");
+    await t.click(".guide summary >> nth=4"); await t.click(".guide .code button"); t.check(await t.page.evaluate(() => navigator.clipboard.readText()) === "hwee doctor", "Copy takes the command");
     t.check(await guide.locator('a[href$="template=problem.yml"]').getAttribute("target") === "_blank", "the report form opens in a new tab");
     const tabs = t.page.context().pages().length; await t.click('.guide a[href="#/settings/updates"]'); await t.settle(300); t.check(t.page.url().endsWith("#/settings/updates") && t.page.context().pages().length === tabs, "a part of the settings opens here");
     if (t.phone) return;
