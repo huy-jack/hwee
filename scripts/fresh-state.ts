@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.DASHBOARD_STATE_DIR = mkdtempSync(join(tmpdir(), "dashboard-test-"));
+process.env.DASHBOARD_PUSH_WAIT_MS = "20"; // no test waits seconds for a second try
 process.env.DASHBOARD_DELETED_DIR = join(process.env.DASHBOARD_STATE_DIR, "deleted");
 // Two profiles, one with a rule for its folders. Many tests need more than one.
 writeFileSync(join(process.env.DASHBOARD_STATE_DIR, "profiles.json"), JSON.stringify({ profiles: [

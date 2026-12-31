@@ -1,5 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { dirname, join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { generateVAPIDKeys, sendNotification } from "web-push";
 import { alerts, health, watchNow, type Told } from "./health.ts";
 import { withAsking, type Listed } from "./asking.ts";
@@ -18,6 +20,12 @@ const FILE = process.env.DASHBOARD_PUSH_FILE ?? join(DIR, "push.json");
 const SUBJECT = process.env.DASHBOARD_PUSH_SUBJECT ?? "https://example.com";
 const POLL_MS = Number(process.env.DASHBOARD_PUSH_POLL_MS ?? 5_000);
 const MAX_DEVICES = 20;
+/** Before the second and the third try. A random part is added, so the devices do not all come back at the same moment. */
+const WAITS_MS = [1, 4].map((n) => n * Number(process.env.DASHBOARD_PUSH_WAIT_MS ?? 1_000));
+/** A service that wants more time than this gets no other try: by then the news is old, and the next look would wait for it. */
+const LONGEST_WAIT_MS = 10_000;
+/* For every connection of this process. Node gives each address of a server 250 ms and then drops it. Apple is 180 ms away from some computers, so a small delay on the way lost all of its addresses, and with them the notification. */
+setDefaultAutoSelectFamilyAttemptTimeout(2_500);
 
 export type Device = { endpoint: string; /** The login that turned them on. */ login?: string; keys: { p256dh: string; auth: string }; /** Also tell when Claude finishes. */ done: boolean; /** Tell when most of the 5-hour limit is used. A device from before this choice has none, and gets it. */ usage?: boolean; /** Tell when the server is almost out of memory or disk. The same for an older device. */ server?: boolean; /** Nothing about the sessions and the limit of these profiles. */ mute?: Profile[] };
 type Saved = { publicKey: string; privateKey: string; devices: Device[] };
@@ -61,23 +69,33 @@ export function parseDevice(body: Record<string, any>): Device | null {
   return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, done: body.done === true, usage: body.usage !== false, server: body.server !== false, ...(Array.isArray(body.mute) ? { mute: profileIds().filter((p) => body.mute.includes(p)) } : {}) };
 }
 
-/** The text is encrypted for the device, so Apple and Google cannot read it. Returns "" or what went wrong. */
+/** How long to wait before the next try, or null when there is none: it was the last one, or the service gave an answer that stays the same. */
+export function waitAfter(tried: number, status: number | undefined, retryAfter: unknown, luck = Math.random()): number | null {
+  const wait = WAITS_MS[tried - 1], asks = Number(retryAfter ?? 0) * 1_000 || 0; // it can also be a date: then the normal wait
+  if (wait === undefined || (status !== undefined && status !== 429 && status < 500) || asks > LONGEST_WAIT_MS) return null;
+  return Math.max(asks, wait) + luck * wait / 2;
+}
+/** The text is encrypted for the device, so Apple and Google cannot read it. Up to 3 tries. A second copy takes the place of the first, by its tag. Returns "" or what went wrong. */
 export async function send(device: Device, note: Note): Promise<string> {
   const { publicKey, privateKey } = store();
-  try {
-    await sendNotification(device, JSON.stringify(note), {
-      vapidDetails: { subject: SUBJECT, publicKey, privateKey }, timeout: 10_000, TTL: 3_600, urgency: "high",
-      topic: note.tag.replaceAll("-", "").slice(0, 32), // a phone that was off gets only the newest one of a session
-    });
-    return "";
-  } catch (e) {
-    const status = (e as { statusCode?: number }).statusCode;
-    // The browser ended this subscription.
-    if (status === 404 || status === 410) { removeDevice(device.endpoint); return "This device is no longer subscribed. Turn notifications on again."; }
-    // Never the error itself: it holds the secret address of the device.
-    const what = status ? `The push service answered ${status}.` : `The push service did not answer (${(e as { code?: string }).code ?? "timeout"}).`;
-    console.error(`Notification not sent. ${what}`);
-    return what;
+  for (let tried = 1; ; tried++) {
+    try {
+      await sendNotification(device, JSON.stringify(note), {
+        vapidDetails: { subject: SUBJECT, publicKey, privateKey }, timeout: 10_000, TTL: 3_600, urgency: "high",
+        topic: note.tag.replaceAll("-", "").slice(0, 32), // a phone that was off gets only the newest one of a session
+      });
+      return "";
+    } catch (e) {
+      const { statusCode: status, headers, code } = e as { statusCode?: number; headers?: Record<string, string>; code?: string };
+      // The browser ended this subscription.
+      if (status === 404 || status === 410) { removeDevice(device.endpoint); return "This device is no longer subscribed. Turn notifications on again."; }
+      // Never the error itself: it holds the secret address of the device. The name of the service is not secret.
+      const what = status ? `The push service answered ${status}.` : `The push service did not answer (${code ?? "timeout"}).`, wait = waitAfter(tried, status, headers?.["retry-after"]);
+      if (wait !== null) await pause(wait);
+      if (wait !== null && findDevice(device.endpoint)) continue; // else you turned it off or logged it out in the meantime
+      console.error(`Notification not sent after ${tried} ${tried === 1 ? "try" : "tries"}, by ${new URL(device.endpoint).host}. ${what}`);
+      return what;
+    }
   }
 }
 

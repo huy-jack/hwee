@@ -385,7 +385,7 @@ test("an invite that is used rings every device, also one with every choice off,
   addDevice(device(1)); addDevice(device(2));
   const net = mock.method(https, "request", (to: { path: string }) => { called.push(to.path); throw new Error("no network"); });
   try { await tellInvited("Anna"); } finally { net.mock.restore(); for (const n of [1, 2]) removeDevice(device(n).endpoint); }
-  assert.deepEqual(called.sort(), ["/1", "/2"]);
+  assert.deepEqual(called.sort(), ["/1", "/1", "/1", "/2", "/2", "/2"], "three tries for each");
 });
 
 test("a device of your own comes in with one scan, and the page that waits sees it", async () => {
