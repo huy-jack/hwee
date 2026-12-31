@@ -86,7 +86,7 @@ test("a stranger cannot hold many lines, and yours still gets in after them", as
 
 test("a Chrome that sleeps is seen, a second line takes the place of the first, and a removed one is out at once", async () => {
   const { me } = await connected("Sleeper"), good = { id: me.id, secret: me.secret }, on = async () => (await list()).chromes.find((c) => c.id === me.id)?.on;
-  const silent = new Line(good, { signs: false }); await silent.welcome(); assert.equal(await silent.ends(), 1006, "cut off when no sign comes"); assert.equal(await on(), false);
+  const silent = new Line(good, { signs: false }); await silent.welcome(); assert.equal(await silent.ends(), 1006, "cut off when no sign comes"); await until(async () => !(await on()), "Hwee sees the end too"); // each side sees it for itself
   const first = new Line(good); await first.welcome(); const second = new Line(good); await second.welcome(); assert.equal(await first.ends(), ENDS.twice); assert.equal(await on(), true, "the end of the first one does not count for the second");
   await new Promise((r) => setTimeout(r, 500)); assert.equal(second.code, 0, "with its signs it stays"); assert.ok(second.got.filter((m) => m.alive).length > 3, "each sign has an answer"); assert.equal(second.pings, 0, "Hwee never asks by itself: that wakes a computer that sleeps");
   assert.equal((await api("/api/chromes/remove", { id: me.id })).status, 200); assert.equal(await second.ends(), ENDS.unknown); assert.equal(await new Line(good).ends(), ENDS.unknown); assert.equal((await api("/api/chromes/remove", { id: me.id })).status, 404);
