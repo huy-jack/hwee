@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { spoken } from "../web/src/text.ts";
 
 process.env.DASHBOARD_VOICE_IDLE_MS = "600";
-const { VOICE_DIR } = await import("../src/paths.ts"), real = await import("../src/voices.ts"), { hear, isAwake, readSound, voicePid, wake } = await import("../src/voice.ts"), { change, settings } = await import("../src/settings.ts");
+const { VOICE_DIR } = await import("../src/paths.ts"), real = await import("../src/voices.ts"), { hear, isAwake, readSound, voicePid, wake } = await import("../src/voice.ts"), { change, settings } = await import("../src/settings.ts"), { speak } = await import("../src/speak.ts"), { speakerFiles } = await import("../src/speaker.ts");
 const until = async (ok: () => boolean) => { for (let n = 0; n < 100 && !ok(); n++) await new Promise((r) => setTimeout(r, 50)); assert.ok(ok()); };
 
 test("what you say goes at the cursor, with the spaces it needs", () => {
@@ -34,6 +34,12 @@ test("the setting takes only a model that exists", () => {
   assert.equal(settings().voice, "v3");
   assert.equal(change("voice", "other"), null);
   assert.equal(change("voice", "small")?.voice, "small");
+});
+
+test("Vietnamese: silence has no words, and the words of the model come back", { skip: !(real.voiceFiles("vi") && speakerFiles()) && "two models are not installed: node scripts/voice.ts vi speak" }, async () => {
+  assert.equal(await hear("vi", new Int16Array(real.RATE).buffer), "");
+  const said = (await speak({ text: "Hôm nay trời rất đẹp.", lang: "vi" }))!, samples = new Int16Array(said.samples), step = said.rate / real.RATE;
+  assert.match(await hear("vi", Int16Array.from({ length: Math.floor(samples.length / step) }, (_, i) => samples[Math.floor(i * step)]).buffer), /hôm nay trời rất đẹp/i);
 });
 
 test("without the model it says what to run", { skip: real.voiceFiles("small") !== null && "the model is installed" }, () => assert.throws(() => wake("small"), /node scripts\/voice\.ts/));

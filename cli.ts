@@ -48,7 +48,7 @@ ${LINUX ? `  hwee update      Put the version of this command live
   phone:           --public    no app on the phone, but everybody can open the login page
                    --private   only your own devices can open it
   doctor:          --share     for a problem report: without your name, email and address
-  voice:           v3 or small (to talk) or speak (to hear), for one of the models${LINUX ? `
+  voice:           v3, small or vi (to talk) or speak (to hear), for one of the models${LINUX ? `
   update:          --sessions   also when open sessions stop for a moment
                    --older      also to an older version than the one that runs` : ""}`;
 

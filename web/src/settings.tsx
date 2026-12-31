@@ -114,7 +114,7 @@ function Messages() {
   const phone = useMedia(PHONE), { steps, run, voice } = useApp((s) => s.settings), profiles = useApp((s) => s.profiles), [enter, setEnter] = useState(() => store.get("enter", "send"));
   return <>
     {fine() && <Chips label="Enter key" of={[["send", "Sends the message"], ["line", "Makes a new line"]]} value={enter} pick={(v) => { store.set("enter", v); setEnter(v); }} note={`For this device only. ${enter === "line" ? `${KEY}Enter sends.` : "Shift+Enter makes a new line."}`} />}
-    <Chips label="Speech to text" of={[["v3", "Precise"], ["small", "Fast"]]} value={voice} pick={(v) => void saveSetting("voice", v)} note="The model behind the microphone button. English only, and your voice stays on your computer. Fast is about 3 times faster, but can make more mistakes." />
+    <Chips label="Speech to text" of={[["v3", "Precise"], ["small", "Fast"], ["vi", "Tiếng Việt"]]} value={voice} pick={(v) => void saveSetting("voice", v)} note="The model behind the microphone button. Your voice stays on your computer. Precise and Fast are for English: Fast is about 3 times faster, but can make more mistakes. Tiếng Việt is for Vietnamese, and writes English words the way they sound." />
     {fine() ? <><TalkKey /><TalkEnd what="key" /></> : phone && canTalk() && <TalkEnd what="button" />}
     <Hear />
     <Chips label="Tool steps" of={[["folded", "Folded"], ["open", "Open"]]} value={steps} pick={(v) => void saveSetting("steps", v)} note="The files Claude read and the commands it ran." />

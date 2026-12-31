@@ -354,9 +354,10 @@ Hwee uses the connections of Claude Code, and each profile has its own. **Settin
 - Hold Alt+V (Option+V on a Mac), speak, and release it: the message is sent.
 - The microphone button only writes what you say in the message box.
 - On a phone, hold the empty message box and speak.
-- English only, 2 minutes at most.
+- English or Vietnamese, 2 minutes at most.
 - **Settings, Messages** chooses another key, or writes the words without sending them.
 - "Precise" uses about 1.8 GB of memory while you use it, "Fast" about 0.7 GB. For Fast only: `hwee voice small`, then choose it in **Settings, Messages**.
+- "Precise" and "Fast" are for English. **Tiếng Việt** is for Vietnamese: `hwee voice vi` (0.04 GB), then choose it in **Settings, Messages**. It uses about 0.25 GB of memory, and it writes English words the way they sound.
 </details>
 
 <details>

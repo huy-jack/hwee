@@ -61,7 +61,7 @@ import { LANGS, MAX_SENTENCE, type Lang } from "./src/speaker.ts";
 import { summarize } from "./src/summary.ts";
 import { hear, isAwake, NO_MODEL, readSound, wake } from "./src/voice.ts";
 import { askTailscale, funnelNow, opens } from "./src/tailscale.ts";
-import { voiceFiles, type Voice } from "./src/voices.ts";
+import { VOICE_KEYS, voiceFiles, type Voice } from "./src/voices.ts";
 import { readChanges, readDiff, readPrFile, trace } from "./src/work.ts";
 
 const HOST = process.env.DASHBOARD_HOST ?? "127.0.0.1";
@@ -412,7 +412,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
         const wrong = wrongFolder(profile, parseFolder(body.value));
         if (wrong) throw new HttpError(400, wrong);
       }
-      if (body.key === "voice" && (body.value === "v3" || body.value === "small") && !voiceFiles(body.value)) throw new HttpError(409, NO_MODEL);
+      if (body.key === "voice" && VOICE_KEYS.includes(body.value) && !voiceFiles(body.value)) throw new HttpError(409, NO_MODEL);
       const next = change(body.key, body.value, profile);
       if (!next) throw new HttpError(400, "This value is not allowed.");
       if (body.key === "warnAt") for (const p of profileIds()) setWarned(p, 0); // a new level gets its own warning

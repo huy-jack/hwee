@@ -51,7 +51,7 @@ test("a very long answer keeps its start and its end, and only 3 are written at 
 });
 
 test("the models to load", () => {
-  assert.deepEqual(askedVoices([]), ["v3", "small", "speak"]); assert.deepEqual(askedVoices(["speak"]), ["speak"]); assert.equal(askedVoices(["other"]), null);
+  assert.deepEqual(askedVoices([]), ["v3", "small", "vi", "speak"]); assert.deepEqual(askedVoices(["speak"]), ["speak"]); assert.equal(askedVoices(["other"]), null);
 });
 
 test("without the voice it says what to run", { skip: speakerFiles() !== null && "the voice is installed" }, () => assert.throws(() => wakeSpeaker(), /node scripts\/voice\.ts speak/));

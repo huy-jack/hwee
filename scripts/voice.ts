@@ -1,7 +1,7 @@
 /**
  * Gets the speech models. In the package this is `hwee voice`.
  *   node scripts/voice.ts          all of them
- *   node scripts/voice.ts small    one of them: v3 or small for the microphone button, speak for spoken summaries
+ *   node scripts/voice.ts small    one of them: v3, small or vi (Vietnamese) for the microphone button, speak for spoken summaries
  */
 import { askedVoices, getVoices, MODEL_KEYS } from "../src/voice-get.ts";
 
