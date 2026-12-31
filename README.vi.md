@@ -88,7 +88,7 @@ Muốn nghe tóm tắt câu trả lời bằng tiếng Việt:
 2. Mở **Settings**, mục **Messages**, rồi chọn **Tiếng Việt** ở phần **Spoken summary**.
 3. Bấm **Speak** dưới câu trả lời của Claude. Bản tóm tắt có tính vào giới hạn sử dụng Claude của bạn.
 
-Nhập tin nhắn bằng giọng nói hiện chỉ hiểu tiếng Anh.
+Bạn cũng có thể nhập tin nhắn bằng giọng nói tiếng Việt: chạy `hwee voice vi` một lần (0,04 GB), rồi chọn **Tiếng Việt** ở phần Speech to text, cũng trong mục **Messages**.
 
 ## 4. Dùng trên điện thoại
 
