@@ -4,6 +4,8 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import { HttpError } from "./http.ts";
 import { logins } from "./logins.ts";
+import { BUILD } from "./part.ts";
+import { extensionUrl, isHigher } from "./release.ts";
 import { readState, writeState } from "./state.ts";
 import { tryState } from "./try-state.ts";
 
@@ -14,6 +16,8 @@ import { tryState } from "./try-state.ts";
  */
 /** Of the messages between the extension and Hwee. Goes up when an old extension can no longer work with this Hwee. */
 export const SPEAKS = 1;
+/** The version of the extension that belongs to this Hwee, as in extension/public/manifest.json. An older one still works, but nothing updates it: Hwee and the extension say it. */
+export const NEWEST = "1.1.0";
 export const LINE_LASTS = 5 * 60_000;
 const MAX_CHROMES = 10, MAX_NAME = 40, /** Lines that did not say who they are. A stranger must not be able to hold many. */ MAX_WAITING = 10, /** The time for that. */ SOON = 10_000, HOUR = 3_600_000;
 /**
@@ -46,8 +50,10 @@ export function newLine(site: string, by: string, now = Date.now()): { line: str
 }
 export const endLine = (): void => { line = null; };
 const lines = new Map<string, WebSocket>();
+/** What the extension at the other end of a line runs. Before 1.1.0 it did not say it. */
+const runs = new WeakMap<WebSocket, string>(), isOld = (ws?: WebSocket) => Boolean(ws) && isHigher(NEWEST, runs.get(ws!) ?? "1.0.0");
 /** For Settings. Never a secret, and never the line: you see that once. */
-export const shownChromes = (now = Date.now()) => ({ left: live(now) ? line!.made + LINE_LASTS - now : 0, chromes: all.map(({ id, name, made, seen }) => ({ id, name, made, seen, on: lines.has(id) })) });
+export const shownChromes = (now = Date.now()) => ({ left: live(now) ? line!.made + LINE_LASTS - now : 0, extension: { version: NEWEST, url: extensionUrl(BUILD?.version) }, chromes: all.map(({ id, name, made, seen }) => ({ id, name, made, seen, on: lines.has(id), old: isOld(lines.get(id)) })) });
 export function removeChrome(id: unknown): void {
   if (!all.some((c) => c.id === id)) throw new HttpError(404, "This Chrome is not in the list any more.");
   save(all.filter((c) => c.id !== id)); // first: else it could come back at once
@@ -59,18 +65,19 @@ export const CHROME_PATH = "/api/chrome/ws";
 export const isExtension = (origin?: string): origin is string => /^chrome-extension:\/\/[a-p]{32}$/.test(origin ?? "");
 const cleanName = (name: unknown) => (typeof name === "string" ? name.replace(/\s/g, " ").replace(/\p{C}/gu, "").replace(/ +/g, " ").trim().slice(0, MAX_NAME) : "") || "Chrome";
 /** Who is it? A number says why not. The words are the same whatever is wrong: a stranger must not learn if a line was ever good. */
-function admit(text: string, origin: string, now = Date.now()): { chrome: Chrome; secret?: string } | number {
+function admit(text: string, origin: string, now = Date.now()): { chrome: Chrome; secret?: string; version: string } | number {
   let m: any; try { m = JSON.parse(text); } catch { return ENDS.unknown; }
   if (m?.speaks !== SPEAKS) return ENDS.old;
+  const version = typeof m.version === "string" && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(m.version) ? m.version : "";
   if (typeof m.line === "string") {
     if (!live(now) || !isSame(hashOf(m.line), line!.hash) || all.length >= MAX_CHROMES) return ENDS.code;
     line = null; // it works once, also when the disk is full
     const secret = randomBytes(32).toString("base64url"), chrome: Chrome = { id: randomBytes(8).toString("hex"), hash: hashOf(secret), name: cleanName(m.name), origin, made: now, seen: now };
     save([...all, chrome]);
-    return { chrome, secret };
+    return { chrome, secret, version };
   }
   const chrome = all.find((c) => c.id === m.id);
-  return chrome && typeof m.secret === "string" && chrome.origin === origin && isSame(hashOf(m.secret), chrome.hash) ? { chrome } : ENDS.unknown;
+  return chrome && typeof m.secret === "string" && chrome.origin === origin && isSame(hashOf(m.secret), chrome.hash) ? { chrome, version } : ENDS.unknown;
 }
 /** Not with every sign of life: that would write to the disk all day. */
 function saw(id: string, now = Date.now()): void {
@@ -97,8 +104,9 @@ export function joinChrome(req: IncomingMessage, socket: Duplex, head: Buffer): 
       let who: ReturnType<typeof admit>;
       try { who = admit(String(first), origin); } catch (e) { console.error(`A Chrome was not saved: ${(e as Error).message}`); return ws.close(1011, "not saved"); }
       if (typeof who === "number") return ws.close(who, "refused");
+      if (who.version) runs.set(ws, who.version);
       keep(ws, who.chrome);
-      ws.send(JSON.stringify({ welcome: who.chrome.name, ...(who.secret && { id: who.chrome.id, secret: who.secret }) }));
+      ws.send(JSON.stringify({ welcome: who.chrome.name, newest: NEWEST, ...(who.secret && { id: who.chrome.id, secret: who.secret }) }));
     });
   });
 }

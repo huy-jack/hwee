@@ -8,11 +8,12 @@ function button(text: string, label: string, press: () => void): HTMLButtonEleme
 const row = (site: string, b: HTMLButtonElement) => { const li = document.createElement("li"), s = document.createElement("span"); s.textContent = site; li.append(s, b); return li; };
 let was = "";
 async function show(): Promise<void> {
-  const [{ me }, { on, status, access }] = await Promise.all([chrome.storage.local.get("me"), chrome.storage.session.get(["on", "status", "access"])]) as [{ me?: Me }, { on?: boolean; status?: Status; access?: Access }];
+  const [{ me }, { on, status, access, newer }] = await Promise.all([chrome.storage.local.get("me"), chrome.storage.session.get(["on", "status", "access", "newer"])]) as [{ me?: Me }, { on?: boolean; status?: Status; access?: Access; newer?: string }];
   at("connect").hidden = Boolean(me); at("known").hidden = !me;
   say(status?.state ?? "off", status?.text ?? (me ? "Off" : "Not connected yet"));
   if (!me) return;
   at("who").textContent = me.name; at("site").textContent = me.site; at("turn").textContent = on ? "Stop" : "Turn on"; at("used").hidden = !access?.used; at("forget").hidden = Boolean(access?.used);
+  at("newer").hidden = !newer; at("newer").textContent = newer ? `There is a new version of this extension: ${newer}. The steps are in Hwee: Settings, Security.` : "";
   // Only when it is another one: else a list moves under your finger.
   if (!access || JSON.stringify(access) === was) return;
   was = JSON.stringify(access);

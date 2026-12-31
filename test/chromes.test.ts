@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { WebSocket } from "ws";
-import { lineOf, nextWait, parseLine, SPEAKS as THEIRS, ENDS as THEIR_ENDS } from "../extension/src/shared.ts";
+import { lineOf, newerOf, nextWait, parseLine, SPEAKS as THEIRS, ENDS as THEIR_ENDS } from "../extension/src/shared.ts";
 import { fakeTailscale, serving, status } from "../scripts/fake-tailscale.ts";
-import { ENDS, SPEAKS } from "../src/chromes.ts";
+import { ENDS, NEWEST, SPEAKS } from "../src/chromes.ts";
 import { hashPassword } from "../src/login.ts";
 
 test("the extension and Hwee mean the same", () => {
@@ -60,7 +60,7 @@ test("a line connects one Chrome, once, and only the hash of its secret is saved
   assert.deepEqual((await list()).chromes.map((c) => [c.name, c.on]), [["Mac, private", true]]); assert.equal((await list()).left, 0);
   assert.equal(await new Line({ line, name: "again" }).ends(), ENDS.code);
   l.ws.close(); await until(async () => !(await list()).chromes[0].on, "it is gone");
-  const back = new Line({ id: me.id, secret: me.secret }); assert.deepEqual(await back.welcome(), { welcome: "Mac, private" }, "the secret goes over the line only once"); back.ws.close();
+  const back = new Line({ id: me.id, secret: me.secret }); assert.deepEqual(await back.welcome(), { welcome: "Mac, private", newest: NEWEST }, "the secret goes over the line only once"); back.ws.close();
 });
 
 test("who does not belong here learns nothing, and is not let in", async () => {
@@ -82,6 +82,15 @@ test("a stranger cannot hold many lines, and yours still gets in after them", as
   assert.equal(await new Line({ id: me.id, secret: me.secret }).ends(), 503);
   many.forEach((l) => l.ws.terminate());
   await until(async () => { const l = new Line({ id: me.id, secret: me.secret }); await until(() => l.got.length || l.status, "an answer"); return l.got.length; }, "it gets in");
+});
+
+test("an old extension is named, and hears of the new one", async () => {
+  assert.equal(JSON.parse(readFileSync(join(import.meta.dirname, "../extension/public/manifest.json"), "utf8")).version, NEWEST, "Hwee and the extension name the same version");
+  for (const [newest, mine, is] of [["1.1.0", "1.0.0", "1.1.0"], ["1.1.0", "1.1.0", ""], ["1.1.0", "1.2.0", ""], ["1.10.0", "1.9.9", "1.10.0"], ["2.0.0", "1.9.0", "2.0.0"], ["<b>", "1.0.0", ""], [undefined, "1.0.0", ""]] as const) assert.equal(newerOf(newest, mine), is, `${newest} ${mine}`);
+  const { l, me } = await connected("Old one"), old = async () => ((await list()).chromes.find((c) => c.id === me.id) as any).old; assert.equal(l.got[0].newest, NEWEST); assert.equal(await old(), true, "before 1.1.0 it did not say its version");
+  for (const [version, is] of [[NEWEST, false], ["99.0.0", false], ["0.9.0", true], ["x".repeat(50), true]] as const) { const next = new Line({ id: me.id, secret: me.secret, version }); await next.welcome(); assert.equal(await old(), is, version); }
+  const { extension } = await list() as any; assert.equal(extension.version, NEWEST); assert.match(extension.url, /^https:\/\/github\.com\/huy-jack\/hwee\/releases\/latest\/download\/hwee-extension\.zip$/);
+  assert.equal((await api("/api/chromes/remove", { id: me.id })).status, 200);
 });
 
 test("a Chrome that sleeps is seen, a second line takes the place of the first, and a removed one is out at once", async () => {

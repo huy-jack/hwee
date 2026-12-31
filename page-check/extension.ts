@@ -1,10 +1,10 @@
 /**
  * The extension in a real Chromium, with a real Hwee: connect, stop, turn on, a restart of Hwee, remove.
- *   node page-check/extension.ts [--out=folder for the pictures]
+ *   node page-check/extension.ts [--out=folder for the pictures] [--old: the extension is an old version, so it says that there is a new one]
  */
 import "../scripts/fresh-state.ts";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,8 @@ import { hashPassword } from "../src/login.ts";
 const ROOT = join(import.meta.dirname, ".."), out = process.argv.find((a) => a.startsWith("--out="))?.slice(6), dir = mkdtempSync(join(tmpdir(), "hwee-extension-")), ext = join(dir, "extension"), PASSWORD = "test-only-1";
 if (out) mkdirSync(out, { recursive: true });
 execFileSync(process.execPath, [join(ROOT, "scripts/extension.ts"), ext]);
+const old = process.argv.includes("--old"), card = join(ext, "manifest.json");
+if (old) writeFileSync(card, JSON.stringify({ ...JSON.parse(readFileSync(card, "utf8")), version: "1.0.0" }));
 const port = await new Promise<number>((done) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address() as AddressInfo; s.close(() => done(port)); }); });
 let server: ChildProcess, faults = 0;
 const start = () => new Promise<void>((done, fail) => {
@@ -46,7 +48,7 @@ try {
   const connect = async (line: string) => { await popup.locator("#line").fill(line); await popup.locator("#name").fill("Mac, private"); await shot(popup, "2-popup"); await popup.locator("#connect button").click(); };
   await connect("https://box.example.ts.net/"); await says(popup, "#status", "This is not the line", "a wrong text is refused in the popup");
   await popup.locator("#line").fill(""); await says(popup, "#status", "Not connected yet", "the error goes when you type");
-  await connect(line); await says(popup, "#status", "Connected to Hwee", "the line connects it"); await popup.locator("#who").waitFor(); await shot(popup, "3-connected"); check(await badge() === "on", "the button says on");
+  await connect(line); await says(popup, "#status", "Connected to Hwee", "the line connects it"); await popup.locator("#who").waitFor(); if (old) await says(popup, "#newer", "There is a new version of this extension: 1.", "an old extension says that there is a new one"); else check(await popup.locator("#newer").isHidden(), "the newest extension says nothing of a new one"); await shot(popup, "3-connected"); check(await badge() === "on", "the button says on");
   const known = () => page.locator("li").filter({ hasText: "Mac, private" }); await says(page, ".profiles li", "Connected now", "the page of Hwee shows it by itself"); check(!await page.locator('.invite[aria-label="Line for the extension"]').count(), "the line is gone from the page"); await shot(page, "4-list");
   const again = async () => { await page.goto(`http://127.0.0.1:${port}/#/settings/look`); await page.goto(`http://127.0.0.1:${port}/#/settings/security`); await known().waitFor(); return known().innerText(); };
 

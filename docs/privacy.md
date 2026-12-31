@@ -13,7 +13,7 @@ The makers of Hwee get no data from the extension. It has no analytics, no adver
 | The pages that Claude opens on websites that you allowed: address, text, pictures, and what the page loads | Only while the extension is on and a session uses it | To your Hwee, through the connection that you made. Hwee gives Claude what it needs for the task |
 | What Claude does there: clicks, typed text, new addresses | The same | From your Hwee to the page |
 | The names of the websites that you allowed or that were blocked | While it is on | To your Hwee, to show them to you. They are gone from Chrome when you stop, or when you close Chrome |
-| The address of your Hwee, the name that you gave this Chrome, and a secret that proves it is this Chrome | From connecting until you press "Forget this Chrome" | In the storage of the extension on this computer. The secret goes only to your Hwee |
+| The address of your Hwee, the name that you gave this Chrome, and a secret that proves it is this Chrome | From connecting until you press "Forget this Chrome" | In the storage of the extension on this computer. The secret goes only to your Hwee, with the version number of the extension |
 
 Text that you type on a website in a tab of Claude is part of that page, so Claude can see it. This does not hold for a password that you or Chrome wrote: Claude cannot look at the page until the field is empty, or until you press "Continue anyway".
 

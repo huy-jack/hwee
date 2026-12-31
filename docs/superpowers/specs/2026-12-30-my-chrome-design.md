@@ -82,11 +82,11 @@ The path: Claude's Playwright tools, a local port of the page service, the WebSo
 - The extension opens a WebSocket to the address that you use for Hwee. The first message has its secret, so the secret is in no address and in no log.
 - Hwee keeps only a hash of the secret, as for logins. A removed Chrome is cut off at once. It then turns itself off and does not try again.
 - The rules of a terminal hold here too: refused on the public address, and while a Funnel hides who comes. The origin must be the extension that this Chrome was connected with.
-  Any extension can try to connect, but only with your line. When the number of the Web Store is known, only that number is let in.
+  Any extension can try to connect, but only with your line. An extension that is loaded by hand has a number of its own on each computer, so Hwee cannot know it before.
 - The extension gives a sign of life every 5 seconds, and Hwee answers. Hwee cuts the line after 16 seconds without one. Claude then gets a clear error.
   Never the other way round: in the first build Hwee asked, and a sleeping Mac woke up for it, 8 seconds of every 10.
 - After a break the extension tries again, first after half a second, then slower, up to 30 seconds. It finds its tab group by its number, not by its name.
-- Both sides say which version of the messages they speak. An extension that is too old says "Update me".
+- Both sides say which version of the messages they speak. An extension that is too old says "Update both".
 
 ### The session
 
@@ -194,8 +194,9 @@ The build did not show it again: with the panel open, on a screen with double de
 
 ## Decided
 
-1. **How it is installed.** The Chrome Web Store, not listed, so only a link leads to it. It updates by itself, and its number stays the same.
-   Google reviews it first, and the strong rights can make that slow. The other way is a folder that you load by hand: no review, but you update it yourself.
+1. **How it is installed.** By hand, from a folder (changed on 31 December 2026: the store costs money). The other way was the Chrome Web Store: one press, and it updates by itself.
+   The file is on the page of each release, and never comes from a Hwee: Claude can change the files there, and the extension is what holds Claude back.
+   Nothing updates it. So it tells Hwee its version, and both say when there is a newer one. The release stops when the extension changed and its number did not.
 2. **How long an allowed site stays allowed.** Until Stop, or 30 minutes without a step of Claude. "Always" would be fewer presses, but then
    every later session has the site without a question.
 3. **Exact names, or everything under a name.** Exact names. With "everything", an OK for a login at a big company would also open its mail.
@@ -222,9 +223,9 @@ The build did not show it again: with the panel open, on a screen with double de
 2. The extension with all rules of "Who decides", and the attack as a test.
 3. The panel and the question of Claude.
 
-All three go out as one version. It waits for the tests by hand, and for the page in the Web Store: then its address goes into `web/src/chromes.tsx`, and its number into the door of Hwee. The code of the extension is in this repo, in a
+All three go out as one version. The code of the extension is in this repo, in a
 folder of its own, with the licence of Playwright and a note of what was changed.
 Claude's instructions and the session part change, so this update restarts open sessions once.
 
-What the store of Google asks for: a clear word about the data before you agree (on the button, above "Agree and connect"), a page about privacy ([docs/privacy.md](../../privacy.md)),
-icons of 16 to 128 points, and a reason for each permission. The reviewer needs a Hwee that has this part, so a version of Hwee goes out before the review.
+If it goes to the Chrome Web Store later, this is what the store asks for: a clear word about the data before you agree (on the button, above "Agree and connect"), a page about privacy ([docs/privacy.md](../../privacy.md)),
+icons of 16 to 128 points, and a reason for each permission.

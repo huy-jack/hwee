@@ -1,7 +1,7 @@
 import * as access from "./access.ts";
 import * as clients from "./client.ts";
 import * as groups from "./groups.ts";
-import { dataOf, ENDS, lineOf, nextWait, SPEAKS, type Access, type Asked, type FromHwee, type Me, type Order, type Status, type ToHwee } from "./shared.ts";
+import { dataOf, ENDS, lineOf, newerOf, nextWait, SPEAKS, type Access, type Asked, type FromHwee, type Me, type Order, type Status, type ToHwee } from "./shared.ts";
 
 /*
  * Holds the line to Hwee, only while you turned it on. It opens the line itself, so this computer needs no open port.
@@ -57,13 +57,14 @@ function open(site: string, first: object, asked?: Asked): void {
   let mine: WebSocket;
   try { mine = ws = new WebSocket(lineOf(site)); } catch { return void stop("bad", "This address does not work."); }
   let welcome = false, answered = () => {};
-  mine.onopen = () => mine.send(JSON.stringify({ speaks: SPEAKS, ...first })); // the first message, so the secret is in no address and in no log
+  mine.onopen = () => mine.send(JSON.stringify({ speaks: SPEAKS, version: chrome.runtime.getManifest().version, ...first })); // the first message, so the secret is in no address and in no log
   mine.onmessage = async (e) => {
     if (ws !== mine) return;
     let m: any; try { m = JSON.parse(e.data); } catch { return; }
     answered();
     if (typeof m.welcome !== "string") { if (welcome && !m.alive) await hear(m, mine, site); return; }
     welcome = true; wait = FIRST;
+    void chrome.storage.session.set({ newer: newerOf(m.newest, chrome.runtime.getManifest().version) });
     if (asked && m.id && m.secret) { await chrome.storage.local.set({ me: { site, id: m.id, secret: m.secret, name: m.welcome } satisfies Me }); await chrome.storage.session.set({ on: true }); asking = false; }
     let missed = 0; answered = () => { missed = 0; };
     // Counted in signs, not in time, so a sleep of the computer does not count. After it, a dead line is found here.

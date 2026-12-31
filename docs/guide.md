@@ -69,7 +69,7 @@ Claude has a browser of its own, without your logins. When it needs a website wh
 
 Connect that Chrome once:
 
-1. Open Hwee in the Chrome that Claude should use. Go to **Settings**, **Security**, and add the extension with the link there. The extension waits for Google's check, so the link comes with a later update of Hwee.
+1. Open Hwee in the Chrome that Claude should use. Go to **Settings**, **Security**, and add the extension with the four steps there: download it, unpack it, turn on Developer mode in Chrome, and load the folder. The file must come from `github.com/huy-jack/hwee`: look at the address of the download. For a new version of the extension, put the new files into the same folder, and press the round arrow on its card at `chrome://extensions`. Hwee tells you when there is one.
 2. Press **Connect a Chrome**. Then press the Hwee button at the top right of Chrome, and give this Chrome a name.
 
 Then, in a session:

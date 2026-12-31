@@ -8,6 +8,9 @@ const KEYS = process.env.DASHBOARD_RELEASE_KEY ? [process.env.DASHBOARD_RELEASE_
 export const LATEST = `${FROM}/latest/download/latest.json`;
 export const fileOf = (version: string) => `hwee-${version}.tgz`;
 export const urlOf = (version: string) => `${FROM}/download/v${version}/${fileOf(version)}`;
+/** The extension for Chrome, on the page of the same release. A Hwee that runs from its source takes the newest one. */
+export const EXTENSION = "hwee-extension.zip";
+export const extensionUrl = (version?: string) => `${FROM}/${version ? `download/v${version}` : "latest/download"}/${EXTENSION}`;
 export type Release = {
   version: string; /** When it came out, as ISO time. */ date: string; size: number; sha256: string; /** The lowest Node.js that it runs on. */ node: number; /** What is new, as Markdown. */ notes: string;
   /** The session part, without the version of Node. */ part: string; /** The service file of the sessions, see `unitPrint`. When one of these two changes, the update restarts the open sessions. */ unit: string;

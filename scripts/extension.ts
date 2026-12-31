@@ -6,7 +6,7 @@ const from = join(import.meta.dirname, "../extension"), to = process.argv[2] ?? 
 await build({
   configFile: false, root: from, base: "./", publicDir: "public", logLevel: "warn",
   build: {
-    outDir: to, emptyOutDir: true, modulePreload: false, target: "chrome125", minify: false, // the shop of Google wants code that a person can read
+    outDir: to, emptyOutDir: true, modulePreload: false, target: "chrome125", minify: false, // so a person can read what they install
     rolldownOptions: { input: { background: join(from, "src/background.ts"), popup: join(from, "popup.html"), ask: join(from, "ask.html") }, output: { entryFileNames: "[name].js", chunkFileNames: "[name].js", assetFileNames: "[name][extname]" } },
   },
 });

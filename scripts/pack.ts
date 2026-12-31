@@ -8,8 +8,9 @@ import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loads, TERM_PACKAGES, type Build } from "../src/part.ts";
-import { unitPrint } from "../src/release.ts";
+import { EXTENSION, unitPrint } from "../src/release.ts";
 import { privateWords } from "./private.ts";
+import { zip } from "./zip.ts";
 
 const ROOT = join(import.meta.dirname, ".."), OUT = join(ROOT, "out"), STAGE = join(OUT, "package"), APP = join(STAGE, "app");
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")), lock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8")).packages;
@@ -85,4 +86,10 @@ const [made] = JSON.parse(execFileSync("npm", ["pack", "--json", "--pack-destina
 // The last look: a name from this computer must not go to somebody else.
 const found = made.files.flatMap(({ path }: { path: string }) => { return privateWords(readFileSync(join(STAGE, path), "latin1")).map((w) => `${path}: ${w}`); });
 if (found.length) { rmSync(join(OUT, made.filename)); console.error(`Not made. Private words are in it:\n  ${found.join("\n  ")}`); process.exit(1); }
+// The extension is a file of its own on the page of the release, and not in the package: Claude can change the files of a Hwee, and the extension is what holds Claude back.
+const chrome = join(OUT, "extension"); execFileSync(process.execPath, [join(ROOT, "scripts/extension.ts"), chrome], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+const inside = readdirSync(chrome, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)).sort().map((path) => ({ name: `hwee-extension/${path.slice(chrome.length + 1)}`, data: readFileSync(path) }));
+const named = inside.flatMap(({ name, data }) => privateWords(data.toString("latin1")).map((w) => `${name}: ${w}`));
+if (named.length) { console.error(`Not made. Private words are in the extension:\n  ${named.join("\n  ")}`); process.exit(1); }
+writeFileSync(join(OUT, EXTENSION), zip(inside));
 console.log(`${join(OUT, made.filename)}\n${made.entryCount} files, ${(made.size / 1e6).toFixed(1)} MB, version ${build.version}, session part ${build.part}`);

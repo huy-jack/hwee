@@ -118,7 +118,7 @@ Claude có trình duyệt riêng, nhưng trình duyệt đó chưa đăng nhập
 
 Kết nối Chrome đó một lần:
 
-1. Mở Hwee trong Chrome mà bạn muốn Claude dùng. Vào **Settings**, mục **Security**, rồi cài tiện ích từ đường dẫn ở đó. Tiện ích đang chờ Google kiểm tra, nên đường dẫn sẽ có trong một bản cập nhật sau của Hwee.
+1. Mở Hwee trong Chrome mà bạn muốn Claude dùng. Vào **Settings**, mục **Security**, rồi cài tiện ích theo bốn bước ở đó: tải về, giải nén, bật Developer mode trong Chrome và nạp thư mục. Tệp phải đến từ `github.com/huy-jack/hwee`: hãy xem địa chỉ tải về. Khi có phiên bản mới của tiện ích, chép các tệp mới vào đúng thư mục đó, rồi nhấn nút mũi tên tròn trên thẻ của nó ở `chrome://extensions`. Hwee báo cho bạn khi có phiên bản mới.
 2. Bấm **Connect a Chrome**. Sau đó bấm nút Hwee ở góc trên bên phải của Chrome và đặt tên cho Chrome này.
 
 Sau đó, trong một phiên:

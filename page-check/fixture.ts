@@ -45,7 +45,7 @@ export class Fixture {
   /** Whether an invite link opens from the internet. */
   funnel: boolean | null = true;
   /** Your own Chromes, in Settings, Security. */
-  chromes = { left: 0, open: false, chromes: [] as { id: string; name: string; made: number; seen: number; on: boolean }[] };
+  chromes = { left: 0, open: false, extension: { version: "1.1.0", url: "https://github.com/huy-jack/hwee/releases/download/v1.37.0/hwee-extension.zip" }, chromes: [] as { id: string; name: string; made: number; seen: number; on: boolean; old: boolean }[] };
   /** What the login screen offers, and what Settings, Security shows. */
   ways = { password: true, passkey: false };
   access: any = { open: false, can: true, invite: null, passkeys: [{ id: "k1", name: "iPhone, Safari", made: data.NOW - 3 * 86_400_000, used: data.NOW - 7_200_000, site: "" }, { id: "k2", name: "Mac, Chrome", made: data.NOW - 40 * 86_400_000, used: null, site: "old-name.example.ts.net" }],

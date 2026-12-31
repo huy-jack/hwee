@@ -30,3 +30,9 @@ export const lineOf = (site: string) => `${site.replace(/^http/, "ws")}/api/chro
 export const dataOf = (site: string, ticket: string) => `${site.replace(/^http/, "ws")}/api/chrome/line/${ticket}`;
 /** After a break: half a second, then slower, up to 30 seconds. */
 export const nextWait = (wait: number) => Math.min(wait * 2, 30_000);
+/** Nothing updates an extension that was loaded by hand, so the popup says when Hwee has a newer one. "" when not. */
+export function newerOf(newest: unknown, mine: string): string {
+  if (typeof newest !== "string" || !/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(newest)) return "";
+  const a = newest.split(".").map(Number), b = mine.split(".").map(Number), i = a.findIndex((n, k) => n !== (b[k] ?? 0));
+  return i >= 0 && a[i] > (b[i] ?? 0) ? newest : "";
+}

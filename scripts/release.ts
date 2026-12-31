@@ -8,7 +8,7 @@
  * `git config hwee.signkey <file>`: the key that signs a release, made once with `npm run release:key`. Without a signature no Hwee takes the update.
  * `git config hwee.ghconfig <folder>`: the login of gh that owns the repo, when it is not the normal one.
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, sign } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { KEYS } from "../src/release-key.ts";
-import { isHigher, openRelease, type Release } from "../src/release.ts";
+import { EXTENSION, isHigher, openRelease, type Release } from "../src/release.ts";
 import { privateWords } from "./private.ts";
 
 class Stop extends Error {}
@@ -78,6 +78,9 @@ async function main(): Promise<void> {
   if (git("tag", "--list", tag)) throw new Stop(`${tag} is there already. Never replace a release: take a new number.`);
   const last = git("tag", "--list", "v*", "--sort=-v:refname").split("\n")[0];
   if (last && !isHigher(version, last.slice(1))) throw new Stop(`${version} is not higher than the last release, ${last}.`);
+  // Nothing updates the extension by itself. Its number is all that tells a user about a new one.
+  const card = "extension/public/manifest.json", before = last ? spawnSync("git", ["show", `${last}:${card}`], { cwd: ROOT, encoding: "utf8" }).stdout : "", chrome = versionIn(readFileSync(join(ROOT, card), "utf8"));
+  if (before && git("diff", "--name-only", last, "HEAD", "--", "extension", "scripts/extension.ts") && !isHigher(chrome, versionIn(before))) throw new Stop(`The extension changed since ${last}, and its number is still ${chrome}. Make it higher in ${card} and in src/chromes.ts.`);
   const notes = flags.notes ? readFileSync(flags.notes, "utf8").trim() : git("log", "--reverse", "--format=- %s", last ? `${last}..HEAD` : "HEAD").split("\n").filter((l) => l !== `- Hwee ${version}`).join("\n");
   if (!notes) throw new Stop(`Nothing changed since ${last}.`);
   const words = privateWords(notes);
@@ -97,12 +100,12 @@ async function main(): Promise<void> {
     git("commit", "--quiet", "-m", `Hwee ${version}`, "--", "package.json", "package-lock.json", ...guides.map(([guide]) => guide));
     say("  ok    committed here, not pushed");
   }
-  const commit = git("rev-parse", "HEAD"), file = join(KEEP, name);
+  const commit = git("rev-parse", "HEAD"), file = join(KEEP, name), extension = join(KEEP, EXTENSION);
 
   say("3. Test and build, in a fresh clone");
-  const tested = existsSync(DONE) ? JSON.parse(readFileSync(DONE, "utf8")) as { commit: string; sha: string; build: { part: string; unit: string } } : null;
+  const tested = existsSync(DONE) ? JSON.parse(readFileSync(DONE, "utf8")) as { commit: string; sha: string; extensionSha: string; build: { part: string; unit: string } } : null;
   let build = tested?.build;
-  if (build && tested?.commit === commit && existsSync(file) && shaOf(readFileSync(file)) === tested.sha) say("  ok    this commit was tested and built before");
+  if (build && tested?.commit === commit && existsSync(file) && shaOf(readFileSync(file)) === tested.sha && existsSync(extension) && shaOf(readFileSync(extension)) === tested.extensionSha) say("  ok    this commit was tested and built before");
   else {
     const temp = mkdtempSync(join(tmpdir(), "hwee-release-")), clone = join(temp, "hwee");
     try {
@@ -119,9 +122,9 @@ async function main(): Promise<void> {
       await step("file", clone, "npm", "run", "package");
       const made = readFileSync(join(clone, "out", name));
       rmSync(KEEP, { recursive: true, force: true }); mkdirSync(KEEP, { recursive: true });
-      copyFileSync(join(clone, "out", name), file);
+      copyFileSync(join(clone, "out", name), file); copyFileSync(join(clone, "out", EXTENSION), extension);
       build = JSON.parse(readFileSync(join(clone, "out/package/app/build.json"), "utf8")) as { part: string; unit: string };
-      writeFileSync(DONE, JSON.stringify({ commit, sha: shaOf(made), build }));
+      writeFileSync(DONE, JSON.stringify({ commit, sha: shaOf(made), extensionSha: shaOf(readFileSync(extension)), build }));
     } finally { rmSync(temp, { recursive: true, force: true }); }
   }
   const sha = shaOf(readFileSync(file));
@@ -145,17 +148,19 @@ async function main(): Promise<void> {
   const signed = JSON.stringify({ version, date: new Date().toISOString(), size: statSync(file).size, sha256: sha, node: parseInt(engines.replace(/\D+/, "")), notes, part: build.part, unit: build.unit } satisfies Release);
   writeFileSync(latest, JSON.stringify({ signed, signature: sign(null, Buffer.from(signed), key).toString("base64") }));
   try { openRelease(readFileSync(latest, "utf8")); } catch (e) { throw new Stop(`The signature does not fit a key in src/release-key.ts. Nothing is published. ${(e as Error).message}`); }
-  try { say(`  ok    ${gh("release", "create", tag, file, latest, "--repo", where, "--target", commit, "--title", `Hwee ${version}`, "--notes-file", text)}`); }
+  try { say(`  ok    ${gh("release", "create", tag, file, extension, latest, "--repo", where, "--target", commit, "--title", `Hwee ${version}`, "--notes-file", text)}`); }
   catch { throw new Stop(`GitHub did not make the release. The reason is above. Look if a part of it is there before you run this again: https://github.com/${where}/releases`); }
 
-  say("6. Compare the public file");
-  const url = `https://github.com/${where}/releases/download/${tag}/${name}`;
-  let got = "";
-  for (let i = 0; i < 10 && got !== sha; i++) {
-    if (i) await new Promise((r) => setTimeout(r, 3_000));
-    got = await fetch(url, { signal: AbortSignal.timeout(60_000) }).then(async (r) => (r.ok ? shaOf(new Uint8Array(await r.arrayBuffer())) : `answer ${r.status}`), (e: Error) => e.message);
+  say("6. Compare the public files");
+  const page = `https://github.com/${where}/releases/download/${tag}`, url = `${page}/${name}`;
+  for (const [at, want] of [[url, sha], [`${page}/${EXTENSION}`, shaOf(readFileSync(extension))]]) {
+    let got = "";
+    for (let i = 0; i < 10 && got !== want; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 3_000));
+      got = await fetch(at, { signal: AbortSignal.timeout(60_000) }).then(async (r) => (r.ok ? shaOf(new Uint8Array(await r.arrayBuffer())) : `answer ${r.status}`), (e: Error) => e.message);
+    }
+    if (got !== want) throw new Stop(`Hwee ${version} is public, but a file there is not the one from here (${got}). Look at it: ${at}`);
   }
-  if (got !== sha) throw new Stop(`Hwee ${version} is public, but the file there is not the one from here (${got}). Look at it: ${url}`);
   const wants = readFileSync(latest, "utf8"); let info = "";
   for (let i = 0; i < 10 && info !== wants; i++) {
     if (i) await new Promise((r) => setTimeout(r, 3_000));
