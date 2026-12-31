@@ -36,10 +36,13 @@ test("the setting takes only a model that exists", () => {
   assert.equal(change("voice", "small")?.voice, "small");
 });
 
-test("Vietnamese: silence has no words, and the words of the model come back", { skip: !(real.voiceFiles("vi") && speakerFiles()) && "two models are not installed: node scripts/voice.ts vi speak" }, async () => {
+test("Vietnamese: silence has no words, the words of the model come back, and it leaves by itself", { skip: !(real.voiceFiles("vi") && speakerFiles()) && "two models are not installed: node scripts/voice.ts vi speak" }, async () => {
   assert.equal(await hear("vi", new Int16Array(real.RATE).buffer), "");
   const said = (await speak({ text: "Hôm nay trời rất đẹp.", lang: "vi" }))!, samples = new Int16Array(said.samples), step = said.rate / real.RATE;
   assert.match(await hear("vi", Int16Array.from({ length: Math.floor(samples.length / step) }, (_, i) => samples[Math.floor(i * step)]).buffer), /hôm nay trời rất đẹp/i);
+  const last = voicePid()!; // the helpers of the other cores must not keep the process
+  await until(() => !isAwake("vi"));
+  await until(() => { try { process.kill(last, 0); return false; } catch { return true; } });
 });
 
 test("without the model it says what to run", { skip: real.voiceFiles("small") !== null && "the model is installed" }, () => assert.throws(() => wake("small"), /node scripts\/voice\.ts/));

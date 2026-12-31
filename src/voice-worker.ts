@@ -23,7 +23,8 @@ function parakeet([encoder, decoder, joiner, tokens]: string[]): (sound: Int16Ar
   };
 }
 const voice = process.argv[2] as Voice, files = voiceFiles(voice)!, write = voice === "vi" ? tiny(files, "vi") : parakeet(files);
-process.on("message", ({ id, data: sound }: ToModel<ArrayBuffer>) => {
-  process.send!({ id, data: write(new Int16Array(sound)).trim() } satisfies FromModel<string>);
+// A recording can come before the model is ready, so this listens at once and waits for it.
+process.on("message", async ({ id, data: sound }: ToModel<ArrayBuffer>) => {
+  process.send!({ id, data: (await write)(new Int16Array(sound)).trim() } satisfies FromModel<string>);
 });
 process.on("disconnect", () => process.exit(0));
