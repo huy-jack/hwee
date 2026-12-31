@@ -37,7 +37,7 @@ Bạn cần máy Mac, Linux hoặc Windows có WSL 2, và hai thứ sau:
 Mở terminal và chạy hai lệnh này. Trên Windows, hãy chạy trong cửa sổ WSL.
 
 ```sh
-npm install -g https://github.com/huy-jack/hwee/releases/download/v1.34.0/hwee-1.34.0.tgz
+npm install -g https://github.com/huy-jack/hwee/releases/download/v1.35.0/hwee-1.35.0.tgz
 hwee init
 ```
 
