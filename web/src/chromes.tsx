@@ -28,7 +28,7 @@ export function ChromePart() {
   const cancel = () => attempt(null, async () => { await call("/api/chromes/cancel", {}); setLine(""); await load(); });
   const remove = (id: string, name: string) => confirmDialog(`Remove ${name}?`, "Claude cannot use this Chrome any more, and its connection ends at once. The extension stays installed there.", "Remove", () => attempt(null, async () => { await call("/api/chromes/remove", { id }); await load(); toast(`${name} is removed.`); }));
   return <>
-    <h3>Your own Chrome</h3><div className="set"><small>With the extension of Hwee, Claude can work in a Chrome on your computer, where you are logged in. You allow each website there. Each Chrome profile is a Chrome of its own.{STORE && <> First <a href={STORE} target="_blank" rel="noopener noreferrer">add the extension</a> to it.</>}</small></div>
+    <h3>Your own Chrome</h3><div className="set"><small>With the extension of Hwee, Claude can work in a Chrome on your computer, where you are logged in. You allow each website there. Each Chrome profile is a Chrome of its own.{STORE ? <> First <a href={STORE} target="_blank" rel="noopener noreferrer">add the extension</a> to it.</> : " The extension waits for Google's check. A later update of Hwee brings the link to it."}</small></div>
     {now.chromes.length > 0 && <ul className="profiles plain">{now.chromes.map((c) => <li key={c.id}>
       <b>{c.name}</b><small>{`${c.on ? "Connected now" : `Not connected, last here ${since(c.seen)}`}. Added ${since(c.made)}`}</small>
       <div className="chips"><button className="btn" type="button" aria-label={`Remove ${c.name}`} onClick={() => remove(c.id, c.name)}>Remove</button></div>
