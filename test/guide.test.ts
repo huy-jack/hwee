@@ -10,7 +10,7 @@ import { topicsOf } from "../web/src/guide.ts";
 import { fakeTailscale, serving, status } from "../scripts/fake-tailscale.ts";
 
 const ROOT = join(import.meta.dirname, ".."), read = (path: string) => readFileSync(join(ROOT, path), "utf8"), run = promisify(execFile);
-const guide = read("README.vi.md"), english = read("docs/guide.md"), page = readdirSync(join(ROOT, "web/src")).map((f) => read(`web/src/${f}`)).join("\n"), command = read("cli.ts");
+const guide = read("README.vi.md"), english = read("docs/guide.md"), page = [...readdirSync(join(ROOT, "web/src")).map((f) => `web/src/${f}`), /* the windows in your own Chrome */ "extension/ask.html", "extension/popup.html"].map(read).join("\n"), command = read("cli.ts");
 
 const namesIn = (text: string) => new Set([...text.matchAll(/\*\*(.+?)\*\*/g)].map((m) => m[1]).filter((n) => n !== "in đậm"));
 for (const [language, text] of [["Vietnamese", guide], ["English", english]]) test(`the ${language} guide names only what the page has: bold is always a text on the screen`, () => {

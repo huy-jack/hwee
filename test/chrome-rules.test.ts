@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bare, checked, homeFilter, homesOf, isHome, isOn, isStep, networkEvent, PERMITTED, passesPassword, siteFilter, siteOf, Typed, typedHome, withoutQuery, withoutSecrets, worksWithPassword, worldsIn } from "../extension/src/rules.ts";
+import { bare, checked, homeFilter, homesOf, isHome, isOn, isStep, namesIn, networkEvent, PERMITTED, passesPassword, siteFilter, siteOf, Typed, typedHome, withoutQuery, withoutSecrets, worksWithPassword, worldsIn } from "../extension/src/rules.ts";
 
 test("the name of a site: what you type, and what an address says", () => {
   for (const [text, site] of [["shop.test", "shop.test"], [" https://www.Shop.test/a?b#c ", "shop.test"], ["http://shop.test:8080/", "shop.test"], ["localhost:3000", "localhost"], ["www.test", "www.test"], ["bücher.test", "xn--bcher-kva.test"], ["https://user:pw@evil.test/shop.test", "evil.test"], ["https://shop.test.evil.test", "shop.test.evil.test"]] as const) assert.equal(siteOf(text), site, text);
   for (const text of ["", " ", null, 5, "file:///etc/passwd", "chrome://settings", "javascript:alert(1)", "data:text/html,x", "https://[::1]/", "a b", `https://${"a".repeat(8_000)}.test`]) assert.equal(siteOf(text), null, String(text).slice(0, 40));
+  assert.deepEqual(namesIn(["shop.test", "https://www.shop.test/a", 5, null, "file:///etc/passwd", "a b", "extra.test"]), ["shop.test", "extra.test"]); for (const x of [undefined, null, "shop.test", {}]) assert.deepEqual(namesIn(x), []);
   assert.equal(bare("www.shop.test"), "shop.test");
 });
 test("only the exact names that you allowed", () => {

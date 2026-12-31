@@ -358,6 +358,7 @@ What stays possible, so allow few websites:
 
 - On an allowed website Claude can do all that you can do there: send, buy, delete. A page can also contain false instructions for Claude.
 - An allowed website is open to every session, not only to one, until **Stop** or 30 minutes without a step.
+- A website with **Always allow** stays in the list of that Chrome. It is closed after **Stop** too, and opens again with your next yes to **Use my Chrome**. That window lists these websites, and you can remove them there.
 - A script on an allowed page can read the cookies that the website leaves open to scripts. The cookie of a login is normally closed to them.
 - When you give Claude the page back after a login in the panel, what you typed there counts as Claude's. The panel warns you if a password is still in the page.
 - A script that Claude put in its tab before you type a password there can copy that password, also after the page is loaded again. The safe way is to log in in a tab of your own: the login then counts in Claude's tab too.

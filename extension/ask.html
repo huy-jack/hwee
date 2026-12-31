@@ -4,10 +4,10 @@
 <body class="ask">
   <h1 id="title"></h1>
   <div class="says"><small>Hwee says this is for:</small><strong id="who"></strong></div>
-  <label id="first" hidden>First site<small>You can add more later. Leave it empty to decide then.</small><input id="site" autocomplete="off" spellcheck="false" placeholder="example.com"></label>
+  <section id="stay" hidden><h2>Claude can use these at once</h2><ul id="sites"></ul></section>
   <small id="note"></small>
-  <p id="wrong" data-state="bad" role="alert" hidden>This is not the name of a site.</p>
-  <div class="row"><button id="no" type="button" disabled></button><button id="yes" type="button" class="main" disabled>Allow</button></div>
+  <div class="row"><button id="no" type="button" disabled></button><button id="always" type="button" disabled hidden>Always allow</button><button id="yes" type="button" class="main" disabled>Allow</button></div>
+  <small id="times" hidden><b>Allow</b> ends with Stop, or after 30 minutes without a step of Claude. <b>Always allow</b> also counts the next time that you let Claude use this Chrome.</small>
   <script type="module" src="./src/ask.ts"></script>
 </body>
 </html>

@@ -18,7 +18,7 @@ export type Access = { used: boolean; sites: string[]; blocked: string[]; sessio
 /** In the small window. `who` comes from Hwee, and `site` was made from an address by this extension. */
 export type Question = { id: string; kind: "use" | "site"; who: string; site?: string };
 /** From the pages of the extension to its background part. */
-export type Order = { do: "answer"; id: string; yes: boolean; site?: string } | { do: "allow" | "disallow"; site: string } | { do: "anyway"; key: string };
+export type Order = { do: "answer"; id: string; yes: boolean; /** Also after Stop. */ always?: boolean } | { do: "allow"; site: string; always?: boolean } | { do: "disallow"; site: string } | { do: "forget" } | { do: "anyway"; key: string };
 
 /** The line from Settings, Security: "https://box.example.ts.net/#/chrome/" and 64 letters and numbers. */
 export function parseLine(text: string): { site: string; line: string } | null {
@@ -35,4 +35,9 @@ export function newerOf(newest: unknown, mine: string): string {
   if (typeof newest !== "string" || !/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(newest)) return "";
   const a = newest.split(".").map(Number), b = mine.split(".").map(Number), i = a.findIndex((n, k) => n !== (b[k] ?? 0));
   return i >= 0 && a[i] > (b[i] ?? 0) ? newest : "";
+}
+/** The name of a site and its buttons, each as its text, what a screen reader says, and what it does. */
+export function row(site: string, ...all: [text: string, label: string, press: (b: HTMLButtonElement) => void][]): HTMLLIElement {
+  const li = document.createElement("li"), name = document.createElement("span"); name.textContent = site;
+  li.append(name, ...all.map(([text, label, press]) => { const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.ariaLabel = label; b.addEventListener("click", () => press(b)); return b; })); return li;
 }

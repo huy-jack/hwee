@@ -14,6 +14,8 @@ export function siteOf(text: unknown): string | null {
   const { protocol, hostname } = new URL(full);
   return /^https?:$/.test(protocol) && /^([a-z0-9_-]+\.)*[a-z0-9_-]+$/.test(hostname) ? bare(hostname) : null;
 }
+/** The names that this Chrome kept. Only what is a name still. */
+export const namesIn = (x: unknown): string[] => (Array.isArray(x) ? [...new Set(x.map(siteOf))].filter((s) => s !== null) : []);
 /** Exact names: "accounts.example.com" does not open "mail.example.com". An empty page belongs to nobody. */
 export function isOn(url: string | undefined, sites: readonly string[]): boolean {
   if (!url || url === "about:blank" || url === "about:srcdoc") return true;

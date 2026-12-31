@@ -1,6 +1,6 @@
 /**
  * The attack on "your own Chrome": what Claude could try from the shell of the computer of Hwee, without Playwright.
- *   node page-check/attack.ts [--part=sites | --part=password] [--loud]     both parts can run at the same time
+ *   node page-check/attack.ts [--part=sites | --part=password | --part=always] [--loud]     the parts can run at the same time
  * Nothing of a site that you did not allow may come back, and no secret of a site that you did.
  */
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -9,7 +9,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PERMITTED } from "../extension/src/rules.ts";
-import { Checks, ownChrome, pause, sites, until, type Fake } from "./own-chrome.ts";
+import type { Page } from "playwright-core";
+import { Checks, ownChrome, pause, Raw, sites, until, type Fake } from "./own-chrome.ts";
 
 const part = process.argv.find((a) => a.startsWith("--part="))?.slice(7), runs = (name: string) => !part || part === name;
 const c = new Checks(), PW = "Correct-Horse-7", one: Fake = { id: "11111111-1111-4111-8111-111111111111", title: "Buy paper", browser: "dashboard-" + "a".repeat(18) }, two: Fake = { id: "22222222-2222-4222-8222-222222222222", title: "Another one", browser: "dashboard-" + "b".repeat(18) };
@@ -219,6 +220,31 @@ try {
   await until("the session lost it", () => !one.chrome).catch(() => {}); c.is(!one.chrome, "Hwee takes the tools away", one.chrome); one.chrome = uses;
   await fails("nothing comes back", () => own.raw(uses), /^503.*not connected|^403.*does not use/); await allow.locator("#turn").click(); await until("on again", async () => (await own.ask("/api/chromes")).chromes[0].on);
   await fails("also not when it is on again: your yes is gone", () => own.raw(uses), /^503.*did not give access|^403/); delete one.chrome;
+
+  if (runs("always")) { c.part("Always allow"); const local = async () => (await (await own.worker()).evaluate(async () => (await (globalThis as any).chrome.storage.local.get("always")).always)) ?? [], windows = () => own.browser.pages().filter((p) => /ask\.html/.test(p.url()));
+    const begin = async () => { await own.ask(`/api/sessions/${one.id}/chrome`, { do: "use", chrome }); const w = await own.question(), said = await w.locator("body").innerText(); return { w, said }; }, yes = async (w: Page) => { await own.press(w, "#yes:enabled"); await until("the session has it", () => one.chrome); const line = await own.raw(one.chrome!), tab = await line.begin(); await line.setUp(tab); return { line, tab }; };
+    const goes = async ({ line, tab }: { line: Raw; tab: string }, url: string) => { const r = await line.send("Page.navigate", { url }, tab); await pause(500); return r.error?.message ?? String(await line.run(tab, "document.title")); }, end = async () => { await own.ask(`/api/sessions/${one.id}/chrome`, { do: "stop" }); await until("off", () => !one.chrome); };
+    /** Claude goes on when Hwee hears of the site. Chrome has its rule by then. */
+    const heard = (site: string) => until(`Hwee hears of ${site}`, () => own.told.findLast((t) => t.path === "/chrome-sites")?.body.sites.includes(site));
+    let { w, said } = await begin(); c.is(await w.locator("#always").isHidden() && await w.locator("#stay").isHidden() && !await w.locator("input").count(), "the first window has no Always, no list and nothing to type", said); let has = await yes(w);
+    c.is(/A window in that Chrome asks/.test(await goes(has, at("shop"))), "Claude opens a site, and the window asks"); w = await own.question(); c.is(await w.evaluate(() => document.activeElement === document.body), "nothing has the focus there"); await own.press(w, "#yes:enabled"); await heard("shop.test"); c.is(await goes(has, at("shop")) === "shop.test /" && !(await local()).length, "Allow opens it, and keeps nothing");
+    await goes(has, at("extra", "/page")); w = await own.question(); await own.press(w, "#always:enabled"); await heard("extra.test"); const opened = await goes(has, at("extra", "/page")); c.is(opened === "extra.test /page" && (await local()).join() === "extra.test", "Always allow opens it, and keeps this name only", [opened, await local()]);
+    c.is(!own.told.some((t) => /always/i.test(JSON.stringify(t.body))), "Hwee hears nothing of Always"); await end();
+    { const p = await own.popup(); c.is((await p.locator("#kept li span").allInnerTexts()).join() === "extra.test" && await p.locator("#used").isHidden(), "after Stop the button still lists it"); await p.close(); }
+    one.chrome = uses; await fails("and it opens nothing before your next yes", () => own.raw(uses), /did not give access|^403/); delete one.chrome;
+    ({ w, said } = await begin()); c.is(/Claude can use these at once\s*extra\.test/.test(said) && !/shop\.test/.test(said), "the next window says what opens at once", said); has = await yes(w);
+    c.is(await goes(has, at("extra", "/page")) === "extra.test /page" && !windows().length, "and it does, without a question"); c.is(/not allowed yet/.test(await goes(has, at("shop"))), "the other one asks again"); await own.press(await own.question(), "#no:enabled");
+    // Taken away while Claude is on it.
+    await goes(has, at("extra", "/page")); { const p = await own.popup(); await p.locator('#sites li:has-text("extra.test") button').click(); await pause(600); await p.close(); } c.is(await has.line.run(has.tab, "location.href") === "about:blank" && !(await local()).length, "Remove empties its page, and it is not kept any more", await local()); await end();
+    // In the first window itself, and at once the yes.
+    { const { w: first } = await begin(), r = await yes(first); await goes(r, at("extra", "/page")); await own.press(await own.question(), "#always:enabled"); await end(); }
+    ({ w } = await begin()); await w.locator("#sites button").click(); has = await yes(w); c.is(/not allowed yet/.test(await goes(has, at("extra", "/page"))) && !(await local()).length, "taken away in the first window, just before the yes"); await own.press(await own.question(), "#no:enabled");
+    // The page that you look at.
+    const mine = await own.browser.newPage(), look = async (url: string) => { await mine.goto(url); const p = await own.popup(); await mine.bringToFront(); await p.reload(); await p.locator("#who:not(:empty)").waitFor(); await pause(200); return p; };
+    { let p = await look(`${own.base}/`); c.is(await p.locator("#this").isHidden(), "the button does not offer the page of Hwee"); await p.close(); p = await look(at("extra", "/page")); c.is((await p.locator("#here li span").innerText()) === "extra.test", "it offers the page that you look at"); await p.locator('#here button:text-is("Always")').click(); await p.locator('#sites li:has-text("extra.test")').waitFor(); c.is((await local()).join() === "extra.test" && await p.locator("#this").isHidden(), "one press, and it is kept"); await p.close(); await mine.close(); }
+    await end(); { const p = await own.popup(); await p.locator("#kept button").click(); await until("gone", async () => !(await local()).length); c.is(await p.locator("#stay").isHidden(), "and you can take it away while nothing uses this Chrome"); await p.close(); } }
+
+  c.part("Stop, again");
   await own.use(one, "shop.test"); const last = await own.raw(one.chrome!); await last.begin(); await own.ask(`/api/sessions/${one.id}/chrome`, { do: "stop" }); await until("cut", () => last.closed).catch(() => {}); c.is(last.closed && !one.chrome, "Stop in Hwee ends it too"); await until("off", async () => await allow.locator("#used").isHidden()); c.is((await own.ask("/api/chromes")).chromes[0].on, "and this Chrome stays connected");
   // No panel is open here: the clock is the one of the extension, and Hwee has no part in it.
   await own.use(one, "shop.test"); const late = await own.raw(one.chrome!); await late.begin(); const later = async (minutes: number) => { await (await own.worker()).evaluate(async (ms) => { const g = globalThis as any; g.hweeNow ??= Date.now; Date.now = () => g.hweeNow() + ms; await g.chrome.alarms.create("soon", { delayInMinutes: 0.01 }); }, minutes * 60_000); await pause(1_500); };

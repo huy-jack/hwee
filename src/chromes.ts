@@ -17,7 +17,7 @@ import { tryState } from "./try-state.ts";
 /** Of the messages between the extension and Hwee. Goes up when an old extension can no longer work with this Hwee. */
 export const SPEAKS = 1;
 /** The version of the extension that belongs to this Hwee, as in extension/public/manifest.json. An older one still works, but nothing updates it: Hwee and the extension say it. */
-export const NEWEST = "1.1.0";
+export const NEWEST = "1.2.0";
 export const LINE_LASTS = 5 * 60_000;
 const MAX_CHROMES = 10, MAX_NAME = 40, /** Lines that did not say who they are. A stranger must not be able to hold many. */ MAX_WAITING = 10, /** The time for that. */ SOON = 10_000, HOUR = 3_600_000;
 /**

@@ -124,8 +124,10 @@ Kết nối Chrome đó một lần:
 Sau đó, trong một phiên:
 
 1. Mở khung trình duyệt và bấm **Use my Chrome**.
-2. Một cửa sổ nhỏ hiện ra trong Chrome. Nhập trang web mà Claude cần, rồi bấm **Allow**.
-3. Claude mở các tab riêng ở đó. Khi Claude cần trang web khác, cửa sổ nhỏ sẽ hỏi bạn lần nữa.
+2. Một cửa sổ nhỏ hiện ra trong Chrome. Bấm **Allow**. Bạn không phải nhập gì cả.
+3. Claude mở các tab riêng ở đó. Với mỗi trang web mà Claude cần, cửa sổ nhỏ sẽ hỏi bạn. **Allow** có hiệu lực cho đến khi bạn dừng. **Always allow** vẫn còn hiệu lực ở lần sau, khi bạn lại cho Claude dùng Chrome này.
+
+Muốn bỏ một trang web, bấm nút Hwee trên Chrome, rồi bấm **Remove**. Ở đó bạn cũng có thể cho phép trang đang xem trước khi Claude hỏi.
 
 Muốn dừng, bấm **Stop** trong khung trình duyệt hoặc ở nút Hwee trên Chrome. Quyền này cũng tự hết sau 30 phút Claude không làm gì.
 

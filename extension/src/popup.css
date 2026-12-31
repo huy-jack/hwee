@@ -19,8 +19,10 @@ ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 li, .row, #add { display: flex; align-items: center; gap: 8px; }
 li span { flex: 1; overflow-wrap: anywhere; } li button { padding: 4px 10px; font-size: 13px; }
 #add input { flex: 1; min-width: 0; }
-#used, #stopped, #passwords { display: grid; gap: 8px; } #passwords:empty { display: none; }
+#used, #stopped, #passwords, #this, #stay { display: grid; gap: 8px; } #passwords:empty { display: none; }
 .says { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 #passwords .says { border-color: #d29922; } .says button { justify-self: start; }
-.row button { flex: 1; } button:disabled { opacity: .5; cursor: default; }
+.row button { flex: 1 1 auto; white-space: nowrap; } button:disabled { opacity: .5; cursor: default; }
+summary { cursor: pointer; font-size: 12px; color: var(--soft); } details[open] summary { margin-bottom: 8px; }
+body.ask #sites { max-height: 104px; overflow-y: auto; }
 body.ask { width: auto; display: grid; gap: 12px; } body.ask p { margin: 0; }

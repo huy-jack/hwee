@@ -75,15 +75,17 @@ Connect that Chrome once:
 Then, in a session:
 
 1. Open the browser panel and press **Use my Chrome**.
-2. A small window opens in Chrome. Write the website that Claude needs, and press **Allow**.
-3. Claude opens tabs of its own there. When it needs another website, the small window asks you again.
+2. A small window opens in Chrome. Press **Allow**. You type nothing.
+3. Claude opens tabs of its own there. For each website that it needs, the small window asks you. **Allow** counts until you stop. **Always allow** also counts the next time that you let Claude use this Chrome.
+
+To take a website away again, press the Hwee button in Chrome, then **Remove**. There you can also allow the page that you look at, before Claude asks.
 
 To end it, press **Stop**, in the panel or on the Hwee button in Chrome. It also ends after 30 minutes without a step of Claude.
 
 > [!WARNING]
 > On a website that you allow, Claude can do all that you can do there: send, buy and delete. A page can also contain false instructions for Claude. Allow few websites, and no mail or bank without a good reason.
 
-- An allowed website is open to every session that runs on this Hwee, until you stop.
+- An allowed website is open to every session that runs on this Hwee, until you stop. This is also true for the ones that you always allow, after you pressed **Allow** in the first window.
 - The cookies of your logins and the files of your computer stay closed to Claude. While there is a password in a page that you or Chrome wrote, Claude cannot look at that page.
 
 ## 5. When something does not work

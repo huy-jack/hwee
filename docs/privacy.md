@@ -13,6 +13,7 @@ The makers of Hwee get no data from the extension. It has no analytics, no adver
 | The pages that Claude opens on websites that you allowed: address, text, pictures, and what the page loads | Only while the extension is on and a session uses it | To your Hwee, through the connection that you made. Hwee gives Claude what it needs for the task |
 | What Claude does there: clicks, typed text, new addresses | The same | From your Hwee to the page |
 | The names of the websites that you allowed or that were blocked | While it is on | To your Hwee, to show them to you. They are gone from Chrome when you stop, or when you close Chrome |
+| The names of the websites that you always allow | From "Always allow" until you press "Remove" or "Forget this Chrome" | In the storage of the extension on this computer. While a session uses this Chrome, they are in the list above |
 | The address of your Hwee, the name that you gave this Chrome, and a secret that proves it is this Chrome | From connecting until you press "Forget this Chrome" | In the storage of the extension on this computer. The secret goes only to your Hwee, with the version number of the extension |
 
 Text that you type on a website in a tab of Claude is part of that page, so Claude can see it. This does not hold for a password that you or Chrome wrote: Claude cannot look at the page until the field is empty, or until you press "Continue anyway".
@@ -33,8 +34,8 @@ The use of information received from Google APIs will adhere to the [Chrome Web 
 
 ## How to end it
 
-- **Stop**, in Hwee or on the button in Chrome, ends the access at once and empties the list of websites. It also ends after 30 minutes without a step of Claude.
-- **Forget this Chrome**, on the button in Chrome, deletes the address, the name and the secret. So does removing the extension.
+- **Stop**, in Hwee or on the button in Chrome, ends the access at once and empties the list of websites, but not the names that you always allow. It also ends after 30 minutes without a step of Claude.
+- **Forget this Chrome**, on the button in Chrome, deletes the address, the name, the secret and the websites that you always allow. So does removing the extension.
 - **Remove**, in Hwee under Settings, Security, closes the door for this Chrome.
 - The conversations in Hwee stay on its computer until you delete them there.
 

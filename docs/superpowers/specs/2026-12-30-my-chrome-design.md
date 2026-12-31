@@ -58,9 +58,9 @@ The name shows everywhere. In the test the wrong profile was connected first, an
 
 | Moment | In Hwee | In Chrome |
 |---|---|---|
-| You press "Use my Chrome" in the Browser panel | "Say yes in Chrome: Mac, private" | A small window: the session, a field for the first site, Not now, **Allow** |
+| You press "Use my Chrome" in the Browser panel | "Say yes in Chrome: Mac, private" | A small window: the session, the sites that you always allow, Not now, **Allow** |
 | You said yes | The panel shows the tab, and the name of this Chrome | A tab group with the name of the session, and Chrome's debug bar |
-| Claude wants another site | Claude's question: "Allow shop.example.com in Chrome" | A small window: the site and the session, No, **Allow** |
+| Claude wants another site | Claude's question: "Allow shop.example.com in Chrome" | A small window: the site and the session, No, Always allow, **Allow** |
 | Claude needs a login | The handoff, as today | You log in there, or in the panel |
 | A password is in a page | "A password is in the page. Claude waits" | The same, on the button of the extension |
 | Chrome is closed or asleep | "Mac, private is not connected" | |
@@ -199,6 +199,9 @@ The build did not show it again: with the panel open, on a screen with double de
    Nothing updates it. So it tells Hwee its version, and both say when there is a newer one. The release stops when the extension changed and its number did not.
 2. **How long an allowed site stays allowed.** Until Stop, or 30 minutes without a step of Claude. "Always" would be fewer presses, but then
    every later session has the site without a question.
+   **Changed on 31 December 2026:** the field for the first site is gone, because Claude knows which site it needs and the window asks for it. "Always allow" is there too, beside "Allow".
+   It is kept in Chrome, never in Hwee, and opens nothing by itself: a session still needs your yes to use this Chrome, and that window lists these sites. Stop, 30 minutes and a restart
+   of Chrome end the access, not the list. "Remove" and "Forget this Chrome" do. Hwee does not hear which sites are kept.
 3. **Exact names, or everything under a name.** Exact names. With "everything", an OK for a login at a big company would also open its mail.
    The cost: a login that goes over two or three names asks two or three times.
 4. **Port 9222.** It stays until this has worked for two weeks, then remove it from your settings. Two ways to the same Chrome means that one has no limits.

@@ -78,7 +78,7 @@ function open(site: string, first: object, asked?: Asked): void {
     ws = null; clearInterval(alive); mine.close(); clients.closeAll("The connection to Hwee is gone");
     if (code === ENDS.code) return stop("bad", "This line does not work. It was used already, or it is too old. Make a new one in Hwee.");
     if (code === ENDS.old) return stop("bad", "This extension and Hwee have versions that do not fit. Update both.");
-    if (code === ENDS.unknown) { await chrome.storage.local.remove("me"); return stop("bad", "Hwee does not know this Chrome any more. Connect it again."); }
+    if (code === ENDS.unknown) { await access.forget(); return stop("bad", "Hwee does not know this Chrome any more. Connect it again."); }
     // To connect is one try: the line may be wrong, and you wait in front of it.
     if (asked && !welcome) return stop("bad", "Hwee does not answer at this address. Is Tailscale on?");
     if (code === ENDS.twice) wait = 30_000; // a copy of this Chrome profile uses the same secret
@@ -107,7 +107,7 @@ clients.onStopped(() => void chrome.storage.session.set({ on: false }));
 chrome.runtime.onMessage.addListener((m: Order, from) => {
   if (from.id !== chrome.runtime.id || !from.url?.startsWith(chrome.runtime.getURL(""))) return;
   void ready.then(() => {
-    if (m.do === "answer") access.answered(m); else if (m.do === "allow") void access.allow(m.site); else if (m.do === "disallow") void access.disallow(m.site); else if (m.do === "anyway") void clients.anyway(m.key);
+    if (m.do === "answer") access.answered(m); else if (m.do === "allow") void access.allow(m.site, m.always === true); else if (m.do === "disallow") void access.disallow(m.site); else if (m.do === "anyway") void clients.anyway(m.key); else if (m.do === "forget") void access.forget().then(() => stop("off", "Not connected yet"));
   });
 });
 void chrome.alarms.create("look", { periodInMinutes: 0.5 });

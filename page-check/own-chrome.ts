@@ -75,11 +75,13 @@ export async function ownChrome({ sessions, flags = [], beside = [], real }: { s
     dir, ext, port, base, state, at, debugPort, told, start, stop, sessions, server: () => server!,
     held, browser: held.contexts()[0], id: "", cookie: "", word: "",
     async worker(): Promise<Worker> { for (const end = Date.now() + 10_000; Date.now() < end; await pause(100)) for (const w of own.browser.serviceWorkers()) if (await w.evaluate(() => (globalThis as any).chrome.runtime.getManifest().name).catch(() => "") === "Hwee") return w; throw new Error("The extension did not start."); },
-    async popup(): Promise<Page> { const p = await own.browser.newPage(); await p.setViewportSize({ width: 300, height: 460 }); await p.goto(`chrome-extension://${own.id}/popup.html`); return p; },
+    async popup(): Promise<Page> { const p = await own.browser.newPage(); await p.setViewportSize({ width: 300, height: 460 }); await p.goto(`chrome-extension://${own.id}/popup.html`); await p.evaluate(() => { document.querySelector("details")!.open = true; }); return p; },
+    /** By its name, on the button of the extension. */
+    async allow(site: string): Promise<void> { const p = await own.popup(); await p.locator("#more").fill(site); await p.locator("#add button").click(); await p.locator("#sites li").first().waitFor(); await p.close(); },
     async ask(path: string, body?: object): Promise<any> { const r = await fetch(`${base}${path}`, { method: body ? "POST" : "GET", headers: { cookie: own.cookie, ...(body && { "content-type": "application/json" }) }, body: body && JSON.stringify(body) }), data = await r.json(); if (!r.ok) throw new Error(data.error); return data; },
     /** The small window of the extension. */
     async question(ms = 8_000): Promise<Page> { let p: Page | undefined; await until("the small window", () => (p = own.browser.pages().find((x) => x.url().endsWith("/ask.html"))), ms); await p!.locator("#title:not(:empty)").waitFor(); return p!; },
-    async answer(yes: boolean, site?: string): Promise<string> { const q = await own.question(), text = await q.locator("body").innerText(); if (site) await q.locator("#site").fill(site); await own.press(q, yes ? "#yes:enabled" : "#no:enabled"); return text; },
+    async answer(yes: boolean): Promise<string> { const q = await own.question(), text = await q.locator("body").innerText(); await own.press(q, yes ? "#yes:enabled" : "#no:enabled"); return text; },
     /** The press closes the window, sometimes before Playwright has its answer. */
     async press(q: Page, button: string): Promise<void> { const e = await q.locator(button).click().then(() => null, (x: Error) => x); await until("the window closes", () => q.isClosed(), 3_000).catch((late) => { throw e ?? late; }); },
     async connect(name = "Mac, private"): Promise<void> {
@@ -88,7 +90,7 @@ export async function ownChrome({ sessions, flags = [], beside = [], real }: { s
       await p.locator("#line").fill(line); await p.locator("#name").fill(name); await p.locator("#connect button").click(); await p.locator("#who").waitFor(); await until("connected", async () => (await own.ask("/api/chromes")).chromes[0]?.on); await p.close();
     },
     chrome: async (): Promise<string> => (await own.ask("/api/chromes")).chromes[0].id,
-    async use(session: Fake, site?: string): Promise<string> { await own.ask(`/api/sessions/${session.id}/chrome`, { do: "use", chrome: await own.chrome() }); const text = await own.answer(true, site); await until("the session has it", () => session.chrome); return text; },
+    async use(session: Fake, site?: string): Promise<string> { await own.ask(`/api/sessions/${session.id}/chrome`, { do: "use", chrome: await own.chrome() }); const text = await own.answer(true); await until("the session has it", () => session.chrome); if (site) await own.allow(site); return text; },
     door: (uses: Uses) => `ws://127.0.0.1:${port}/api/chrome/claude/${uses.id}/${uses.key}`,
     async raw(uses: Uses, headers?: Record<string, string>): Promise<Raw> { return Raw.open(own.door(uses), headers ?? { [HEADER]: own.word }); },
     async end(): Promise<void> {
