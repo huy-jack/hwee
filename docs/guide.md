@@ -39,7 +39,7 @@ To hear a short summary of an answer:
 2. In **Settings**, **Messages**, choose the language under **Spoken summary**: English or **Tiếng Việt**.
 3. Press **Speak** under an answer of Claude. The summary counts toward your Claude usage limit.
 
-To talk instead of typing works in English only.
+You can also talk instead of typing, in English or Vietnamese. For Vietnamese, run `hwee voice vi` once (0.04 GB), then choose **Tiếng Việt** under Speech to text, also in **Messages**.
 
 ## 3. Use it on your phone
 
