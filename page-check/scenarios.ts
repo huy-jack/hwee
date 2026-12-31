@@ -2165,6 +2165,16 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.go("#/server"); await t.settle(300); t.check(!(await t.page.locator("#dialog[open]").count()), "the address of the Server panel opens nothing");
     await t.key("Control+k"); await t.page.keyboard.type("memory"); t.check(!(await t.page.locator("#found").textContent())!.includes("Server"), "no Server in the palette"); await t.snap("palette");
   },
+  /** Settings, Look, Width: Full is for the start page too. The other widths keep its own limit, and a phone has no choice. */
+  async width(t) {
+    t.fx.health = data.health(); const parts = [".bar", ...(t.phone ? [] : ["#server"]), "#list", "#compose"], sizes = () => t.page.evaluate((all) => all.map((x) => Math.round(document.querySelector(x)!.getBoundingClientRect().width)), parts);
+    const set = async (value: string) => { await t.page.evaluate((v) => localStorage.setItem("look:width", v), value); await t.page.reload(); await t.settle(400); };
+    const whole = t.size.width, usual = Math.min(whole, 1200), all = (n: number) => JSON.stringify(parts.map(() => n));
+    await t.go(); await t.settle(400);
+    for (const [value, wanted] of [["normal", usual], ["narrow", usual], ["wide", usual], ["full", whole]] as const) { await set(value); const now = JSON.stringify(await sizes()); t.check(now === all(wanted), `${value}: ${parts.join(", ")} are ${now}, not ${wanted}`); }
+    t.check(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing goes past the side of the screen"); await t.snap("full");
+    if (!t.phone) t.check(await t.page.evaluate(() => { const box = document.querySelector<HTMLElement>("#search")!; box.hidden = false; return Math.round(box.getBoundingClientRect().width); }) === whole - 32, "the search box is as wide as the cards");
+  },
   async settings(t) {
     const pick = async (group: string, name: string) => { await t.page.locator(`fieldset:has(legend:text-is("${group}")) label:has(span:text-is("${name}"))`).click(); await t.settle(250); };
     await t.go(session(ID.idle)); await t.go("#/settings"); await t.snap("first"); await t.go("#/settings/look"); await t.snap("look");

@@ -57,7 +57,7 @@ function Look() {
   return <>
     <small>For this device only.</small><Preview />
     {row("scheme", { off: onlyDark, note: onlyDark ? `The ${LOOK.theme[1].find(([v]) => v === theme)![1]} theme is always dark.` : "" })}{row("theme", { sample: "theme" })}{row("accent", { sample: "accent", note: "Normal colours only the main button, and None colours nothing. The others also colour links and the selected row." })}{row("font")}{row("code")}{row("size")}{row("codesize")}{row("spacing")}
-    {!slim && row("width", { note: "The width of the text in a session." })}{row("lines")}{row("motion", { note: "Windows, panels and buttons move a little. A device with less motion set shows none." })}{row("mark", { note: "Each profile has a colour: a dot beside the name and a line on the message box. Choose it in Profiles." })}
+    {!slim && row("width", { note: "The width of the text in a session. Full also makes the start page full." })}{row("lines")}{row("motion", { note: "Windows, panels and buttons move a little. A device with less motion set shows none." })}{row("mark", { note: "Each profile has a colour: a dot beside the name and a line on the message box. Choose it in Profiles." })}
     <div className="actions"><button className="btn" type="button" disabled={keys.every((k) => lookOf(k) === lookFirst(k))} onClick={() => { for (const k of keys) setLook(k, null); redraw(); toast("The normal look is back."); }}>Reset look</button></div>
   </>;
 }

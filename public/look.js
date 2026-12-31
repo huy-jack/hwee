@@ -9,7 +9,7 @@ const LOOK = {
   size: ["Text size", [["small", "Small"], ["normal", "Normal"], ["large", "Large"], ["huge", "Extra large"]]],
   codesize: ["Code size", [["small", "Small"], ["normal", "Normal"], ["large", "Large"], ["huge", "Extra large"]]],
   spacing: ["Spacing", [["compact", "Compact"], ["normal", "Normal"], ["relaxed", "Relaxed"]]],
-  width: ["Conversation width", [["narrow", "Narrow"], ["normal", "Normal"], ["wide", "Wide"], ["full", "Full"]]],
+  width: ["Width", [["narrow", "Narrow"], ["normal", "Normal"], ["wide", "Wide"], ["full", "Full"]]],
   lines: ["Added and removed lines", [["green", "Green and red"], ["blue", "Blue and orange"]]],
   motion: ["Motion", [["auto", "Same as the device"], ["off", "Off"]]],
   mark: ["Colour mark for each profile", [["off", "Off"], ["on", "On"]]],

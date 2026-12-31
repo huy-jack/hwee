@@ -48,6 +48,7 @@
 [data-codesize="small"] { --cs: .9231; } [data-codesize="large"] { --cs: 1.1539; } [data-codesize="huge"] { --cs: 1.3077; }
 [data-spacing="compact"] { --sp: .85; --gap: .6; --lh: 1.45; } [data-spacing="relaxed"] { --sp: 1.2; --gap: 1.5; --lh: 1.75; }
 [data-width="narrow"] { --col: 620px; } [data-width="wide"] { --col: 900px; } [data-width="full"] { --col: 100%; }
+@media (min-width: 801px) { [data-width="full"] { --home: 100%; } } /* A phone has no choice of the width. */
 /* A small mark for each profile, off by default. */
 [data-who="pink"] { --who: var(--hue-pink); } [data-who="teal"] { --who: var(--hue-teal); } [data-who="blue"] { --who: var(--hue-blue); }
 [data-who="orange"] { --who: var(--hue-orange); } [data-who="purple"] { --who: var(--hue-purple); } [data-who="green"] { --who: var(--hue-green); }
