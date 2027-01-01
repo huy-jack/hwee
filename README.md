@@ -64,7 +64,7 @@ Hwee puts them all on one page. What needs you is at the top, and one click answ
 | **Keep work and private apart** | A profile for each Claude login, with its own folders |
 | **Go on when a limit stops you** | Hwee says which limit it is and when it resets. A session can continue in another profile, with its whole conversation or a short brief |
 | **Choose the look** | Six themes, one of them in the colours of Dracula, and your own main colour, fonts and sizes. Each device keeps its own |
-| **Hear when it is done** | A notification when a session needs you, or when one that you chose is finished |
+| **Hear when it is done** | A notification when a session needs you, or when one that you chose is finished. On an iPhone, the icon shows how many wait. On Android, you can answer a short command from the notification |
 
 ### The changes beside the conversation
 
@@ -196,6 +196,16 @@ You can change it at any time: `hwee phone --public` and `hwee phone --private`.
 - The code works once, for 10 minutes. Who scans it is logged in as you, so show it only to your own phone. Your devices with notifications on get one when a new device comes in.
 - An iPhone app on the Home Screen has its own login. It asks once more for the same passkey. Notifications on an iPhone work only there.
 - Is a phone lost? In **Settings, Security**, log it out and remove its passkey too.
+</details>
+
+<details>
+<summary><b>The number on the icon, and buttons in a notification</b></summary>
+
+- With notifications on, the icon of the installed app shows how many sessions wait for you, in all profiles that are on for that device. An iPhone shows it from iOS 16.4. Android shows no number.
+- An iPhone changes the number only with a notification, or when you open Hwee there. So it can be too high after you answered on another device.
+- **Allow and Deny in the notification** is for Android and for Chrome on a computer. An iPhone has no such buttons. Turn it on for each device: press the bell in Hwee. It is off at first.
+- With it on, the notification shows the whole command, also on a locked screen. Somebody who holds the device can perhaps read it and press Allow. The text is encrypted on the way, so Google cannot read it.
+- Only a command of at most 120 characters and 3 lines gets the buttons, and none that looks risky: for example one that deletes files, uses `sudo` or pushes with force. Hwee looks for known words, so it cannot know every risky command. Read it before you press Allow.
 </details>
 
 <details>
@@ -428,6 +438,7 @@ That writes `out/hwee-<version>.tgz`, the same kind of file as in Releases. For 
 | `npm run check:page` | Checks the page in a browser. Load that once: `npx playwright-core install chromium` |
 | `npm run extension` | Builds the extension for your own Chrome, in `out/extension` |
 | `npm run check:extension` | Checks that extension in a real Chromium, with a real Hwee |
+| `npm run check:pushes` | Checks the notifications and their buttons in a real Chromium, with a real Hwee |
 | `npm run check:attack` | Tries to break the rules of the extension: other websites, cookies, files, passwords |
 | `npm run check:tools` | Claude's real browser tools, through the extension |
 | `npm run check:whole` | Your own Chrome from the first press to Stop, with a real Claude Code and a made-up API. It opens a window: without a screen, put `xvfb-run -a -s "-screen 0 1600x1100x24"` before it |

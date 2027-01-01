@@ -105,6 +105,10 @@ hwee phone
 5. Với iPhone, làm theo màn hình để thêm Hwee vào màn hình chính, rồi mở Hwee từ đó. iPhone chỉ nhận thông báo theo cách này.
 6. Bấm **Turn on notifications** để biết khi Claude cần bạn.
 
+Sau đó, biểu tượng Hwee trên màn hình chính của iPhone hiện số phiên đang chờ bạn. Nếu bạn trả lời trên máy tính, số trên điện thoại chỉ đổi khi có thông báo mới hoặc khi bạn mở Hwee trên điện thoại.
+
+Trên Android và Chrome, thông báo có thể có thêm nút **Allow** và **Deny**. Bấm hình chuông trong Hwee rồi bật **Allow and Deny in the notification**. Mục này ban đầu tắt, vì khi bật thì lệnh hiện cả trên màn hình khóa. Chỉ lệnh ngắn và không có dấu hiệu rủi ro mới có nút.
+
 Nếu thích làm trên trang web, mở **Settings**, mục **Phone and devices**.
 
 Nếu mất điện thoại, mở **Settings**, mục **Security**, đăng xuất điện thoại đó và xóa cả passkey của nó.

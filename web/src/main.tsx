@@ -11,7 +11,7 @@ import { List } from "./list.tsx";
 import { Login, PasskeyOffer } from "./login.tsx";
 import { StartHint } from "./first.tsx";
 import { NextStep, PhoneOffer, PhonePage } from "./phone.tsx";
-import { keepPush, pushPanel } from "./push.tsx";
+import { keepPush, pushPanel, showNumber } from "./push.tsx";
 import { RecallCard } from "./recall.tsx";
 import { go, openNew, route, start } from "./route.ts";
 import { Meter, MeterButton } from "./server.tsx";
@@ -30,7 +30,13 @@ function App() {
   // The server chose another profile: this device is new, or the profile was removed on another one.
   useEffect(() => { const { home, view, setPage } = get(); if (home && home.profile !== profile && !view && !setPage) route(); }, [profile]);
   useEffect(() => { document.title = waiting ? `(${waiting}) Hwee` : "Hwee"; }, [waiting]);
-  return <><Side /><main id="main"><Main /></main><Review /><Dialog /><Viewer /><RecallCard /><Toast /></>;
+  return <><Side /><main id="main"><Main /></main><Review /><Dialog /><Viewer /><RecallCard /><Toast /><IconNumber /></>;
+}
+/** After every look at the list, also when the number here is the same: a notification can have set another one while this page slept. */
+function IconNumber() {
+  const sessions = useApp((s) => s.sessions), login = useApp((s) => s.login);
+  useEffect(showNumber, [sessions, login]);
+  return null;
 }
 function Main() {
   const login = useApp((s) => s.login), invite = useApp((s) => s.invite), own = useApp((s) => s.own), setup = useApp((s) => s.setup), setPage = useApp((s) => s.setPage), view = useApp((s) => s.view?.key);

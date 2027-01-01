@@ -2082,6 +2082,26 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await open(t, "page"); await t.settle(400); await t.snap("beside-a-file");
     await t.go(session(ID.terminal)); await t.snap("in-a-terminal");
   },
+  /** The number on the icon and the choice for the buttons. What the notification itself does: page-check/pushes.ts. */
+  async icon(t) {
+    const { page, fx } = t;
+    await page.addInitScript(() => {
+      const w = window as any, sub = { endpoint: "https://push.example.com/1", toJSON: () => ({ endpoint: "https://push.example.com/1" }), unsubscribe: async () => { w.sub = null; return true; } }; w.sub = sub; w.icon = [];
+      Object.defineProperty(Notification, "permission", { get: () => "granted" }); if (location.search === "?iphone") Object.defineProperty(Notification, "maxActions", { value: undefined });
+      PushManager.prototype.getSubscription = async () => w.sub; (navigator as any).setAppBadge = async (n: number) => { w.icon.push(n); }; (navigator as any).clearAppBadge = async () => { w.icon.push("none"); };
+    });
+    const icon = () => page.evaluate(() => (window as any).icon.at(-1)), own = fx.sessions.filter((s) => s.status === "needs-you" || (s.asks && s.status === "idle")).length, saved = () => fx.log.findLast((l) => l.startsWith("POST /api/push/on"))!;
+    await t.go(); await t.settle(5100); t.check(own > 0 && await icon() === own + 2, `the shown profile is counted here and the other one by the server: ${await icon()}, not ${own + 2}`);
+    fx.waiting = { acme: 9, private: 0 }; await t.settle(5100); t.check(await icon() === own, "the other profile has none now");
+    fx.waiting = { acme: 9 }; await t.settle(5100); const was = await page.evaluate(() => (window as any).icon.length); await t.settle(5100); t.check(await page.evaluate(() => (window as any).icon.length) === was, "one that is not known: the number stays"); fx.waiting = { acme: 9, private: 1 }; await t.settle(5100);
+    await quiet(t); await t.click("#bell"); const mute = page.locator('#dialog label:has-text("Sessions of Acme") input'); await mute.click(); await t.settle(200); t.check(await icon() === 1, "a profile that is off does not count");
+    await page.locator('#dialog label:has-text("Sessions of Private") input').click(); await t.settle(200); t.check(await icon() === 0, "and 0 takes the number away"); await mute.click(); await t.settle(200);
+    const choice = page.locator('#dialog label:has-text("Allow and Deny") input'); t.check(!(await choice.isChecked()) && saved().includes('"buttons":false'), "the buttons are off at first, and the server knows it");
+    await choice.click(); await t.settle(200); await t.snap("buttons-on"); t.check(saved().includes('"buttons":true'), "the server knows the choice"); t.check((await page.locator("#dialog").innerText()).includes("a short command with its buttons"), "the text says what you see now");
+    fx.fail("POST /api/push/on", "Could not save."); await choice.click(); await t.settle(200); t.check(await choice.isChecked(), "it goes back when the server did not save it"); fx.on.clear(); await quiet(t);
+    await t.click('#dialog button:text-is("Turn off")'); await t.settle(200); t.check(await icon() === "none", "without notifications the icon has no number");
+    await page.goto(`${new URL(page.url()).origin}/?iphone#/`); await t.settle(); await t.click("#bell"); await t.snap("iphone"); t.check(!(await choice.count()) && saved().includes('"buttons":false'), "a device without such buttons has no choice, also when it was on"); t.check((await page.locator("#dialog").innerText()).includes("not the request"), "and its text is the old one");
+  },
   async bell(t) {
     await t.page.addInitScript(() => {
       const w = window as any; w.permission = "denied"; w.sub = null;

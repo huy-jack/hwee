@@ -92,6 +92,7 @@ export class Fixture {
   /** Requests that wait until `release`, so a test can look at "Loading…". */
   hold: RegExp | null = null;
   open = 0;
+  /** What the notifications count, by profile. */ waiting: Record<string, number> = { acme: 9, private: 2 };
   /** Everything that came in or went out, to see when the page is quiet. */
   count = 0;
   #held: (() => void)[] = [];
@@ -185,7 +186,7 @@ export class Fixture {
     switch (what) {
       case "GET /api/sessions": { // a new device has no profile yet, and one can be removed: then it is the first one
         const at = this.profiles.some((p) => p.id === profile) ? profile : this.profiles[0].id, own = at === "acme";
-        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], cleared: this.cleared, labels: this.labels, moves: this.moves, carries: this.carries, tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits };
+        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], cleared: this.cleared, labels: this.labels, moves: this.moves, carries: this.carries, tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits, waiting: this.waiting };
       }
       case "GET /api/login": return this.ways;
       case "GET /api/logins": return this.access;

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
+import { needsYou } from "../../src/needs.ts";
 import { fileName, store } from "./lib.ts";
 import type { Log } from "./log.ts";
 import type { Remark } from "./remarks.tsx";
@@ -36,7 +37,7 @@ export type View = {
 export type Past = { before: string; head: Item[] };
 type Shown = { key: number; body: ReactNode };
 export type State = {
-  /** "" until the first answer of the server. */ profile: Profile; profiles: ShownProfile[]; sessions: Session[]; pins: string[]; /** Your label on a session, by its id. */ labels: Record<string, Label>; /** The row whose card is open. */ recall: string; /** By the id from before a /clear. */ cleared: Record<string, Cleared>; /** The ones that go to another profile, or came from one. */ moves: Record<string, Moves>; /** The session service can do that. An older one goes on through an update. */ carries: boolean; tells: string[]; listErrors: string[]; listLoaded: boolean; settings: Settings;
+  /** "" until the first answer of the server. */ profile: Profile; profiles: ShownProfile[]; sessions: Session[]; pins: string[]; /** Your label on a session, by its id. */ labels: Record<string, Label>; /** The row whose card is open. */ recall: string; /** By the id from before a /clear. */ cleared: Record<string, Cleared>; /** The ones that go to another profile, or came from one. */ moves: Record<string, Moves>; /** How many wait for you, by profile, as the notifications count them. Only for the number on the icon: the list shows one profile. */ waiting: Record<Profile, number>; /** The session service can do that. An older one goes on through an update. */ carries: boolean; tells: string[]; listErrors: string[]; listLoaded: boolean; settings: Settings;
   /** When this device last read each session. */ seen: Record<string, number>;
   /** The row chosen with the arrow keys. */ picked: string;
   search: string; searchOpen: boolean;
@@ -65,7 +66,7 @@ function nextHint(): State["steps"] {
 const kept = store.get("helplang", "");
 try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
-  profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], labels: {}, recall: "", cleared: {}, moves: {}, carries: false, tells: [], listErrors: [], listLoaded: false,
+  profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], labels: {}, recall: "", cleared: {}, moves: {}, waiting: {}, carries: false, tells: [], listErrors: [], listLoaded: false,
   settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", updates: "tell" },
   seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, drives: "", viewer: null, toast: { text: "", shown: false }, speaking: null, saved: {}, installed: true, steps: nextHint(), lang: kept === "vi" || kept === "en" ? kept : /^vi\b/i.test(navigator.language) ? "vi" : "en", health: null, update: null, measures: true, limits: true,
 };
@@ -122,8 +123,7 @@ export function isOldPart(s: Session): boolean {
   return !been.has(to) && state.sessions.some((x) => x.id === to);
 }
 /** The ones that need you, the oldest first. */
-/** It asks for something, or its last answer ends with a question and you wrote nothing after it. */
-export const needsYou = (s: Session) => s.status === "needs-you" || (s.asks === true && s.status === "idle");
+export { needsYou };
 /** Claude works, or something of it still runs in the background and wakes it up. What needs you comes first. */
 export const isWorking = (s: Session) => s.status === "busy" || (s.status === "idle" && Boolean(s.runs?.length) && !s.stop && !needsYou(s));
 export const needing = (sessions: Session[]) => sessions.filter(needsYou).sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id));

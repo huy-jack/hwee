@@ -46,7 +46,7 @@ import { rooms } from "./src/room.ts";
 import { separate } from "./src/separate.ts";
 import { severalOf, startSeveral, stopSeveral } from "./src/several.ts";
 import { onceFor, targetsOf } from "./src/targets.ts";
-import { addDevice, deviceOf, ENDS_SOON, findDevice, hearing, keepDevicesOf, parseDevice, publicKey, removeDevice, removeDevicesOf, send, tellAdded, tellEnds, tellInvited, watch } from "./src/push.ts";
+import { addDevice, deviceOf, ENDS_SOON, findDevice, hearing, keepDevicesOf, parseDevice, publicKey, removeDevice, removeDevicesOf, send, tellAdded, tellEnds, tellInvited, waitingNow, watch } from "./src/push.ts";
 import { describe } from "./src/sessions.ts";
 import { change, settings } from "./src/settings.ts";
 import { BUILD, terminalPart } from "./src/part.ts";
@@ -224,7 +224,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     const profile = (findProfile(url.searchParams.get("profile")) ?? profiles()[0]).id;
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, carries: o.carries === true, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, carries: false, problem: e.message }));
     const all = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem), { errors } = all, { sessions, moves } = withMoves(all.sessions);
-    return json(res, 200, { profile, profiles: shown(), sessions: await withPulls(await withAsking(await withBrowsers(sessions))), errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), ...can });
+    return json(res, 200, { profile, profiles: shown(), sessions: await withPulls(await withAsking(await withBrowsers(sessions))), errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), waiting: waitingNow(), ...can });
   }
   if (url.pathname.startsWith("/api/terminals")) await admitTerminal(req);
   if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: (await openTerminals()).terminals });

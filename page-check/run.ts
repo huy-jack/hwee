@@ -200,7 +200,7 @@ function compare(where: string, a: Shot[], b: Shot[]): string[] {
 
 rmSync(OUT, { recursive: true, force: true }); mkdirSync(OUT, { recursive: true });
 const before = oldFiles(), after = arg("fault") ? oldFiles((path, text) => (path === "/app.css" ? `${text}\n.row { padding-left: 1px; }` : path === "/app.js" ? text.replace('"Queue" : "Send"', '"Queue" : "Sends"').replace("setInterval(refreshList, 5000)", "setInterval(refreshList, 4000)") : text)) : arg("self") ? before : await newFiles();
-const jobs = SIZES.filter((s) => !arg("size") || s.name === arg("size")).flatMap((size) => Object.keys(scenarios).filter((n) => arg("new") || (n !== "server" && n !== "voice" && n !== "hold" && n !== "media")).filter((n) => !arg("only") || n.includes(arg("only"))).map((name) => ({ size, name })));
+const jobs = SIZES.filter((s) => !arg("size") || s.name === arg("size")).flatMap((size) => Object.keys(scenarios).filter((n) => arg("new") || (n !== "server" && n !== "voice" && n !== "hold" && n !== "media" && n !== "icon")).filter((n) => !arg("only") || n.includes(arg("only"))).map((name) => ({ size, name })));
 let shots = 0; const bad: string[] = [];
 await Promise.all(Array.from({ length: Number(arg("jobs") || 5) }, async () => {
   // Its own browser: all pages of one browser share one clipboard, so a check could read what another one copied.

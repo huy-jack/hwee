@@ -56,6 +56,10 @@ hwee phone
 5. On an iPhone, the page shows you how to put Hwee on the Home Screen. Then open it from there. Notifications on an iPhone work only that way.
 6. Press **Turn on notifications**, to hear when Claude needs you.
 
+The icon of Hwee on the Home Screen of an iPhone then shows how many sessions wait for you. When you answer on your computer, the number on the phone stays until the next notification, or until you open Hwee there.
+
+On Android and in Chrome, a notification can also have the buttons **Allow** and **Deny**. Press the bell in Hwee and turn on **Allow and Deny in the notification**. It is off at first, because you then see the command on a locked screen too. Only a short command that does not look risky gets the buttons.
+
 Do you like a page more than a terminal? Open **Settings**, **Phone and devices**.
 
 Is the phone lost? Open **Settings**, **Security**, log it out and remove its passkey too.

@@ -20,6 +20,7 @@
     "shots": "node page-check/shots.ts",
     "extension": "node scripts/extension.ts",
     "check:extension": "node page-check/extension.ts",
+    "check:pushes": "node page-check/pushes.ts",
     "check:attack": "node page-check/attack.ts",
     "check:tools": "node page-check/own-tools.ts",
     "check:whole": "node page-check/own-whole.ts --window",

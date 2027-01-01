@@ -7,7 +7,9 @@ import { alerts, health, watchNow, type Told } from "./health.ts";
 import { withAsking, type Listed } from "./asking.ts";
 import { openSessions, type Open } from "./link.ts";
 import { setWarned, tells, warnedUntil } from "./marks.ts";
+import { needsYou } from "./needs.ts";
 import { nameOf, profileIds, type Profile } from "./profile.ts";
+import { risksOf } from "./risks.ts";
 import { runningToSession, savedOf, type Session } from "./sessions.ts";
 import { isQuiet, settings } from "./settings.ts";
 import { DIR, readState, writeState } from "./state.ts";
@@ -27,9 +29,10 @@ const LONGEST_WAIT_MS = 10_000;
 /* For every connection of this process. Node gives each address of a server 250 ms and then drops it. Apple is 180 ms away from some computers, so a small delay on the way lost all of its addresses, and with them the notification. */
 setDefaultAutoSelectFamilyAttemptTimeout(2_500);
 
-export type Device = { endpoint: string; /** The login that turned them on. */ login?: string; keys: { p256dh: string; auth: string }; /** Also tell when Claude finishes. */ done: boolean; /** Tell when most of the 5-hour limit is used. A device from before this choice has none, and gets it. */ usage?: boolean; /** Tell when the server is almost out of memory or disk. The same for an older device. */ server?: boolean; /** Nothing about the sessions and the limit of these profiles. */ mute?: Profile[] };
+export type Device = { endpoint: string; /** The login that turned them on. */ login?: string; keys: { p256dh: string; auth: string }; /** Also tell when Claude finishes. */ done: boolean; /** Tell when most of the 5-hour limit is used. A device from before this choice has none, and gets it. */ usage?: boolean; /** Tell when the server is almost out of memory or disk. The same for an older device. */ server?: boolean; /** Nothing about the sessions and the limit of these profiles. */ mute?: Profile[]; /** Allow and Deny in the notification, and with them the command. Only when you turned it on. */ buttons?: boolean };
 type Saved = { publicKey: string; privateKey: string; devices: Device[] };
-export type Note = { title: string; body: string; tag: string; url: string };
+/** What `public/sw.js` gets. */
+export type Note = { title: string; body: string; tag: string; url: string; /** For the icon of the app. None: the icon stays as it is. */ waiting?: number; /** With this, it has the buttons Deny and Allow. */ ask?: { id: string; requestId: string } };
 
 let saved: Saved | null = existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : null;
 function save(next: Saved): void {
@@ -57,8 +60,9 @@ export function removeDevicesOf(logins: string[]): void {
 export const keepDevicesOf = (login: string, endpoint: unknown) => { if (saved) save({ ...saved, devices: saved.devices.filter((d) => d.login === login || d.endpoint === endpoint) }); };
 export function addDevice(device: Device): void {
   const others = store().devices.filter((d) => d.endpoint !== device.endpoint);
-  // A page from before this choice sends none: the choice of the device stays.
-  save({ ...store(), devices: [...others, { ...device, mute: device.mute ?? findDevice(device.endpoint)?.mute }].slice(-MAX_DEVICES) });
+  // A page from before these choices sends none: the choice of the device stays.
+  const was = findDevice(device.endpoint);
+  save({ ...store(), devices: [...others, { ...device, mute: device.mute ?? was?.mute, buttons: device.buttons ?? was?.buttons }].slice(-MAX_DEVICES) });
 }
 /** Null when the body is not a subscription from a browser. */
 export function parseDevice(body: Record<string, any>): Device | null {
@@ -66,7 +70,7 @@ export function parseDevice(body: Record<string, any>): Device | null {
   const key = (v: unknown, bytes: number): v is string => typeof v === "string" && /^[\w-]+=*$/.test(v) && Buffer.from(v, "base64url").length === bytes;
   if (typeof endpoint !== "string" || endpoint.length > 2_000 || !URL.canParse(endpoint) || new URL(endpoint).protocol !== "https:") return null;
   if (!key(keys?.p256dh, 65) || !key(keys?.auth, 16)) return null;
-  return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, done: body.done === true, usage: body.usage !== false, server: body.server !== false, ...(Array.isArray(body.mute) ? { mute: profileIds().filter((p) => body.mute.includes(p)) } : {}) };
+  return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, done: body.done === true, usage: body.usage !== false, server: body.server !== false, ...(Array.isArray(body.mute) ? { mute: profileIds().filter((p) => body.mute.includes(p)) } : {}), ...(typeof body.buttons === "boolean" ? { buttons: body.buttons } : {}) };
 }
 
 /** How long to wait before the next try, or null when there is none: it was the last one, or the service gave an answer that stays the same. */
@@ -161,6 +165,23 @@ export function news(before: Known | null, sessions: Listed[], quiet = false): {
   return { known, news: out };
 }
 
+/** Sessions that wait for you, by profile, at the last look. A profile whose list did not load is not in it. */
+const counts = new Map<Profile, number>();
+export const waitingNow = (): Record<Profile, number> => Object.fromEntries(counts);
+/** The number for the icon of a device: of every profile that it hears. Undefined when one of them is not known, because a wrong number is worse than an old one. */
+export function waitingFor(d: Pick<Device, "mute">, profiles: Profile[], counts: Record<Profile, number>): number | undefined {
+  const all = profiles.filter((p) => !d.mute?.includes(p)).map((p) => counts[p]);
+  return all.some((n) => n === undefined) ? undefined : all.reduce((sum, n) => sum + n, 0);
+}
+/** A device shows only the first lines of a notification. What you allow must be all on the screen, so a longer command gets no buttons, and the command comes first. */
+const BUTTON_CHARS = 120, BUTTON_LINES = 3;
+/** The same note with the whole command and the buttons, when this request can be answered from a notification. Else the note as it is, without the command. */
+export function withButtons(note: Note, s: Listed): Note {
+  const { ask } = s, text = ask?.text ?? "";
+  if (!ask?.whole || ask.tool !== "Bash" || s.control !== "full" || s.status !== "needs-you" || s.halted || text.length > BUTTON_CHARS || text.split("\n").length > BUTTON_LINES || /\b(?:sudo|su|doas)\b/.test(text) || risksOf(text).length) return note;
+  return { ...note, body: `${text}\n${note.body}`, ask: { id: s.id, requestId: ask.requestId } };
+}
+
 type Limit = { used: number; resets: string | null } | null;
 /** The end of the 5-hour window to warn about, or null. Every open session reports the same limit, and its end can differ by a moment. */
 export function nearLimit(limits: Limit[], warned: number, now: number, level: number): { used: number; until: number } | null {
@@ -203,15 +224,20 @@ async function look(profile: Profile, open: Open): Promise<void> {
   let others: Session[] | null = null;
   try { others = await Promise.all((await listYours(profile)).filter((r) => !ids.has(r.sessionId)).map(async (r) => runningToSession(profile, r, await savedOf(profile, r.sessionId)))); } catch { /* unknown, not gone */ }
   const before = known.get(profile) ?? null;
+  if (!others) counts.delete(profile);
   if (!before && !others) return;
-  const now = news(before, await withAsking([...owned, ...(others ?? [])]), isQuiet(settings().quiet));
+  const sessions = await withAsking([...owned, ...(others ?? [])]), now = news(before, sessions, isQuiet(settings().quiet));
+  if (others) counts.set(profile, sessions.filter(needsYou).length);
   known.set(profile, others ? now.known : new Map([...before!, ...now.known]));
   keepKnown();
   const stops = newStops(readState<Record<string, number>>(STOPS, {}), now.news.filter((n) => n.kind === "stop"), Date.now());
   if (stops.first.size) writeState(STOPS, stops.told);
   for (const n of now.news) {
     const asked = tells().includes(n.note.tag), hears = (d: Device) => (n.kind === "stop" ? asked || (stops.first.has(n) && wants(d, "usage", profile)) : wants(d, n.kind, profile, asked) || (n.over === true && asked)); // you chose to hear when it finishes
-    await Promise.all((saved?.devices ?? []).filter(hears).map((d) => send(d, n.note)));
+    await Promise.all((saved?.devices ?? []).filter(hears).map((d) => {
+      const s = sessions.find((x) => x.id === n.note.tag)!, waiting = waitingFor(d, profileIds(), waitingNow()); // the other profiles: of this look or the one before it
+      return send(d, { ...(d.buttons === true && n.kind === "need" ? withButtons(n.note, s) : n.note), ...(waiting !== undefined && { waiting }) });
+    }));
   }
 }
 
@@ -222,6 +248,6 @@ export async function watch(): Promise<void> {
     // While the session service restarts, its sessions are unknown, not gone.
     const open = await openSessions().catch(() => null);
     if (open) await Promise.all(profileIds().map((p) => Promise.all([look(p, open), warn(p, open)]).catch((e) => console.error(`Notifications: ${(e as Error).message}`))));
-  } else { known.clear(); keepKnown(); }
+  } else { known.clear(); counts.clear(); keepKnown(); }
   setTimeout(watch, POLL_MS);
 }
