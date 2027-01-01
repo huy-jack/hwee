@@ -2545,6 +2545,8 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     else {
       t.check(await tabs.isVisible() && !(await list.isVisible()) && await t.page.locator("#list").isVisible(), "narrow: the sessions first, with a switch"); t.check((await tabs.innerText()).replace(/\s+/g, " ").includes("To do 5"), `the switch says how many are your move: ${await tabs.innerText()}`); await t.snap("sessions");
       await t.click("#hometabs [role=tab]:nth-child(2)"); t.check(await list.isVisible() && !(await t.page.locator("#list").isVisible()), "the switch shows the list in place of the sessions"); await t.page.reload(); await t.settle(600); t.check(await list.isVisible(), "the choice stays after a reload");
+      // A window that gets wider shows both again, whatever the switch said.
+      await t.page.setViewportSize({ width: 1280, height: t.size.height }); await t.settle(300); t.check(await list.isVisible() && await t.page.locator("#list").isVisible() && !(await tabs.isVisible()), "made wider: both lists, also with the list chosen"); await t.page.setViewportSize({ width: t.size.width, height: t.size.height }); await t.settle(300);
     }
     t.check(await inside(), "nothing goes past the side of the screen"); await t.snap("list");
     t.check((await t.page.locator("#agenda h3").allInnerTexts()).map((x) => x.replace(/\s+/g, " ")).join("|") === "Your move 5|Waiting 2|Not started 3", `three groups with their counts: ${await t.page.locator("#agenda h3").allInnerTexts()}`);
