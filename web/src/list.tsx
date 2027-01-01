@@ -38,7 +38,8 @@ const isSteady = () => Date.now() - moved >= 700;
 /** The groups that you folded, on this device. For the last two, which are folded at first: that you opened. The same ones on the start screen, beside a session, and in both profiles. */
 /** Its own name in what is saved: before 1.27 "Earlier" there said that you folded it. */
 const OPENED = "Earlier, open";
-const foldedNow = (): string[] => { try { const saved = JSON.parse(store.get("folded", "[]")); return Array.isArray(saved) ? saved : []; } catch { return []; } };
+/** The group Later was "Not started" in Hwee 1.43 and 1.44: one you folded then stays folded. */
+const foldedNow = (): string[] => { try { const saved = JSON.parse(store.get("folded", "[]")); return Array.isArray(saved) ? saved.map((n) => (n === "Tasks: Not started" ? "Tasks: Later" : n)) : []; } catch { return []; } };
 /** "Needs you" always says how many it has. A folded group does too, and that one waits for you or has a new answer. A press with the mouse leaves the cursor where it is: you may be writing. */
 function Heading({ name, folded, flip, hidden, count, always = false }: { name: string; folded: boolean; flip: () => void; hidden: Session[]; count: number; /** The count of tasks shows also when the group is open. */ always?: boolean }) {
   const kind = hidden.some(needsYou) ? "need" : hidden.some((s) => dotOf(s) === "new") ? "new" : "", n = always ? count : folded ? hidden.length : name === NEED ? count : 0;
@@ -84,13 +85,15 @@ export function List() {
         ...shown.map((x) => ({ id: x.id, node: needsYou(x) ? <div key={x.id} className="in cards"><Card s={x} on={x.id === picked} /></div> : <div key={x.id} className="in"><Row s={x} on={x.id === picked} phone={phone} /></div> })),
         ...(open ? [{ node: <TaskButtons key={`b ${r.key}`} row={r as AgendaRow} /> }] : [])];
     };
-    /** Not started can be long: the first 5, and the rest after a press. */
+    /** Later can be long: the first 5, and the rest after a press. */
     const FEW = 5;
+    // Not "Not started": a task that was started and paused waits here too. The heading says when, the pill says where it is.
+    const LATER = "Later";
     const group = (name: string, of: Task[], more: typeof kids = [], count = of.length) => {
       if (!of.length && !more.length) return;
       const key = `Tasks: ${name}`, isFolded = !q && folded.includes(key), stays = isFolded ? of.filter((t) => t.of.some((x) => x.id === reply?.id)) : of;
       const flip = () => { const next = folded.includes(key) ? folded.filter((n) => n !== key) : [...folded, key]; store.set("folded", JSON.stringify(next)); setFolded(next); };
-      const cut = name === "Not started" && !q && !long && stays.length > FEW + 1, few = cut ? stays.filter((t, i) => i < FEW || t.of.some((x) => x.id === reply?.id)) : stays;
+      const cut = name === LATER && !q && !long && stays.length > FEW + 1, few = cut ? stays.filter((t, i) => i < FEW || t.of.some((x) => x.id === reply?.id)) : stays;
       kids.push({ node: <Heading key={key} name={name} folded={isFolded} flip={flip} count={count} always hidden={isFolded ? of.flatMap((t) => t.of) : []} /> }, ...few.flatMap(drawTask),
         ...(cut ? [{ node: <button key="long" className="in showmore" type="button" aria-expanded={false} onClick={() => setLong(true)}><Icon name="right" />{`Show ${stays.length - few.length} more`}</button> }] : []), ...(isFolded ? [] : more));
     };
@@ -98,7 +101,7 @@ export function List() {
     const needLoose = needing(loose);
     group(NEED, found.filter(asks), needLoose.length ? cards(needLoose) : [], need.length);
     group("Your move", rest.filter((t) => t.r.group === "move")); group("In progress", rest.filter((t) => t.r.group === "wait" && t.r.step === "works"));
-    group("Waiting", rest.filter((t) => t.r.group === "wait" && t.r.step !== "works")); group("Not started", rest.filter((t) => t.r.group === "new"));
+    group("Waiting", rest.filter((t) => t.r.group === "wait" && t.r.step !== "works")); group(LATER, rest.filter((t) => t.r.group === "new"));
     const free = loose.filter((x) => !away.has(x) && !needsYou(x)), pins = free.filter((x) => isPinned(x.id)), others = free.filter((x) => !isPinned(x.id) && x.status !== "stopped");
     section("Sessions without a task", [...pins, ...others.filter(isWorking).sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id)), ...others.filter((x) => !isWorking(x))], rows);
     section(EARLIER, free.filter((x) => !isPinned(x.id) && x.status === "stopped"), rows); section(OLD, loose.filter((x) => away.has(x)), rows);

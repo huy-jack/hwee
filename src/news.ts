@@ -18,6 +18,7 @@ export const ITEMS: NewsItem[] = [
   { id: "to-do", title: "A to-do list on your start page", text: "What you type, your pull requests and issues on GitHub, and your tickets in Linear and Jira. Hwee sorts them by who has to act.", target: "todo" },
   { id: "keep-awake", title: "Keep your computer awake", text: "One switch in the settings. Claude goes on working, and your phone can open Hwee while you are away.", target: "awake" },
   { id: "tasks", title: "Your tasks, with their sessions", text: "The start page shows each task with the sessions that work on it. Put a session under a task from its menu. The switch at the top goes back to the list of sessions.", target: "todo" },
+  { id: "tasks-tab", title: "Your tasks moved to the Tasks tab", text: "The Sessions tab shows only your sessions now, also on a wide screen. Each task says its state in the same words for Linear, Jira, GitHub and Bitbucket, and you can give any task your own priority.", target: "todo" },
 ];
 const FILE = "news.json", MAX = 3;
 

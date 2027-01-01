@@ -17,13 +17,15 @@ export const showsTasks = (s: State) => s.agenda?.on === true && s.tab === "task
 export const rowOf = (rows: AgendaRow[], id: string) => rows.find((r) => idsOf(r).includes(id));
 const pick = (to: State["tab"]) => { store.set("homeview", to); set({ tab: to }); };
 
+/** The tasks under Your move: the ones where you act, and no session asks you. A session that asks is counted on the Sessions tab already. */
+export const yourMove = (s: State) => { const asks = new Set(s.sessions.filter(needsYou).map((x) => x.id)); return (s.agenda?.on ? s.agenda.rows : []).filter((r) => r.group === "move" && !idsOf(r).some((id) => asks.has(id))).length; };
 /** Tasks or Sessions, on this device. In the header on a wide screen, and under the search on a phone. */
 export function ViewSwitch({ where }: { where: "head" | "below" }) {
-  const on = useApp((s) => s.agenda?.on === true), tab = useApp((s) => s.tab), waits = useApp((s) => s.sessions.filter(needsYou).length);
+  const on = useApp((s) => s.agenda?.on === true), tab = useApp((s) => s.tab), waits = useApp((s) => s.sessions.filter(needsYou).length), moves = useApp(yourMove);
   if (!on) return null;
   return <div className={`homeview ${where}`} role="tablist" aria-label="What the start page shows">
-    <button type="button" role="tab" aria-selected={tab === "tasks"} onClick={() => pick("tasks")}>Tasks</button>
-    <button type="button" role="tab" aria-selected={tab === "sessions"} onClick={() => pick("sessions")}>Sessions{tab === "tasks" || waits === 0 ? null : <small className="need">{waits}</small>}</button>
+    <button type="button" role="tab" aria-selected={tab === "tasks"} onClick={() => pick("tasks")}>Tasks{tab === "tasks" || moves === 0 ? null : <small title={moves === 1 ? "1 task is your move" : `${moves} tasks are your move`}>{moves}</small>}</button>
+    <button type="button" role="tab" aria-selected={tab === "sessions"} onClick={() => pick("sessions")}>Sessions{tab === "tasks" || waits === 0 ? null : <small className="need" title={waits === 1 ? "1 session needs you" : `${waits} sessions need you`}>{waits}</small>}</button>
   </div>;
 }
 
