@@ -4,7 +4,7 @@ import { existsSync, lutimesSync, mkdirSync, symlinkSync, utimesSync, writeFileS
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
-import { join, tmpdir } from "../src/path.ts";
+import { join, tmpdir, WINDOWS } from "../src/path.ts";
 import { test } from "node:test";
 import { mkdtempSync, DISK } from "../scripts/temp.ts";
 import { chromium } from "playwright-core";
@@ -42,16 +42,18 @@ test("a session keeps its browser, and old notes go", () => {
   assert.equal(knownBrowser("a")!.name, name); assert.equal(knownBrowser("a")!.open, true); assert.equal(knownBrowser("old"), undefined);
 });
 
+const DEAD = "4194303";
 /** A profile whose newest file is `days` old. */
 function profile(root: string, name: string, days: number, { lock = "", deep = days } = {}) {
   const dir = OWN_NAME.test(name) ? join(root, name, "plugin_playwright_playwright") : join(root, name), at = (d: number) => new Date(Date.now() - d * 86_400_000);
   mkdirSync(join(dir, "Default", "Network"), { recursive: true }); writeFileSync(join(dir, "Default", "Network", "Cookies"), "x");
-  if (lock) { symlinkSync(`${hostname()}-${lock}`, join(dir, "SingletonLock")); lutimesSync(join(dir, "SingletonLock"), at(days), at(days)); }
+  if (WINDOWS) { if (lock && lock !== DEAD) writeFileSync(join(dir, "lockfile"), ""); } // Windows deletes it when Chrome ends
+  else if (lock) { symlinkSync(`${hostname()}-${lock}`, join(dir, "SingletonLock")); lutimesSync(join(dir, "SingletonLock"), at(days), at(days)); }
   utimesSync(join(dir, "Default", "Network", "Cookies"), at(deep), at(deep));
   for (const p of [join(dir, "Default", "Network"), join(dir, "Default"), dir, join(root, name)]) utimesSync(p, at(days), at(days));
 }
 test("only profiles that nobody used for 30 days are deleted, and nothing else", async () => {
-  const root = mkdtempSync(join(tmpdir(), "profiles-")), outside = mkdtempSync(join(tmpdir(), "outside-")), DEAD = "4194303";
+  const root = mkdtempSync(join(tmpdir(), "profiles-")), outside = mkdtempSync(join(tmpdir(), "outside-"));
   const [old, open, young, locked] = [1, 2, 3, 4].map((n) => `dashboard-${String(n).repeat(18)}`);
   profile(root, old, 31, { lock: DEAD }); profile(root, open, 90); profile(root, young, 29); profile(root, locked, 90, { lock: String(process.pid) });
   profile(root, "mcp-chrome-aaaaaaa", 31); profile(root, "mcp-chrome-bbbbbbb", 90, { deep: 2 }); profile(root, "mcp-chrome-for-testing-ccccccc", 31); profile(root, "mcp-chrome-ddddddd", 90, { lock: "nonsense" });
