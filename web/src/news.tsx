@@ -24,7 +24,7 @@ export function NewsCard() {
   if (!shown || !news) return null;
   const items = shownIn(get()), [one] = items, more = /^https:\/\//.test(news.more) ? news.more : "";
   const can = (i: NewsItem) => Object.hasOwn(TARGETS, i.target), show = (i: NewsItem) => { void sawNews([i.id]); TARGETS[i.target].go(); };
-  return <section id="whatsnew" className="newer" aria-label={`New in Hwee ${news.version}`}>
+  return <section id="whatsnew" className={items.length === 1 ? "newer one" : "newer"} aria-label={`New in Hwee ${news.version}`}>
     <small>{`New in Hwee ${news.version}`}</small>
     {items.map((i) => <div key={i.id}><h4>{i.title}</h4><p>{i.text}</p>{items.length > 1 && can(i) && <button className="btn" type="button" onClick={() => show(i)}>Show me</button>}</div>)}
     <div className="actions">{more && <a className="btn" href={more} target="_blank" rel="noreferrer">All changes</a>}<button className="btn" type="button" onClick={() => void sawNews(items.map((i) => i.id))}>Got it</button>

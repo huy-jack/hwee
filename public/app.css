@@ -622,3 +622,28 @@ body:is(.reviewing, .sided) #review:not([hidden], [data-still]) { animation: rig
 .made .dochead { padding-right: 20px; } .made .dochead input { flex: 1; min-width: 0; margin: 4px 0; } .made .req h4 b { flex: none; } .made .req h4 small { flex-basis: auto; /* also on a phone: one number fits beside the name */ padding-left: 0; } .made ul { margin: 0; padding: 0; list-style: none; } .made li { display: flex; align-items: center; gap: 8px; }
 .made li > button { flex: 1; display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center; column-gap: 10px; min-width: 0; min-height: 44px; margin-left: -8px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; } .made li > button:hover { background: var(--hover); } .made li > button > svg { color: var(--soft); } .made li b { font-size: var(--f14); font-weight: 500; overflow-wrap: anywhere; } .made li small { grid-column: 2; font-size: var(--f13); color: var(--soft); overflow-wrap: anywhere; } .made li code { padding: 0; background: none; font: var(--c12)/1.5 var(--mono); }
 .getit { margin-top: 14px; } .getit summary { font-weight: 600; cursor: pointer; } .getit .how { margin: 8px 0; } .getit .how li + li { margin-top: 10px; } .getit .how .btn { display: inline-flex; margin: 4px 0; }
+
+/* ---------- a calmer start page ---------- */
+/* One thing that is new is one line. The numbers of the computer hide behind their sign while they are fine. The second buttons are quiet until the mouse is on them. */
+@media (min-width: 801px) {
+  body:not(.detail) #whatsnew.one { display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 16px; border-color: transparent; background: color-mix(in srgb, var(--main) 9%, var(--panel)); }
+  #whatsnew.one > small { flex: none; margin: 0; padding: 2px 8px; border-radius: 99px; background: color-mix(in srgb, var(--main) 22%, transparent); color: var(--text); font-weight: 500; }
+  #whatsnew.one > div:not(.actions) { display: flex; align-items: baseline; gap: 10px; flex: 1; min-width: 0; }
+  #whatsnew.one h4 { flex: none; margin: 0; font-size: var(--f14); }
+  #whatsnew.one p { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--f14); }
+  #whatsnew.one .actions { flex: none; flex-wrap: nowrap; gap: 4px; margin: 0; padding: 0; }
+  #whatsnew.one .btn { min-height: 30px; padding: 0 12px; font-size: var(--f13); }
+  #whatsnew.one .btn:not(.primary) { border-color: transparent; background: none; color: var(--soft); } #whatsnew.one .btn:not(.primary):hover { color: var(--text); }
+}
+body:not(.detail) .card { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--warn) 5%, var(--panel)); }
+body:not(.detail) .card .actions .btn { min-height: 30px; padding: 0 12px; font-size: var(--f13); }
+body:not(.detail) .card .actions .btn:not(.primary) { border-color: transparent; background: none; color: var(--soft); } body:not(.detail) .card .actions .btn:not(.primary):hover { color: var(--text); background: var(--hover); }
+#agenda .todo .open { grid-template-columns: 18px minmax(0, max-content) auto minmax(0, 1fr); grid-template-areas: "sign at ref ." ". why why why"; gap: 2px 10px; }
+.todo .ref { font-size: var(--f12); opacity: .8; }
+.todo .why b { font-weight: 500; color: var(--soft); } .todo:is(.asks, .failed, .changes, .conflict, .urgent, .ended) .why b { color: var(--warn); } .todo:is(.ready, .merged) .why b { color: var(--ghok); }
+.addrow { gap: 0; margin: 0 0 6px; } .addrow .ico { order: -1; width: 34px; color: var(--soft); }
+.addrow input { border-color: transparent; background: none; padding-left: 8px; } .addrow input:hover { background: var(--hover); }
+@media (pointer: fine) and (min-width: 801px) {
+  .tact .mini { opacity: 0; } .todo:is(:hover, :focus-within) .mini { opacity: 1; }
+  body:not(.detail) .row .do .more { opacity: 0; } body:not(.detail) .row:is(:hover, .picked, :focus-within) .do .more { opacity: 1; }
+}

@@ -8,7 +8,7 @@ import { Tag } from "./label.tsx";
 import { ago, joined, plural, shortPath } from "./lib.ts";
 import { sawUntil, useApp } from "./state.ts";
 import type { Health, Leftover, Point, Stops, Used, User, Users } from "./types.ts";
-import { closeDialog, ErrorLine, openDialog, panel, Soft, useMedia } from "./ui.tsx";
+import { closeDialog, ErrorLine, openDialog, panel, Soft } from "./ui.tsx";
 import { canTick, change, isOurs, merge, type Row } from "./uses.ts";
 
 /* The state of the server: one line under the header, and the panel behind it. */
@@ -18,10 +18,10 @@ const span = (s: number) => (s < 3600 ? `${Math.max(1, Math.round(s / 60))} min`
 const worst = (h: Health) => (h.stale !== null ? "warn" : h.memory === "critical" || h.disk === "critical" ? "critical" : h.memory === "warn" || h.disk === "warn" ? "warn" : "ok");
 export const serverPanel = () => void panel("Server", <ServerPanel />);
 
-/** Always there, so a full server is no surprise. Never looks fine when the numbers are old. */
+/** There when something is wrong, so a full server is no surprise. Never looks fine when the numbers are old. Fine numbers are behind the sign in the header. */
 export function Meter() {
-  const h = useApp((s) => s.health), phone = useMedia("(max-width: 800px)");
-  if (!h || (phone && worst(h) === "ok")) return null;
+  const h = useApp((s) => s.health);
+  if (!h || worst(h) === "ok") return null;
   const level = worst(h), low = [h.memory !== "ok" && "memory", h.disk !== "ok" && "disk space"].filter(Boolean).join(" and ");
   const text = h.stale !== null ? `Recorder stopped ${span(h.stale)} ago` : low ? `${level === "critical" ? "Almost no" : "Low on"} ${low}${h.waits ? `, ${plural(h.waits, "session")} not open yet` : ""}` : "";
   return <button id="server" className={level} type="button" title="Memory and disk of the server" onClick={serverPanel}>
@@ -32,10 +32,10 @@ export function Meter() {
   </button>;
 }
 
-/** On a phone the line is only there when something is wrong. Else this sign in the header opens the same panel. */
+/** The line is only there when something is wrong. Else this sign in the header opens the same panel. */
 export function MeterButton() {
-  const h = useApp((s) => s.health), phone = useMedia("(max-width: 800px)");
-  return h && phone && worst(h) === "ok" ? <button id="meter" className="ico" type="button" aria-label="Server: memory and disk are fine" title="Memory and disk of the server" onClick={serverPanel}><Icon name="gauge" /></button> : null;
+  const h = useApp((s) => s.health);
+  return h && worst(h) === "ok" ? <button id="meter" className="ico" type="button" aria-label="Server: memory and disk are fine" title="Memory and disk of the server" onClick={serverPanel}><Icon name="gauge" /></button> : null;
 }
 
 /* ---------- the panel ---------- */

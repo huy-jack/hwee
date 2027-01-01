@@ -1727,7 +1727,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     t.fx.health = data.health(); Object.assign(t.fx.get(ID.prs), { asks: true, question: "Shall I merge both?", line: "Both are ready" }); Object.assign(t.fx.get(ID.stopped), { asks: true, question: "Old?" }); await t.go(); await unfold(t); await t.snap("list");
     t.check(await isCard(ID.prs) === 1 && (await need.textContent()) === "Needs you7" && (await t.page.title()).startsWith("(7)"), "it is with the ones that need you, and counts"); t.check(await t.page.locator(row(ID.prs)).count() === 1, "and only there");
     const said = await t.page.locator(card).innerText(); t.check(said.includes("Shall I merge both?") && !said.includes("Both are ready"), `the card shows the question: ${said}`); t.check(await isCard(ID.stopped) === 0, "an old question does not need you");
-    t.check(await visible(`${row(ID.idle)} .l`) === !t.phone, "the status line is not on a phone"); t.check(await visible("#meter") === t.phone && await visible("#server") === !t.phone, "all is fine: a sign on a phone, else the line");
+    t.check(await visible(`${row(ID.idle)} .l`) === !t.phone, "the status line is not on a phone"); t.check(await visible("#meter") && !(await visible("#server")), "all is fine: only the sign, on every screen");
     if (t.phone) {
       const high = await t.page.locator(".row").evaluateAll((all) => all.map((n) => Math.round(n.getBoundingClientRect().height))); t.check(high.every((h) => h === 48), `every row is one line: ${high}`);
       const line = t.fx.get(ID.idle).line; await t.click(`${row(ID.idle)} .more`); t.check(line && (await t.page.locator("#dialog").textContent())!.includes(line), "the line is behind the three dots"); await t.snap("more"); await shutAny(t);
@@ -2233,7 +2233,7 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
   },
   /** Settings, Look, Width: Full is for the start page too. The other widths keep its own limit, and a phone has no choice. */
   async width(t) {
-    t.fx.health = data.health(); const parts = [".bar", ...(t.phone ? [] : ["#server"]), "#list", "#compose"], sizes = () => t.page.evaluate((all) => all.map((x) => Math.round(document.querySelector(x)!.getBoundingClientRect().width)), parts);
+    t.fx.health = data.health("warn"); const parts = [".bar", ...(t.phone ? [] : ["#server"]), "#list", "#compose"], sizes = () => t.page.evaluate((all) => all.map((x) => Math.round(document.querySelector(x)!.getBoundingClientRect().width)), parts);
     const set = async (value: string) => { await t.page.evaluate((v) => localStorage.setItem("look:width", v), value); await t.page.reload(); await t.settle(400); };
     const whole = t.size.width, usual = Math.min(whole, 1200), all = (n: number) => JSON.stringify(parts.map(() => n));
     await t.go(); await t.settle(400);
