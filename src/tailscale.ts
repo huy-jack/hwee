@@ -11,7 +11,7 @@ export type Status = { BackendState?: string; Self?: Node; User?: Record<string,
 export type State = "none" | "silent" | "login" | "approve" | "stopped" | "on";
 /** "raw": Funnel sends the bytes on without a look at them, see gate.ts. */
 export type Way = "off" | "private" | "public" | "raw";
-/** The Windows app does the work for a Hwee in WSL. */
+/** The Windows app does the work for a Hwee in Windows, and for one in WSL. */
 export type App = "linux" | "windows" | "mac";
 export type Look = {
   state: State; app: App;
@@ -67,6 +67,7 @@ export const IN_WSL = OS === "linux" && /microsoft/i.test(release());
 /** The first that runs is the one, else the first that is there. In WSL, a Tailscale inside Linux comes before the app of Windows: it is there because somebody chose it. */
 const PLACES: [string, App][] = process.env.DASHBOARD_TAILSCALE ? [[process.env.DASHBOARD_TAILSCALE, (process.env.DASHBOARD_TAILSCALE_APP as App) || "linux"]]
   : OS === "darwin" ? [["tailscale", "mac"], ["/usr/local/bin/tailscale", "mac"], ["/opt/homebrew/bin/tailscale", "mac"], ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "mac"]]
+  : OS === "win32" ? [["tailscale", "windows"], ["C:/Program Files/Tailscale/tailscale.exe", "windows"]]
   : [["tailscale", "linux"], ["/usr/bin/tailscale", "linux"], ...(IN_WSL ? [[WINDOWS, "windows"]] as [string, App][] : [])];
 type Told = { there: boolean; json: any; read: boolean };
 /** `there` is false only when there is no such program. `read`: it gave a whole answer, also when that is "null" for "nothing". */
@@ -89,7 +90,7 @@ async function read(port: number, wait: number): Promise<Found> {
     if (found.state === "on") return found;
     first ??= found;
   }
-  return first ? { ...first, sure } : { ...NOTHING, app: OS === "darwin" ? "mac" : IN_WSL ? "windows" : "linux" };
+  return first ? { ...first, sure } : { ...NOTHING, app: OS === "darwin" ? "mac" : IN_WSL || OS === "win32" ? "windows" : "linux" };
 }
 let last: { port: number; at: number; look: Promise<Found> } | null = null;
 /** A page that waits asks every few seconds, and the app of Windows needs almost a second for an answer. So several questions share one. */

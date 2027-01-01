@@ -1,20 +1,21 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
-import { delimiter, isNetwork, join, slash, WINDOWS } from "./path.ts";
+import { delimiter, join, slash, WINDOWS } from "./path.ts";
 import { promisify } from "node:util";
 import type { Uses } from "./door.ts";
 import { holderOf, type Holder } from "./holder.ts";
 import { claudeEnv, dirOf, HOME, nameOf, profileIds, type Profile } from "./profile.ts";
 import { stopIn, type Stop } from "./stop.ts";
 import { FILLER, findTranscript, parseLines, statusLine } from "./transcript.ts";
+import { placesOf } from "./windows.ts";
 
 const run = promisify(execFile);
 /** Where Claude Code is. Its own installer uses the first place; npm and others put it somewhere in PATH. */
 export function claudeBin(env = process.env): string | null {
   if (env.DASHBOARD_CLAUDE_BIN) return env.DASHBOARD_CLAUDE_BIN;
   // npm puts a script beside its folder there, and Node cannot start that one. The program is inside the folder.
-  if (WINDOWS) return [`${HOME}/.local/bin/claude.exe`, ...(env.PATH ?? env.Path ?? "").split(delimiter).filter((d) => d && !isNetwork(d)).flatMap((d) => [join(d, "claude.exe"), join(d, "node_modules/@anthropic-ai/claude-code/bin/claude.exe")])].find((p) => existsSync(p)) ?? null;
+  if (WINDOWS) return [`${HOME}/.local/bin/claude.exe`, ...placesOf(env).flatMap((d) => [join(d, "claude.exe"), join(d, "node_modules/@anthropic-ai/claude-code/bin/claude.exe")])].find((p) => existsSync(p)) ?? null;
   const runs = (path: string) => { try { accessSync(path, constants.X_OK); return true; } catch { return false; } };
   return [`${HOME}/.local/bin/claude`, ...(env.PATH ?? "").split(delimiter).filter(Boolean).map((d) => join(d, "claude")), `${HOME}/.claude/local/claude`, "/opt/homebrew/bin/claude", "/usr/local/bin/claude"].find(runs) ?? null;
 }

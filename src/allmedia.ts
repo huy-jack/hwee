@@ -8,7 +8,7 @@ import { makeGallery } from "./gallery.ts";
 import { openSessions } from "./link.ts";
 import { transcripts } from "./list.ts";
 import { writeSecret } from "./login.ts";
-import { CACHE, DIR } from "./paths.ts";
+import { CACHE, DIR, HOME, OS } from "./paths.ts";
 import { dirOf, profileIds, type Profile } from "./profile.ts";
 import { bookOf, bookOnce } from "./results.ts";
 import { closed } from "./secrets.ts";
@@ -29,13 +29,15 @@ export const othersThan = async (id: string) => (await openNow()).filter((o) => 
 const byBrowser = (path: string) => path.includes("/.playwright-mcp/");
 /** On a Mac the folder for temporary files is behind a link. */
 const TMP = (() => { try { return realpathSync(tmpdir()); } catch { return tmpdir(); } })();
+/** Only what can be loaded again. The folder of Windows for that also holds the data of programs. */
+const COPIES = OS === "win32" ? `${HOME}/.cache` : CACHE;
 /**
  * In a place for things that nobody keeps. Only these go without a look at each picture. In a project folder a picture can be
  * proof for a ticket, or the work itself: no answer has to name it, and Git does not have to know it. A place that is not here stays.
  */
 export function isTemporary(path: string, claude = profileIds().map(dirOf)): boolean {
   const p = resolve(path), under = (root: string) => same(p).startsWith(same(`${resolve(root)}/`));
-  return ["/tmp", "/private/tmp", tmpdir(), TMP, CACHE].some(under) || byBrowser(p) || claude.some((root) => under(root) && /^\/jobs\/[^/]+\/tmp\//.test(p.slice(resolve(root).length)));
+  return ["/tmp", "/private/tmp", tmpdir(), TMP, COPIES].some(under) || byBrowser(p) || claude.some((root) => under(root) && /^\/jobs\/[^/]+\/tmp\//.test(p.slice(resolve(root).length)));
 }
 
 /** One file of a conversation. `stays`: a rule that never changes keeps it. */

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PNG } from "pngjs";
 import decodeQR from "qr/decode.js";
 import { readFileSync, renameSync } from "node:fs";
-import { join } from "../src/path.ts";
+import { join, WINDOWS } from "../src/path.ts";
 import { test } from "node:test";
 import { fakeTailscale, serving, status } from "../scripts/fake-tailscale.ts";
 import type { Serve } from "../src/gate.ts";
@@ -55,8 +55,8 @@ test("only a whole answer is sure: the program answered, and its settings were r
   fake.put(status()); assert.deepEqual(await sure(), ["on", "off", true]); fake.put(status({}, "Stopped")); assert.deepEqual(await sure(), ["stopped", "off", true]);
   fake.put(status(), null); assert.deepEqual(await sure(), ["on", "off", false], "it did not say what it serves");
   fake.put(null); assert.deepEqual(await sure(), ["silent", "off", false]);
-  renameSync(fake.command, `${fake.command}.away`);
-  try { assert.deepEqual(await sure(), ["none", "off", true], "without the program there is no Funnel"); } finally { renameSync(`${fake.command}.away`, fake.command); }
+  const file = `${fake.command}${WINDOWS ? ".exe" : ""}`; renameSync(file, `${file}.away`);
+  try { assert.deepEqual(await sure(), ["none", "off", true], "without the program there is no Funnel"); } finally { renameSync(`${file}.away`, file); }
 });
 
 /* ---------- hwee phone ---------- */

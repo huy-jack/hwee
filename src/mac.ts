@@ -27,9 +27,10 @@ export function parseMemory(sysctl: string, vmStat: string): Memory {
 /** One sample, with the fuller one of the system disk and the disk of your home folder. */
 export async function measureMac(): Promise<Omit<Row, "t"> & { pressure: number }> {
   const [sysctl, vmStat, ...disks] = await Promise.all([ask("sysctl", "hw.memsize", "vm.swapusage", "kern.memorystatus_vm_pressure_level"), ask("vm_stat"), statfs("/"), statfs(HOME)]);
-  const disk = disks.map((d) => ({ disk_free_mb: Math.round((d.bavail * d.bsize) / MB), disk_total_mb: Math.round((d.blocks * d.bsize) / MB) })).sort((a, b) => a.disk_free_mb - b.disk_free_mb)[0];
-  return { ...parseMemory(sysctl, vmStat), ...disk };
+  return { ...parseMemory(sysctl, vmStat), ...fuller(disks) };
 }
+/** The disk with less free space. */
+export const fuller = (disks: { bavail: number; bsize: number; blocks: number }[]) => disks.map((d) => ({ disk_free_mb: Math.round((d.bavail * d.bsize) / MB), disk_total_mb: Math.round((d.blocks * d.bsize) / MB) })).sort((a, b) => a.disk_free_mb - b.disk_free_mb)[0];
 
 /* ---------- who uses the memory ---------- */
 type Program = { parent: number; command: string; began: number };

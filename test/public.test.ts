@@ -2,13 +2,13 @@ import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createECDH, createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request, type IncomingHttpHeaders } from "node:http";
 import https from "node:https";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { join, tmpdir } from "../src/path.ts";
 import { after, before, mock, test } from "node:test";
-import { mkdtempSync, realpathSync } from "../scripts/temp.ts";
+import { DISK, fill, mkdtempSync, realpathSync } from "../scripts/temp.ts";
 import { funnelOf, isPublic, sourceOf } from "../src/gate.ts";
 import { isKnown, nameOf } from "../src/hosts.ts";
 import { fakeTailscale, serving, status as tailscaleSays } from "../scripts/fake-tailscale.ts";
@@ -58,13 +58,13 @@ test("a login ends after 90 days, or after 30 days without use, and only its has
 
 test("with a full disk you still come in, and stay in", () => {
   const dir = process.env.DASHBOARD_STATE_DIR!, t = Date.now(), first = startLogin({ name: "a", https: true }, t);
-  chmodSync(dir, 0o500);
+  const empty = fill(dir);
   try {
     assert.throws(() => writeFileSync(join(dir, "x"), ""), "nothing can be written");
     assert.equal(findLogin(first.secret, true, t + 2 * 3_600_000)!.seen, t + 2 * 3_600_000);
     const next = startLogin({ name: "b", https: true }, t, first.login.id); assert.ok(findLogin(next.secret, true, t)); assert.equal(findLogin(first.secret, true, t), null, "the same device: once in the list");
     assert.throws(() => endLogins(() => true), "it does not say that they ended");
-  } finally { chmodSync(dir, 0o700); }
+  } finally { empty(); }
   endLogins(() => true);
 });
 
@@ -84,7 +84,7 @@ before(async () => {
   writeFileSync(join(state, "password"), hashPassword(PASSWORD)); writeFileSync(join(state, "settings.json"), JSON.stringify({ updates: "off" }));
   writeFileSync(join(state, "profiles.json"), JSON.stringify({ profiles: [{ id: "main", name: "Claude", dir: claude, colour: "pink" }] })); // never your own conversations
   // Paths in /ill/ are on a disk with an error. Paths in /dead/ have no answer until there is a file "free", and "looked" has each of them and each "queued.pdf". A file that starts with "ILL DISK" opens, and then cannot be read.
-  const ill = `import fsp from "node:fs/promises"; import { syncBuiltinESMExports } from "node:module"; import { appendFileSync, existsSync } from "node:fs"; const real = fsp.realpath, state = ${JSON.stringify(state)}; fsp.realpath = (path) => { const dead = String(path).startsWith("/dead/"); if (dead || String(path).endsWith("/queued.pdf")) appendFileSync(state + "/looked", path + "\\n"); return dead ? new Promise((_, no) => { const wait = setInterval(() => { if (existsSync(state + "/free")) { clearInterval(wait); no(Object.assign(new Error("ENOENT"), { code: "ENOENT" })); } }, 20); }) : String(path).startsWith("/ill/") ? Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" })) : real(path); }; syncBuiltinESMExports(); const one = await fsp.open(process.execPath), handle = Object.getPrototypeOf(one), read = handle.read; await one.close(); handle.read = async function (b, ...more) { const got = await read.call(this, b, ...more), start = String(b.subarray?.(0, 9)); if (start === "ILL DISK ") throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO", errno: -5 }); if (start === "A MISTAKE") throw new TypeError("a mistake"); return got; };`;
+  const ill = `import fsp from "node:fs/promises"; import { syncBuiltinESMExports } from "node:module"; import { appendFileSync, existsSync } from "node:fs"; const real = fsp.realpath, state = ${JSON.stringify(state)}; fsp.realpath = (path) => { const at = String(path).replace(/^[A-Z]:/, "").replaceAll("\\\\", "/"), dead = at.startsWith("/dead/"); if (dead || at.endsWith("/queued.pdf")) appendFileSync(state + "/looked", at + "\\n"); return dead ? new Promise((_, no) => { const wait = setInterval(() => { if (existsSync(state + "/free")) { clearInterval(wait); no(Object.assign(new Error("ENOENT"), { code: "ENOENT" })); } }, 20); }) : at.startsWith("/ill/") ? Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" })) : real(path); }; syncBuiltinESMExports(); const one = await fsp.open(process.execPath), handle = Object.getPrototypeOf(one), read = handle.read; await one.close(); handle.read = async function (b, ...more) { const got = await read.call(this, b, ...more), start = String(b.subarray?.(0, 9)); if (start === "ILL DISK ") throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO", errno: -5 }); if (start === "A MISTAKE") throw new TypeError("a mistake"); return got; };`;
   server = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(ill)}`, join(import.meta.dirname, "../server.ts")], { env: { ...process.env, DASHBOARD_STATE_DIR: state, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_TAILSCALE: tailscale.command }, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise<void>((done, fail) => { server.stdout!.on("data", (d) => { if (String(d).includes("Hwee on")) done(); }); server.once("exit", (code) => fail(new Error(`The server ended: ${code}`))); });
 });
@@ -185,7 +185,7 @@ test("a request that went away does not wait for the disk: gone while Tailscale 
   const says = (text: string) => { const id = randomUUID(); writeFileSync(join(folder, `${id}.jsonl`), `${JSON.stringify({ type: "assistant", uuid: "a1", timestamp: new Date().toISOString(), cwd, message: { stop_reason: "end_turn", content: [{ type: "text", text }] } })}\n`); return id; };
   const well = says("queued.pdf"), file = createHash("sha1").update(realpathSync(path)).digest("hex").slice(0, 16), looked = (end: string) => { const all = join(state, "looked"); return existsSync(all) ? readFileSync(all, "utf8").split("\n").filter((p) => p.endsWith(end)).length : 0; }, until = async (what: string, is: () => boolean) => { for (let i = 0; !is(); i++) { assert.ok(i < 250, what); await pause(20); } };
   /** Three paths without an answer hold all three places of the disk. */
-  const full = async (n: number) => { const ill = says([1, 2, 3].map((k) => `/dead/${n}${k}.pdf`).join(" ")); void send("home", "GET", `/api/sessions/${ill}/files?profile=main`, { cookie }); await until("three looks", () => looked("1.pdf") + looked("2.pdf") + looked("3.pdf") === 3 * n); };
+  const full = async (n: number) => { const ill = says([1, 2, 3].map((k) => `${DISK}/dead/${n}${k}.pdf`).join(" ")); void send("home", "GET", `/api/sessions/${ill}/files?profile=main`, { cookie }); await until("three looks", () => looked("1.pdf") + looked("2.pdf") + looked("3.pdf") === 3 * n); };
   const leave = () => { const req = request({ host: "127.0.0.1", port, path: `/api/sessions/${well}/download?profile=main&file=${file}`, headers: { cookie } }).on("error", () => {}); req.end(); return () => req.destroy(); }, free = async () => { writeFileSync(join(state, "free"), ""); await pause(300); rmSync(join(state, "free")); };
   try {
     await full(1); await pause(2_100); // an answer of Tailscale counts for all questions in two seconds
@@ -245,7 +245,7 @@ test("a file of a session downloads at home, never at the public address, and ne
     const stays = () => readdirSync(`/proc/${server.pid}/fd`).filter((fd) => { try { return readlinkSync(`/proc/${server.pid}/fd/${fd}`).startsWith(realpathSync(cwd)); } catch { return false; } });
     if (existsSync("/proc/self/fd")) assert.deepEqual(stays(), [], "the text leaves nothing open");
     // The same session names a file on a disk that does not answer.
-    appendFileSync(join(folder, `${id}.jsonl`), `${JSON.stringify({ type: "assistant", uuid: "a2", timestamp: new Date().toISOString(), cwd, message: { stop_reason: "end_turn", content: [{ type: "text", text: "/ill/a.pdf" }] } })}\n`);
+    appendFileSync(join(folder, `${id}.jsonl`), `${JSON.stringify({ type: "assistant", uuid: "a2", timestamp: new Date().toISOString(), cwd, message: { stop_reason: "end_turn", content: [{ type: "text", text: `${DISK}/ill/a.pdf` }] } })}\n`);
     for (const what of ["download", "file"]) assert.deepEqual(await no("tailnet", { file: "0123456789abcdef" }, what), [503, "The disk does not answer. Try again."], what);
     assert.deepEqual([(await get("tailnet", "files")).data.whole, (await get("tailnet", "download", { file })).status], [false, 200]);
   } finally { tailscale.put(null); }
@@ -370,7 +370,7 @@ test("a full disk does not use a link up, and there are never more than 20 passk
   const dir = process.env.DASHBOARD_STATE_DIR!, site = { name: HOST, origin: `https://${HOST}` }, { login: me } = startLogin({ name: "a", https: true });
   for (const k of [...passkeys()]) removePasskey(k.id);
   const { token } = newInvite(site, "Anna", me.id), add = async () => useInvite(site, token, new Phone().add(((await askInvite(site, token)) as { challenge: string }).challenge));
-  chmodSync(dir, 0o500); try { await assert.rejects(add()); } finally { chmodSync(dir, 0o700); }
+  const empty = fill(dir); try { await assert.rejects(add()); } finally { empty(); }
   assert.equal(passkeys().length, 0); assert.equal(await add(), "Anna"); assert.deepEqual([passkeys().length, passkeys()[0].invited], [1, true]);
   const own = async () => new Phone().add(((await askNew(site)) as { challenge: string }).challenge); while (passkeys().length < 18) await addPasskey(site, await own(), "x");
   // All of them asked while there was room.

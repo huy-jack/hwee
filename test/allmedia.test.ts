@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { homedir, join } from "../src/path.ts";
+import { homedir, join, WINDOWS } from "../src/path.ts";
 import { after, before, test } from "node:test";
 import { mkdtempSync, program } from "../scripts/temp.ts";
 import { dir, png, talk } from "../scripts/made-up-talk.ts";
@@ -65,11 +65,12 @@ test("a file of another open session stays, also when it opened after the look",
 test("only a picture in a temporary folder goes. Everywhere else it stays, also in a folder that nobody knows", () => {
   const h = homedir(), claude = [`${h}/.claude`];
   for (const p of ["/tmp/a.png", "/tmp/claude-1000/x/scratchpad/a.png", `${h}/.cache/shots/a.png`, `${h}/dev/shop/.playwright-mcp/a.png`, `${h}/.claude/jobs/1/tmp/ph/a.png`]) assert.ok(isTemporary(p, claude), p);
+  if (WINDOWS) assert.ok(!isTemporary(`${h}/AppData/Local/Some Program/a.png`, claude), "the data of a program");
   for (const p of [`${h}/dev/shop/.private/evidence/a.png`, `${h}/dev/shop/out/a.png`, `${h}/dev/shop/tmp/a.png`, `${h}/.claude/shots/a.png`, `${h}/.claude/skills/x/tmp/a.png`, `${h}/dev/shop/.playwright-baselines/a.png`, "/tmp/../srv/a.png", "/tmpfiles/a.png", `${h}/Pictures/.playwright.png`, `${h}/.claude-other/tmp/a.png`]) assert.ok(!isTemporary(p, claude), p);
 });
 
 test("the list and the delete both keep to that", async () => {
-  const project = mkdtempSync("/var/tmp/hwee-project-"); after(() => rmSync(project, { recursive: true, force: true }));
+  const project = mkdtempSync(WINDOWS ? join(homedir(), "hwee-project-") : "/var/tmp/hwee-project-"); after(() => rmSync(project, { recursive: true, force: true }));
   const d = saved("acme"); d.you("Go"); const temporary = d.file("shot.png"), proof = join(project, "proof.png"); writeFileSync(proof, png(5, 5));
   d.says(`I look at ${temporary} and ${proof}`, "tool_use"); d.says("Done.");
   const r = await look(); assert.deepEqual(files(r, d.id), [1, 1, 1, 0]); assert.ok(existsSync(proof));

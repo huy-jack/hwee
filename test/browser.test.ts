@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join, tmpdir } from "../src/path.ts";
+import { join, tmpdir, WINDOWS } from "../src/path.ts";
 import { after, test } from "node:test";
 import { mkdtempSync } from "../scripts/temp.ts";
 import { chromium } from "playwright-core";
@@ -35,7 +35,7 @@ test("the second browser of a session is found too: Playwright gives it a number
   const names = (title: string) => parseShared(file(title, "/x"))!.name;
   assert.equal(names("dashboard-ab (2)"), "dashboard-ab"); assert.equal(names("dashboard-ab (12)"), "dashboard-ab"); assert.equal(names("dashboard-ab"), "dashboard-ab");
   assert.equal(names("a (b)"), "a (b)", "only a number at the end");
-  const at = join(DIR, "second.sock"), open = createServer(); await listen(open, at);
+  const at = WINDOWS ? `\\\\.\\pipe\\hwee-test-${process.pid}-second` : join(DIR, "second.sock"), open = createServer(); await listen(open, at);
   try {
     writeFileSync(join(DIR, "first"), file("dashboard-again", join(DIR, "none.sock"))); writeFileSync(join(DIR, "second"), file("dashboard-again (2)", at));
     assert.deepEqual((await sharedBrowsers(new Set(["dashboard-again"]))).map((b) => b.endpoint), [at]);

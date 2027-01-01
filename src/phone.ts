@@ -1,6 +1,6 @@
-import { userInfo } from "node:os";
 import encode from "qr";
 import { LINK_LASTS, newLink, shownLink } from "./phone-link.ts";
+import { OS } from "./paths.ts";
 import { askTailscale, freePort, opens, type Found } from "./tailscale.ts";
 
 /*
@@ -31,7 +31,7 @@ export async function setUpPhone(port: number, target: string, want: Want, io: I
   const fresh = () => askTailscale(port, { fresh: true, wait: 20_000 });
   /** On Linux only the administrator can change Tailscale. */
   const change = (t: Found, args: string[]) => {
-    const [command, ...all] = t.app === "linux" && userInfo().uid !== 0 ? ["sudo", t.command, ...args] : [t.command, ...args];
+    const [command, ...all] = t.app === "linux" && process.getuid?.() ? ["sudo", t.command, ...args] : [t.command, ...args];
     say(`        ${[command, ...all].join(" ")}`);
     return io.run(command, all);
   };
@@ -58,7 +58,7 @@ export async function setUpPhone(port: number, target: string, want: Want, io: I
       say("        curl -fsSL https://tailscale.com/install.sh | sh");
       await io.run("sh", ["-c", "curl -fsSL https://tailscale.com/install.sh | sh"]);
     } else {
-      say(t.app === "mac" ? "  Get the app here: https://tailscale.com/download/mac" : "  In WSL, use the Tailscale app of Windows. Get it here: https://tailscale.com/download/windows");
+      say(t.app === "mac" ? "  Get the app here: https://tailscale.com/download/mac" : OS === "win32" ? "  Get the app here: https://tailscale.com/download/windows" : "  In WSL, use the Tailscale app of Windows. Get it here: https://tailscale.com/download/windows");
       say("  Install it, open it and log in. Is Tailscale new for you? Then it makes your account.");
       await io.ask("  Press Enter when that is done.", "Enter");
     }

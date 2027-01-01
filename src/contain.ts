@@ -1,8 +1,9 @@
 import { execFile, spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { freemem } from "node:os";
 import { promisify } from "node:util";
-import { LINUX } from "./paths.ts";
+import { LINUX, OS } from "./paths.ts";
 import { DIR, readState } from "./state.ts";
 
 /*
@@ -10,7 +11,7 @@ import { DIR, readState } from "./state.ts";
  * much, its largest process ends. The dashboard and the other sessions are in other groups, so they go on.
  * There is no MemoryHigh (a limit that only slows down): tried on 23 December 2026, a test that needed too much then
  * hung without an end and without a message. With MemoryMax alone it ended in a second.
- * A Mac has no such groups, so there every session runs without a limit.
+ * A Mac and Windows have no such groups, so there every session runs without a limit.
  */
 const run = promisify(execFile);
 // The port and the state folder are in the name: a second copy of this app must never end the sessions of the first one.
@@ -55,7 +56,7 @@ export const endGroup = (name: string, kind: Kind): void => void run("systemctl"
 export const groupLimit = (): number => (ready ? limitNow() : 0);
 export function start(command: string, args: string[], o: { cwd?: string; env: NodeJS.ProcessEnv; stdio: StdioOptions; signal?: AbortSignal; detached?: boolean }): { child: ChildProcess; /** 0 is no limit. */ limitGb: number } {
   const limitGb = groupLimit(), [c, a] = limitGb ? inGroup(command, args, limitGb) : [command, args];
-  return { child: spawn(c, a, o), limitGb };
+  return { child: spawn(c, a, { ...o, windowsHide: true }), limitGb }; // else a black window opens on Windows
 }
 
 export type GroupState = { mb: number; /** How many processes Linux ended here, for any reason: this group was full, all sessions together were, or the computer. */ ended: number; /** How often this group itself was full. */ full: number };
@@ -81,12 +82,14 @@ export function isTight(meminfo: string): boolean {
 }
 /** The same for a Mac, as macOS itself judges it: 4 is critical. When it does not answer, nothing waits. */
 const isMacTight = () => run("sysctl", ["-n", "kern.memorystatus_vm_pressure_level"], { env: { ...process.env, PATH: `${process.env.PATH ?? ""}:/usr/sbin` }, timeout: 5_000 }).then((r) => Number(r.stdout) >= 4, () => false);
+/** Windows is often over 85% full and still works well, so here it is an amount: two sessions have room in 1 GB. */
+const isWindowsTight = () => freemem() < 1_073_741_824;
 let holds = false;
 /** Sessions wait for memory at this moment. */
 export const isWaiting = () => holds;
 /** Waits while the computer has almost no memory. Your own click still opens a session. */
 export async function room(): Promise<void> {
-  const tight = async () => readState("settings.json", { guard: true }).guard !== false && (LINUX ? isTight(readFileSync("/proc/meminfo", "utf8")) : await isMacTight());
+  const tight = async () => readState("settings.json", { guard: true }).guard !== false && (LINUX ? isTight(readFileSync("/proc/meminfo", "utf8")) : OS === "win32" ? isWindowsTight() : await isMacTight());
   if ((holds = await tight())) console.error("Almost no memory is free, so the other sessions wait before they open again.");
   while (holds) { await new Promise((r) => setTimeout(r, 5_000)); holds = await tight(); }
 }

@@ -21,6 +21,7 @@ import { isHigher, publicUpdates, urlOf as releaseUrl } from "./src/release.ts";
 import { claudeBin } from "./src/sessions.ts";
 import { settings } from "./src/settings.ts";
 import { LINK, socketAt } from "./src/socket.ts";
+import { tell } from "./src/windows.ts";
 import { readState, writeState } from "./src/state.ts";
 import { NAME, PAGE, RECORDER, SESSIONS, SLICE, TERMINALS, units } from "./src/units.ts";
 import { speakerFiles } from "./src/speaker.ts";
@@ -341,7 +342,7 @@ async function start(): Promise<void> {
   say(`Open ${urlOf(w)}. Ctrl+C stops it, and with it every session and terminal that is open in Hwee.`);
   let now = serve(newer ? join(VERSIONS, newer, "app") : ROOT, w), stopped = false, swap: Promise<void> | null = null, quit = () => {};
   const asked = new Promise<void>((done) => { quit = done; });
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stopped = true; now.child.kill(signal); quit(); }); // SIGHUP: the window of the terminal was closed
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stopped = true; tell(now.child, signal); quit(); }); // SIGHUP: the window of the terminal was closed
   const isGood = (app: string) => Promise.race([isLive(w, partOf(dirname(app))), now.end.then(() => false)]);
   const change = async (version: string, sessions: boolean): Promise<void> => {
     const old = now, from = versionOf(old.app), job = begin(version, from);
@@ -354,12 +355,12 @@ async function start(): Promise<void> {
       if (!sessions && !(await Promise.race([new Promise<boolean>((done) => { old.child.on("message", (m: { free?: boolean }) => { if (typeof m?.free === "boolean") done(m.free); }); old.child.send({ free: true }); }), new Promise<boolean>((done) => setTimeout(done, 5_000, false))]))) throw new Error(OPENED);
       if (stopped) return;
       mkdirSync(VERSIONS, { recursive: true, mode: 0o700 }); moveIn(pkg, to);
-      job.step("switch"); old.child.kill("SIGTERM"); await old.end;
+      job.step("switch"); tell(old.child); await old.end;
       if (stopped) return;
       now = serve(join(to, "app"), w); listen();
       if (!(await isGood(now.app))) {
         if (stopped) return;
-        say("The new version does not answer. Going back."); now.child.kill("SIGTERM"); const gone = setTimeout(() => now.child.kill("SIGKILL"), 10_000); await now.end; clearTimeout(gone);
+        say("The new version does not answer. Going back."); tell(now.child); const gone = setTimeout(() => now.child.kill("SIGKILL"), 10_000); await now.end; clearTimeout(gone);
         if (stopped) return;
         now = serve(old.app, w); listen();
         return job.fail(`Hwee ${version} did not answer, so ${from} runs again.`, true);

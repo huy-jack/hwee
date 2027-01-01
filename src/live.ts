@@ -13,7 +13,7 @@ import { claudeEnv, FILES_DIR, sessionEnv, type Profile } from "./profile.ts";
 import type { Open } from "./reopen.ts";
 import type { Ask, Names, Option, Session } from "./sessions.ts";
 import { isGood, stopOf, stopOfRetry, type Stop } from "./stop.ts";
-import { killGroup, runShell, type Shell } from "./shell.ts";
+import { runShell, type Shell } from "./shell.ts";
 import { readTodos, RUNS_ON, statusLine, toItems, toolDiff, type Item, type Todo } from "./transcript.ts";
 
 export type Pending = {
@@ -506,7 +506,7 @@ export class LiveSession {
   run(command: string): string { return this.#shell(command); }
   stopShell(id: string): boolean {
     const shell = this.#shells.get(id);
-    if (shell) killGroup(shell.child);
+    shell?.stop();
     return shell !== undefined;
   }
 
@@ -551,7 +551,7 @@ export class LiveSession {
   /** Claude first. A command that you started goes on then, and has a Stop button of its own; without work of Claude, this stops it. */
   async interrupt(): Promise<void> {
     if (this.busy || !this.#shells.size) return void (await this.#query.interrupt());
-    for (const { child } of this.#shells.values()) killGroup(child);
+    for (const s of this.#shells.values()) s.stop();
   }
   isWaiting(uuid: string): boolean { return this.items.some((i) => i.kind === "user" && i.uuid === uuid && i.queued === true); }
   /**
@@ -595,9 +595,9 @@ export class LiveSession {
     return true;
   }
   /** Closes, and waits until its process has ended: until then it can still write. */
-  async end(): Promise<void> {
+  async end(restart = false): Promise<void> {
     const child = this.#process?.child;
-    this.close();
+    this.close(restart);
     if (!child || child.exitCode !== null || child.signalCode !== null) return;
     await new Promise<void>((done) => {
       const force = setTimeout(() => child.kill("SIGKILL"), 8_000);
@@ -644,7 +644,7 @@ export class LiveSession {
     this.#emitStatus();
   }
   /** `restart`: the dashboard stops, and opens this session again. */
-  close(restart = false): void { if (!restart && !this.#ended) this.#note(false); this.#ended = true; this.#wake?.(); this.#query.close(); }
+  close(restart = false): void { if (!restart && !this.#ended) this.#note(false); this.#ended = true; this.#wake?.(); if (restart) for (const s of this.#shells.values()) s.stop(true); this.#query.close(); }
 
   async *#input(): AsyncGenerator<SDKUserMessage> {
     await this.#own; // else the first step could open the browser of another session
@@ -752,7 +752,7 @@ export class LiveSession {
       this.#begun({ ok: false, ...(this.#refused ?? { why: this.#process?.said.trim() || "The new session closed before Claude had answered.", stop: null }) });
       this.#wake?.();
       clearTimeout(this.#heldUntil);
-      for (const { child } of this.#shells.values()) killGroup(child);
+      for (const s of this.#shells.values()) s.stop();
       for (const w of [...this.#waiting.values()]) w.settle({ behavior: "deny", message: "The session was closed." });
       live.delete(this.id);
       this.#emit({ type: "closed" });

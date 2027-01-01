@@ -73,9 +73,9 @@ test("an update whose program is gone has failed, and one that runs is still run
   assert.equal(lastJob(Date.now() + 61_000)!.step, "failed"); // it never came
   saveJob({ ...job, pid: process.pid }); assert.ok(isRunning(lastJob(Date.now() + 30 * 60_000)));
   assert.equal(lastJob(Date.now() + 36 * 60_000)!.step, "failed"); // after a restart of the computer, another program has that number
-  saveJob({ ...job, pid: spawnSync("true").pid }); assert.equal(lastJob()!.step, "failed"); assert.match(lastJob()!.text, /stopped before it ended/);
+  saveJob({ ...job, pid: spawnSync(process.execPath, ["-e", ""]).pid }); assert.equal(lastJob()!.step, "failed"); assert.match(lastJob()!.text, /stopped before it ended/);
   saveJob({ ...job, step: "done" as never }); assert.equal(isRunning(lastJob()), false);
-  saveJob({ ...job, step: "command" as never, pid: spawnSync("true").pid }); assert.equal(lastJob()!.step, "done"); assert.ok(lastJob()!.text.endsWith(urlOf("1.3.0"))); // it was live already
+  saveJob({ ...job, step: "command" as never, pid: spawnSync(process.execPath, ["-e", ""]).pid }); assert.equal(lastJob()!.step, "done"); assert.ok(lastJob()!.text.endsWith(urlOf("1.3.0"))); // it was live already
 });
 
 test("a version that did not answer stays bad when the next try stops for another reason", () => {

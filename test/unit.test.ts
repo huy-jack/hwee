@@ -597,7 +597,7 @@ test("a program is closed only when it is still the one that has the session ope
   assert.deepEqual([isHolder(note, { ...stat, start: "6666" }, "x"), isHolder(note, stat, "y"), isHolder({ ...note, kind: "bg" }, stat, "x"), isHolder(null, stat, "x"), isHolder(note, null, "x"), isHolder({}, stat, "x")], [false, false, false, false, false, false], "a reused number, another session, a background session, nothing known");
   const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"]);
   try {
-    await assert.rejects(endHolder("private", child.pid!, "x"), /has changed. Nothing was closed/);
+    await assert.rejects(endHolder("private", child.pid!, "x"), WINDOWS ? /without force/ : /has changed. Nothing was closed/);
     assert.equal(await isOver(child.pid!), false, "a process that Claude Code did not write down goes on");
     assert.equal(await isOver(child.pid!, "1"), true, "the same number with another start is another process");
   } finally { child.kill(); }

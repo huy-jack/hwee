@@ -64,7 +64,7 @@ function Terminals({ id, text }: { id: string; text?: string }) {
     addEventListener("message", hear);
     return () => removeEventListener("message", hear);
   });
-  const close = (t: TerminalInfo) => { const end = () => attempt(null, async () => { await call("/api/terminals/close", { id: t.id }); gone(t.id); }); if (t.busy) confirmDialog("Close this terminal?", `"${t.name}" still runs in it. It ends.`, "Close terminal", end); else void end(); };
+  const close = (t: TerminalInfo) => { const end = () => attempt(null, async () => { await call("/api/terminals/close", { id: t.id }); gone(t.id); }); if (t.busy || t.unsure) confirmDialog("Close this terminal?", t.busy ? `"${t.name}" still runs in it. It ends.` : "What still runs in it ends too.", "Close terminal", end); else void end(); };
   const tab = (t: TerminalInfo) => <span key={t.id} className="termtab" data-on={t.id === shown || undefined}><button type="button" role="tab" aria-selected={t.id === shown} title={shortPath(t.cwd)} onClick={() => { show(t.id); }}>{t.name}{t.busy && <i role="img" aria-label="A program runs" />}</button><button type="button" aria-label={`Close ${t.name}`} onClick={() => close(t)}><Icon name="close" /></button></span>;
   return <div className="term">
     <div className="termtabs"><div role="tablist" aria-label="Terminals of this session">{own.map(tab)}</div><button className="ico" type="button" aria-label="New terminal" title="New terminal" onClick={(e) => void attempt(e.currentTarget, () => open())}><Icon name="plus" /></button>

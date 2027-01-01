@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { basename } from "./src/path.ts";
+import { basename, WINDOWS } from "./src/path.ts";
 import { chosenAfter } from "./src/chosen.ts";
 import { endHolder } from "./src/holder.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
@@ -17,7 +16,8 @@ import { sessionPart } from "./src/part.ts";
 import { FILES_DIR, gitTop, nameOf, type Profile, wrongFolder } from "./src/profile.ts";
 import { reopenAll, saveOpen, waits } from "./src/reopen.ts";
 import { claude, listRunning, savedNames, type Session } from "./src/sessions.ts";
-import { holdSocket, LINK, SOCKET } from "./src/socket.ts";
+import { dropSocket, holdSocket, LINK, SOCKET } from "./src/socket.ts";
+import { whenTold } from "./src/windows.ts";
 import { readState } from "./src/state.ts";
 import { stopIn } from "./src/stop.ts";
 import { findTranscript, parseLines, readFrom, readTail, readTodos, toItems } from "./src/transcript.ts";
@@ -378,16 +378,18 @@ export function begin(): void {
   setInterval(() => { for (const s of live.values()) s.tellEnded(); }, 3_000);
   void reopenAll((o) => resumeHere(o.profile, o.id, o.mode, { model: o.model === "default" ? undefined : o.model, effort: o.effort || undefined, halted: o.busy || o.unsent.length ? { unsent: o.unsent } : null }), readState("settings.json", { reopen: true }).reopen !== false, settleMoves).catch(console.error);
 }
-export function stop(): void {
+export async function stop(): Promise<void> {
   leaveMoves();
   saveOpen(true);
-  for (const s of live.values()) s.close(true);
-  rmSync(SOCKET, { force: true });
+  // Windows ends Claude Code at once when Hwee ends. So it gets the time to save the conversation first.
+  const ends = [...live.values()].map((s) => (WINDOWS ? s.end(true) : s.close(true)));
+  if (WINDOWS) await Promise.race([Promise.all(ends), new Promise((r) => setTimeout(r, 4_000))]);
+  dropSocket(SOCKET);
 }
 
 if (import.meta.main) {
   await listen();
   begin();
   console.log(`Session service ${PART} on ${SOCKET}`);
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stop(); process.exit(0); });
+  whenTold(() => void stop().finally(() => process.exit(0)));
 }

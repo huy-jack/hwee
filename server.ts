@@ -55,6 +55,7 @@ import { BUILD, terminalPart } from "./src/part.ts";
 import { readOutput, readResults, readShot } from "./src/results.ts";
 import { DIR } from "./src/state.ts";
 import { readPage, rulesOf, sendFile } from "./src/static.ts";
+import { whenTold } from "./src/windows.ts";
 import { addComment, chooseTicket, connectTickets, forgetTickets, linksOf, listTickets, lookAgain, lookTicket, setStatus } from "./src/tickets.ts";
 import { findTranscript } from "./src/transcript.ts";
 import { tokenUse } from "./src/tokens.ts";
@@ -770,9 +771,9 @@ beginAwake(settings().awake);
 const lookEnds = () => void askTailscale(PORT).then((t) => (t.address ? tellEnds(t.ends) : undefined)).catch((e: Error) => console.error(`Tailscale: ${e.message}`));
 lookEnds(); setInterval(lookEnds, 3_600_000);
 setInterval(() => { if (settings().idleHours) closeUnused(settings().idleHours).catch((e: Error) => console.error(`Unused sessions: ${e.message}`)); }, Number(process.env.DASHBOARD_IDLE_POLL_MS ?? 60_000));
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
+whenTold(() => {
   endHelpers(); stopAwake();
-  if (host) { host.stop(); shells?.stop(); process.exit(0); }
+  if (host) { shells?.stop(); return void host.stop().finally(() => process.exit(0)); }
   // What was asked already still gets its answer. An open page connects again by itself.
   server.close(() => process.exit(0));
   for (const page of pages) page.destroy();

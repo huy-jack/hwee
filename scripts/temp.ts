@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import { join, slash, tmpdir, WINDOWS } from "../src/path.ts";
 
@@ -8,6 +9,12 @@ export const realpathSync = (path: string): string => slash(fs.realpathSync.nati
 export const linkFolder = (to: string, at: string): void => fs.symlinkSync(to, at, "junction");
 /** Before a made-up full path: on Windows a path without a disk is not full. */
 export const DISK = WINDOWS ? "C:" : "";
+/** Nothing can be written to this folder now, as with a full disk. Gives what opens it again. */
+export function fill(dir: string): () => void {
+  if (!WINDOWS) { fs.chmodSync(dir, 0o500); return () => fs.chmodSync(dir, 0o700); }
+  execFileSync("icacls", [dir, "/deny", "*S-1-1-0:(OI)(CI)(WD,AD,DC)"], { stdio: "ignore" }); // "everybody", in each language
+  return () => void execFileSync("icacls", [dir, "/remove:d", "*S-1-1-0"], { stdio: "ignore" });
+}
 /** The home folder of this process, and of what it starts. Windows has its own name for it. Before the first import that reads it. */
 export const setHome = (dir: string): string => { process.env.HOME = process.env.USERPROFILE = dir; return dir; };
 

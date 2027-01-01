@@ -16,13 +16,14 @@ type Paths = Pick<typeof posix, "basename" | "dirname" | "extname" | "isAbsolute
   /** It starts at your home folder, or at the top of a disk. */ isRooted(path: string): boolean;
   /** "C:/a.md" looks like a web address, whose first part is a word with ":". */ hasDrive(path: string): boolean;
   /** A text or a command in which each path has "/". As long as before, so a place in it stays the same. Only to look for names: a "\\" can also be something else. "\\ " is a space in a shell, and stays. */ inText(text: string): string;
+  /** As the rules of Claude Code write a full path: "/c/Users/you". */ ruled(path: string): string;
   /** The start of a full path, for a pattern. */ ROOT: string;
   /** For a comparison only: Windows takes "Dev" and "dev" for one folder. */ same(path: string): string;
 };
 export function pathsFor(os: string): Paths {
   if (os !== "win32") {
     const { basename, dirname, extname, isAbsolute, join, relative, resolve, delimiter } = posix;
-    return { basename, dirname, extname, isAbsolute, join, relative, resolve, delimiter, slash: (p) => p, isNetwork: () => false, isOdd: () => false, same: (p) => p, isRooted: (p) => /^~?\//.test(p), hasDrive: () => false, inText: (t) => t, ROOT: "~?" };
+    return { basename, dirname, extname, isAbsolute, join, relative, resolve, delimiter, slash: (p) => p, isNetwork: () => false, isOdd: () => false, same: (p) => p, isRooted: (p) => /^~?\//.test(p), hasDrive: () => false, inText: (t) => t, ruled: (p) => p, ROOT: "~?" };
   }
   const slash = (path: string) => path.replaceAll("\\", "/")
     .replace(/^\/\/[?.]\/UNC\//i, "//").replace(/^\/\/[?.]\/(?=[a-z]:)/i, "") // the long form, \\?\C:\Users
@@ -37,13 +38,14 @@ export function pathsFor(os: string): Paths {
     delimiter: win32.delimiter, slash, isNetwork: (path) => slash(path).startsWith("//"),
     isOdd: (path) => { const p = slash(path).replace(/^[A-Z]:/, ""); return p.includes(":") || p.split("/").some((part) => /[. ]$/.test(part) && part !== "." && part !== ".."); },
     same: (path) => slash(path).toLowerCase(), isRooted: (path) => /^(?:~|[a-z]:)?[\\/]/i.test(path), hasDrive: (path) => /^[a-z]:[\\/]/i.test(path), ROOT: "(?:~|[A-Za-z]:)?",
+    ruled: (path) => slash(path).replace(/^([A-Z]):/, (_, drive: string) => `/${drive.toLowerCase()}`),
     inText: (text) => !text.includes("\\") ? text : text.replace(/(?<![\p{L}\p{N}_])[a-z]:\\[^\n"'`<>|*?]*/giu, (p) => p.replace(/\\(?! )/g, "/")).replace(/(?<![\p{L}\p{N}_\\/@.+-])(?:~|[\p{L}\p{N}_@.+-]+)(?:\\[^\\/\s"'`<>|*?:]+)+/gu, (p) => p.replaceAll("\\", "/")),
   };
 }
 export const WINDOWS = process.platform === "win32";
 // Windows looks for a program first in the folder where it starts. So a "git.exe" in a project of somebody else would run as soon as Hwee asks Git about it. With this only PATH counts, here and in all that Hwee starts.
 if (WINDOWS) process.env.NoDefaultCurrentDirectoryInExePath = "1";
-export const { basename, dirname, extname, isAbsolute, join, relative, resolve, delimiter, slash, isNetwork, isOdd, same, isRooted, hasDrive, inText, ROOT } = pathsFor(process.platform);
+export const { basename, dirname, extname, isAbsolute, join, relative, resolve, delimiter, slash, isNetwork, isOdd, same, isRooted, hasDrive, inText, ruled, ROOT } = pathsFor(process.platform);
 
 export const homedir = (): string => slash(homeOf());
 export const tmpdir = (): string => slash(tempOf());

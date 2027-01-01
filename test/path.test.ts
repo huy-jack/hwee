@@ -28,6 +28,7 @@ test("Windows: one form for every way to write a path", () => {
   assert.deepEqual([win.join("C:\\a", "..\\b", "c.ts"), win.dirname("C:\\a\\b.ts"), win.dirname("C:\\a"), win.basename("C:\\a\\b.ts"), win.resolve("C:\\a", "b\\c"), win.resolve("C:\\a", "D:\\b"), win.relative("C:\\a", "C:\\a\\b\\c")], ["C:/b/c.ts", "C:/a", "C:/", "b.ts", "C:/a/b/c", "D:/b", "b/c"]);
   for (const [path, is] of [["C:\\a", true], ["c:/a", true], ["/c/a", true], ["\\\\box\\a", true], ["/dev", false], ["a\\b", false], ["C:a", false], ["~\\a", false]] as const) assert.equal(win.isAbsolute(path), is, path);
   assert.equal(win.same("C:\\Dev\\Shop"), win.same("c:/dev/shop"));
+  assert.deepEqual([win.ruled("C:\\Users\\you\\a.ts"), nix.ruled("/home/you/a.ts")], ["/c/Users/you/a.ts", "/home/you/a.ts"]);
 });
 
 test("Windows: a path on another computer, and another spelling of the same file, are known", () => {

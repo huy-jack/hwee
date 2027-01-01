@@ -99,7 +99,7 @@ export function claudeEnv(id: Profile, base: NodeJS.ProcessEnv = process.env): R
   const env: Record<string, string> = {}, p = findProfile(id);
   dirOf(id); // refuses a profile that is gone: without its folder, the normal login would be used
   for (const [key, value] of Object.entries(base)) {
-    if (value !== undefined && (!/^(CLAUDE|ANTHROPIC)/.test(key) || (p!.keys && KEYS.test(key)))) env[key] = value;
+    if (value !== undefined && (!/^(CLAUDE|ANTHROPIC)/.test(key) || key === "CLAUDE_CODE_GIT_BASH_PATH" || (p!.keys && KEYS.test(key)))) env[key] = value;
   }
   if (p!.dir) env.CLAUDE_CONFIG_DIR = p!.dir;
   return env;

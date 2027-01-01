@@ -85,7 +85,8 @@ export function leadsAway(to: string, here: string): boolean {
   try { return new URL(to, here).origin !== new URL(here).origin || /^[a-z][\w+.-]*:\/\//i.test(to); } catch { return false; }
 }
 /** What makes a name a part of a longer one. A dot behind it is the end of a sentence, unless an ending follows. */
-const BEFORE = /[\p{L}\p{M}\p{N}_/.~-]$/u, AFTER = /^(?:[\p{L}\p{M}\p{N}_/-]|\.[\p{L}\p{N}_])/u;
+// Not one set for all of them: at the end of a text, the engine of Node.js 26 and Chrome 146 misses a letter with a number over 65,535 there.
+const BEFORE = /(?:[\p{M}_/.~-]|\p{L}|\p{N})$/u, AFTER = /^(?:[\p{L}\p{M}\p{N}_/-]|\.[\p{L}\p{N}_])/u;
 type Wanted<T> = { words: string; of: T };
 /** Where these words stand in a text, in its order. The longest go first, and no letter belongs to two of them. `may`: if this place counts. */
 export function placesOf<T>(text: string, all: Wanted<T>[], may: (of: T, from: number, to: number) => boolean = () => true): { from: number; to: number; of: T }[] {
