@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import type { FromModel, ToModel } from "./model.ts";
+import { sherpa } from "./sherpa.ts";
 import { tiny } from "./tiny.ts";
 import { RATE, voiceFiles, type Voice } from "./voices.ts";
 
@@ -12,7 +12,7 @@ import { RATE, voiceFiles, type Voice } from "./voices.ts";
 try { writeFileSync("/proc/self/oom_score_adj", "600"); } catch { /* not on Linux */ }
 
 function parakeet([encoder, decoder, joiner, tokens]: string[]): (sound: Int16Array) => string {
-  const { OfflineRecognizer } = createRequire(import.meta.url)("sherpa-onnx-node");
+  const { OfflineRecognizer } = sherpa();
   // More than 4 threads made it slower on the 12 cores here (measured with 8).
   const model = new OfflineRecognizer({ featConfig: { sampleRate: RATE, featureDim: 80 }, modelConfig: { transducer: { encoder, decoder, joiner }, tokens, modelType: "nemo_transducer", numThreads: 4, provider: "cpu", debug: 0 } });
   return (sound) => {

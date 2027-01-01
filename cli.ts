@@ -11,7 +11,8 @@ import { psNow } from "./src/holder.ts";
 import { BUILD, withNode } from "./src/part.ts";
 import { funnelOf } from "./src/gate.ts";
 import { gb, measureHere } from "./src/health.ts";
-import { DIR, HOME, LINUX, OS, RUN } from "./src/paths.ts";
+import { DIR, EXT, HOME, LINUX, OS, RUN } from "./src/paths.ts";
+import { noSherpa, SHERPA_ARGS } from "./src/sherpa.ts";
 import { clearWork, foundRelease, HOMEDIR, isAlive, lastJob, prepare, renewCommand, runNew, saveJob, STOPS_SESSIONS, UPDATE_UNIT, usedBy, wasBad, WENT_BACK, type Job, type Live } from "./src/job.ts";
 import { FILE, foundDirs, NORMAL_DIR, profileIds, profiles } from "./src/profile.ts";
 import { setUpPhone } from "./src/phone.ts";
@@ -169,7 +170,7 @@ async function doctor(share = false): Promise<boolean> {
   check(works("gh", ["auth", "status"]), "gh, logged in", "gh is logged in to GitHub", "gh is missing or not logged in, so the pull requests of GitHub do not show", false);
   if (LINUX) check(works("python3", ["--version"]), "python3", "python3 is there", "python3 is missing, so memory and disk do not show", false);
   // In a process of its own: a native library that does not fit can end the whole process.
-  check(spawnSync(process.execPath, ["-e", 'require("sherpa-onnx-node")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "Speech library", "The speech library loads", "The speech library does not load on this computer, so the microphone button does not work", false);
+  check(spawnSync(process.execPath, [...SHERPA_ARGS, "--input-type=module", "-e", `(await import(${JSON.stringify(new URL(`./src/sherpa${EXT}`, import.meta.url).href)})).sherpa()`], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "Speech library", "The speech library loads", noSherpa() || "The speech library does not load on this computer, so the microphone button does not work", false);
   check(spawnSync(process.execPath, ["-e", 'require("@lydell/node-pty")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "Terminal library", "Terminals can open", "The library for terminals does not load on this computer, so the Terminal button does not work", false);
   const voices = VOICE_KEYS.filter(voiceFiles);
   check(voices.includes(settings().voice), "Speech models", `Speech models: ${voices.join(", ")}`, `The speech model "${settings().voice}" is not here. For the microphone button, run: hwee voice`, false);

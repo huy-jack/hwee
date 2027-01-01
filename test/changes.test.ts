@@ -50,7 +50,7 @@ test("a normal file keeps its count, its stamp and your mark", async (t) => {
 });
 
 test("when a folder above a file is a link now, the file is gone, as Git says", async (t) => {
-  const p = place(t), log = [{ from: 0, to: 4_000_000_000, said: "the first one" }]; for (const name of ["app.txt", "app.pem"]) writeFileSync(join(p.away, name), KEY); p.link(p.away, "conf");
+  const p = place(t), log = [{ from: 1_000_000_000 /* Git reads a small number as a day of this month */, to: 4_000_000_000, said: "the first one" }]; for (const name of ["app.txt", "app.pem"]) writeFileSync(join(p.away, name), KEY); p.link(p.away, "conf");
   const { f, of } = await p.read(log);
   assert.deepEqual([of("conf/app.txt"), of("conf/app.pem"), of("conf")], [["deleted", 0, "gone"], ["deleted", 0, "gone"], ["untracked", 1, sha(p.away)]]);
   assert.deepEqual(f.mine.filter((c) => c.path === "conf/app.txt").map((c) => [c.kind, c.stamp]), [["added", "gone"]], "a list of commits does not look at the disk, but the stamp does");

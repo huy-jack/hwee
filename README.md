@@ -125,6 +125,7 @@ Hwee runs in Windows itself, without WSL. Use it when your projects are on a Win
 - It works like on a Mac: Ctrl+C stops Hwee with every session that is open in it, and they open again at the next start. It does not start with the computer, and a session has no memory limit. Memory and disk are on the page.
 - Install [Git for Windows](https://git-scm.com/download/win). Then the **Run** button uses its Bash, as Claude Code does. Without it, commands run in PowerShell.
 - PowerShell says that running scripts is disabled? Write `hwee.cmd` in the place of `hwee`, and `npm.cmd` in the place of `npm`.
+- To talk and to hear summaries, use Node.js 26 or newer. Windows 11 has an older copy of a library that speech needs, and Node.js 24 takes that one.
 - A terminal on the page is PowerShell. Its tab does not show which program runs in it.
 - A session that is open in another terminal cannot be closed from the page. Close it there first.
 - Your settings are in `.config\hwee` in your user folder.
