@@ -96,7 +96,7 @@ let last: { port: number; at: number; look: Promise<Found> } | null = null;
 /** A page that waits asks every few seconds, and the app of Windows needs almost a second for an answer. So several questions share one. */
 export function askTailscale(port: number, { fresh = false, wait = 5_000 } = {}): Promise<Found> {
   if (fresh || !last || last.port !== port || Date.now() - last.at > 2_000) {
-    const now = last = { port, at: Infinity, look: read(port, wait) }; // while it runs, everybody waits for the same answer
+    const now = last = { port, at: Date.now() + 4 * wait, look: read(port, wait) }; // while it runs, everybody waits for the same answer, but not for ever
     const done = () => { now.at = Date.now(); }; now.look.then(done, done);
   }
   return last.look;

@@ -1,6 +1,6 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import fsp from "node:fs/promises";
@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { posix } from "node:path";
 import { mock, test } from "node:test";
 import { mkdtempSync } from "../scripts/temp.ts";
-import { homedir, join, pathsFor, realpath, realpathSync, replaceSync, tmpdir, WINDOWS } from "../src/path.ts";
+import { homedir, join, pathsFor, realpath, realpathSync, replaceSync, slash, tmpdir, WINDOWS } from "../src/path.ts";
 
 /* The rules for Windows are the same on every computer that runs these tests. What needs a real Windows says so. */
 const win = pathsFor("win32"), nix = pathsFor("linux");
@@ -83,6 +83,14 @@ test("a real Windows: a file with keys is closed under each of its spellings", {
   }
   for (const way of ["a\\.env", "a\\.env.", "a\\.env::$DATA", "a\\x.pem"]) assert.ok(isSecret(way), way);
   for (const fine of ["a\\b.ts", "a\\.env.example"]) assert.ok(!isSecret(fine) && !canHoldKeys(join(home, fine)), fine);
+});
+
+test("a real Windows: a file with keys is closed behind a link to its folder, and under its short name", { skip: !WINDOWS }, async () => {
+  const { canHoldKeys, closed } = await import("../src/secrets.ts"), dir = realpathSync(mkdtempSync(join(tmpdir(), "keys-"))), ssh = join(dir, ".ssh"), key = join(ssh, "my-own-login"); mkdirSync(ssh); writeFileSync(key, "x");
+  symlinkSync(ssh, join(dir, "notes"), "junction"); const ways = [join(dir, "notes", "my-own-login")];
+  // A disk can be set to give no short names. Then there is no such way in.
+  const short = slash(spawnSync("cmd.exe", ["/d", "/c", `for %I in ("${key.replaceAll("/", "\\")}") do @echo %~sI`], { encoding: "utf8", windowsVerbatimArguments: true }).stdout.trim()); if (short.includes("~")) ways.push(short);
+  for (const way of ways) { assert.ok(!canHoldKeys(way), `${way}: the name alone does not say it`); assert.ok(closed(way, await realpath(way)), way); }
 });
 
 test("a real Windows: a program in a project folder never runs in the place of the one in PATH", { skip: !WINDOWS }, () => {

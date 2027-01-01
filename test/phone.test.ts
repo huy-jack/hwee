@@ -4,7 +4,7 @@ import { PNG } from "pngjs";
 import decodeQR from "qr/decode.js";
 import { readFileSync, renameSync } from "node:fs";
 import { join, WINDOWS } from "../src/path.ts";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { fakeTailscale, serving, status } from "../scripts/fake-tailscale.ts";
 import type { Serve } from "../src/gate.ts";
 import type { Io, Want } from "../src/phone.ts";
@@ -48,6 +48,16 @@ test("the program is asked only to read, and several questions share one answer"
   const [a, b] = await Promise.all([askTailscale(5197, { fresh: true }), askTailscale(5197)]); assert.equal(a, b); assert.equal(await funnelNow(5197), "web");
   assert.deepEqual(fake.asked().slice(before), ["status --json", "serve status --json"]);
   fake.put(null); assert.equal((await askTailscale(5197, { fresh: true })).state, "silent"); assert.equal(await funnelNow(5197), null, "not known is not off");
+});
+
+test("an answer that failed, or that never comes, is not kept", async () => {
+  let ahead = 0; const real = Date.now, clock = mock.method(Date, "now", () => real() + ahead);
+  try {
+    fake.put(null); assert.equal((await askTailscale(5197, { fresh: true })).state, "silent");
+    fake.put(status()); ahead += 2_100; assert.equal((await askTailscale(5197)).state, "on");
+    const first = askTailscale(5197, { fresh: true }); ahead += 15_000; assert.equal(askTailscale(5197), first, "it still runs"); ahead += 8_000;
+    const next = askTailscale(5197); assert.notEqual(next, first); await Promise.all([first, next]);
+  } finally { clock.mock.restore(); }
 });
 
 test("only a whole answer is sure: the program answered, and its settings were read", async () => {
