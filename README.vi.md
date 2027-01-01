@@ -29,12 +29,12 @@ Hwee chạy ngay trên máy của bạn và dùng tài khoản Claude bạn đan
 
 ## 1. Cài đặt
 
-Bạn cần máy Mac, Linux hoặc Windows có WSL 2, và hai thứ sau:
+Bạn cần máy Mac, Linux hoặc Windows, và hai thứ sau:
 
 - [Node.js](https://nodejs.org) phiên bản 24 trở lên. Xem phiên bản đang có bằng lệnh `node --version`.
 - [Claude Code](https://claude.com/claude-code), đã đăng nhập bằng lệnh `claude auth login`.
 
-Mở terminal và chạy hai lệnh này. Trên Windows, hãy chạy trong cửa sổ WSL.
+Mở terminal và chạy hai lệnh này. Trên Windows, hãy dùng PowerShell. Nếu dự án của bạn nằm trong WSL, hãy chạy trong cửa sổ WSL.
 
 ```sh
 npm install -g https://github.com/huy-jack/hwee/releases/download/v1.41.0/hwee-1.41.0.tgz
@@ -46,6 +46,7 @@ hwee init
 | Máy của bạn | Làm gì tiếp |
 |---|---|
 | Mac | Chạy `hwee start` và để cửa sổ terminal đó mở. Đóng cửa sổ thì Hwee dừng |
+| Windows (bản thử nghiệm) | Giống Mac: chạy `hwee start` và để cửa sổ đó mở. Nên cài thêm [Git for Windows](https://git-scm.com/download/win) |
 | Linux, WSL 2 | Không cần làm gì thêm. Hwee tự chạy cùng máy. Với WSL, hãy để một cửa sổ WSL mở |
 
 Cuối cùng, mở http://127.0.0.1:5197 trong trình duyệt và đăng nhập bằng mật khẩu vừa đặt.
@@ -154,7 +155,8 @@ hwee doctor
 | Bạn thấy | Cách xử lý |
 |---|---|
 | npm báo `EACCES`, hoặc Node.js quá cũ | Cài Node.js bằng [nvm](https://github.com/nvm-sh/nvm#installing-and-updating), mở terminal mới, chạy `nvm install 24`, rồi cài lại Hwee. Đừng dùng `sudo` |
-| Không mở được trang trên Mac | Chạy lại `hwee start` và để cửa sổ terminal mở |
+| PowerShell báo không được chạy script | Gõ `hwee.cmd` thay cho `hwee`, và `npm.cmd` thay cho `npm` |
+| Không mở được trang trên Mac hoặc Windows | Chạy lại `hwee start` và để cửa sổ terminal mở |
 | Không mở được trang trên Linux hoặc WSL 2 | Chạy `hwee status` để xem Hwee có đang chạy không |
 | Quên mật khẩu | Chạy `hwee password` để đặt mật khẩu mới |
 | Nhập sai mật khẩu 5 lần | Chờ 15 phút rồi thử lại |

@@ -1,8 +1,8 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, program } from "../scripts/temp.ts";
+import { join, tmpdir } from "../src/path.ts";
 import { after, test } from "node:test";
 import { helpersOf, isMacOnBattery, isOnBattery, Keeper, type Awake, type Helper } from "../src/awake.ts";
 
@@ -12,8 +12,8 @@ after(() => { for (const k of keepers) k.stop(); rmSync(dir, { recursive: true, 
 let n = 0;
 /** A helper that writes its process id, so a test can see if it still runs. */
 function helper(body: string, tells = true): Helper & { pid: () => number } {
-  const file = join(dir, `helper-${++n}`); writeFileSync(file, `#!/bin/sh\necho $$ > ${file}.pid\n${body}\n`); chmodSync(file, 0o755);
-  return { command: file, args: [], tells, pid: () => Number(readFileSync(`${file}.pid`, "utf8")) };
+  const file = join(dir, `helper-${++n}`); program(file, `#!/bin/sh\necho "\${PROGRAM_ID:-$$}" > "${file}.pid"\n${body}\n`);
+  return { command: file, args: ["awake"], tells, pid: () => Number(readFileSync(`${file}.pid`, "utf8")) };
 }
 const HOLDS = "echo held; exec cat";
 const make = (helpers: Helper[], o: { system?: Awake["system"]; battery?: () => Promise<boolean>; patience?: number } = {}) => { const k = new Keeper({ system: o.system ?? "linux", helpers, battery: o.battery ?? (async () => false), patience: o.patience }); keepers.push(k); return k; };

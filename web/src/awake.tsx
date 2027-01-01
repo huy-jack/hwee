@@ -17,7 +17,7 @@ export function awakeOf({ settings, awake }: Pick<State, "settings" | "awake">):
   }
 }
 export function KeepAwake() {
-  const on = useApp((s) => s.settings.awake), awake = useApp((s) => s.awake), system = awake?.system, now = awakeOf({ settings: useApp((s) => s.settings), awake });
+  const on = useApp((s) => s.settings.awake), awake = useApp((s) => s.awake), native = useApp((s) => s.windows !== ""), system = awake?.system, now = awakeOf({ settings: useApp((s) => s.settings), awake });
   return <>
     <div className="choices set"><Choice sign="awake" label="Keep the computer awake" note="The one that runs Hwee. Claude then goes on working, and your phone can open Hwee while you are away." name="Keep the computer awake" on={on} fn={() => void saveSetting("awake", !on)} /></div>
     <div className={`awake ${now.sign === "yes" ? "on" : now.level}`} role="status"><Icon name={now.sign} /><p><b>{now.title}</b><small>{now.text}</small></p></div>
@@ -26,8 +26,8 @@ export function KeepAwake() {
       <li>Turn it on before you leave. Hwee cannot wake a computer that sleeps already.</li>
       <li>{system === "linux" && awake?.state === "on" && !awake.partly ? "Closing the lid can still put the computer to sleep. If you choose Suspend, Linux can refuse it while the switch is on." : "Closing the lid, or choosing Sleep, still puts the computer to sleep."}</li>
       <li>It works while the computer is plugged in. The screen can still turn off.</li>
-      {system === "windows" && <li>Keep one WSL window open. Without one, WSL ends after some time, and Hwee with it.</li>}
-      {system === "mac" && <li>Keep the terminal window with hwee start open.</li>}
+      {system === "windows" && !native && <li>Keep one WSL window open. Without one, WSL ends after some time, and Hwee with it.</li>}
+      {(system === "mac" || native) && <li>Keep the terminal window with hwee start open.</li>}
     </ul>
   </>;
 }

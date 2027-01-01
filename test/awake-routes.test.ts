@@ -1,12 +1,13 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { mkdtempSync, program } from "../scripts/temp.ts";
 import { hashPassword } from "../src/login.ts";
+import { join, tmpdir, WINDOWS } from "../src/path.ts";
+import { tell } from "../src/windows.ts";
 
 /* Keep awake, through the real page service, with a shell program in the place of the helper. */
 const PASSWORD = "test-only-1", dir = mkdtempSync(join(tmpdir(), "hwee-awake-")), helper = join(dir, "helper"), pidFile = join(dir, "pid");
@@ -15,15 +16,15 @@ const api = async (path: string, body?: object, login = cookie) => { const r = a
 const lives = () => { try { process.kill(Number(readFileSync(pidFile, "utf8")), 0); return true; } catch { return false; } };
 const until = async (ok: () => boolean | Promise<boolean>) => { for (let i = 0; i < 200; i++) { if (await ok()) return true; await new Promise((r) => setTimeout(r, 25)); } return false; };
 const begin = () => new Promise<void>((done, fail) => {
-  server = spawn(process.execPath, [join(import.meta.dirname, "../server.ts")], { env: { ...process.env, HOME: dir, DASHBOARD_STATE_DIR: dir, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_AWAKE: helper }, stdio: ["ignore", "pipe", "inherit"] });
+  server = spawn(process.execPath, [join(import.meta.dirname, "../server.ts")], { env: { ...process.env, HOME: dir, USERPROFILE: dir, DASHBOARD_STATE_DIR: dir, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_AWAKE: helper }, stdio: ["ignore", "pipe", "inherit", ...(WINDOWS ? ["ipc" as const] : [])] });
   server.stdout!.on("data", (d) => { if (String(d).includes("Hwee on")) done(); }); server.once("exit", (code) => fail(new Error(`The server ended: ${code}`)));
 });
-const end = (signal: NodeJS.Signals) => new Promise<void>((done) => { server.removeAllListeners("exit"); server.once("exit", () => done()); server.kill(signal); });
+const end = (signal: NodeJS.Signals) => new Promise<void>((done) => { server.removeAllListeners("exit"); server.once("exit", () => done()); if (signal === "SIGTERM") tell(server); else server.kill(signal); });
 const state = async () => (await api("/api/sessions?profile=acme")).data.awake.state;
 
 before(async () => {
   port = await new Promise<number>((done) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address() as AddressInfo; s.close(() => done(port)); }); });
-  writeFileSync(helper, `#!/bin/sh\necho $$ > ${pidFile}\necho held\nexec cat\n`); chmodSync(helper, 0o755);
+  program(helper, `#!/bin/sh\necho "\${PROGRAM_ID:-$$}" > "${pidFile}"\necho held\nexec cat\n`);
   writeFileSync(join(dir, "password"), hashPassword(PASSWORD)); writeFileSync(join(dir, "settings.json"), JSON.stringify({ updates: "off" }));
   writeFileSync(join(dir, "tickets-off.json"), JSON.stringify({ acme: ["Linear", "Jira", "Bitbucket"] })); // so this server starts no Claude Code
   writeFileSync(join(dir, "profiles.json"), JSON.stringify({ profiles: [{ id: "acme", name: "Acme", dir: "~/.claude-acme", colour: "pink" }] }));

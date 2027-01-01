@@ -6,7 +6,8 @@ import { delimiter, dirname, isAbsolute, isNetwork, join, slash, WINDOWS } from 
 /* What Windows does in its own way: shells, and how a program ends with all that it started. */
 const SYSTEM = join(process.env.SystemRoot ?? "C:/Windows", "System32");
 /** Each by its full path: a program with the same name somewhere in PATH must not take its place. */
-const KILL = join(SYSTEM, "taskkill.exe"), POWERSHELL = join(SYSTEM, "WindowsPowerShell/v1.0/powershell.exe");
+const KILL = join(SYSTEM, "taskkill.exe");
+export const POWERSHELL = join(SYSTEM, "WindowsPowerShell/v1.0/powershell.exe");
 
 /** Where PATH says that programs are. Not a folder on another computer, and not one that depends on where Hwee runs. */
 export const placesOf = (env: NodeJS.ProcessEnv = process.env): string[] => (env.PATH ?? env.Path ?? "").split(delimiter).filter((d) => isAbsolute(d) && !isNetwork(d)).map(slash);

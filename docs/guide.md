@@ -105,7 +105,8 @@ hwee doctor
 | What you see | What to do |
 |---|---|
 | npm says `EACCES`, or Node.js is too old | Install Node.js with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating), open a new terminal, run `nvm install 24`, and install Hwee again. Do not use `sudo` |
-| The page does not open on a Mac | Run `hwee start` again, and keep that terminal window open |
+| PowerShell says that running scripts is disabled | Write `hwee.cmd` in the place of `hwee` |
+| The page does not open on a Mac or on Windows | Run `hwee start` again, and keep that terminal window open |
 | The page does not open on Linux or WSL 2 | Run `hwee status` to see if Hwee runs |
 | You forgot the password | Run `hwee password` to set a new one |
 | 5 wrong passwords | Wait 15 minutes, then try again |
