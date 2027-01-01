@@ -6,6 +6,7 @@ import { Icon } from "./icons.tsx";
 import { Code } from "./invite.tsx";
 import { ago, plural, store } from "./lib.ts";
 import { comeIn, endOffer, enter, logInWithPasskey } from "./login.tsx";
+import { hasNews } from "./news.tsx";
 import { isBlocked, pushKey, turnOnPush } from "./push.tsx";
 import { set, toast, useApp } from "./state.ts";
 import { Command, CopyButton, ErrorLine, Soft, useMedia } from "./ui.tsx";
@@ -154,7 +155,7 @@ export function PhoneSettings() {
 /* ---------- once, above the list on a computer ---------- */
 const SHOWN = "phoneoffer";
 export function PhoneOffer() {
-  const [shown, setShown] = useState(false), login = useApp((s) => s.login), other = useApp((s) => s.offer || isNew(s)), loaded = useApp((s) => s.listLoaded), wide = useMedia("(min-width: 801px)");
+  const [shown, setShown] = useState(false), login = useApp((s) => s.login), other = useApp((s) => s.offer || isNew(s) || hasNews(s)), loaded = useApp((s) => s.listLoaded), wide = useMedia("(min-width: 801px)");
   // An https address means that it is done already.
   useEffect(() => {
     if (login || !loaded || !wide || location.protocol === "https:" || store.get(SHOWN, "") === "no") return;

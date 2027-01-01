@@ -2533,6 +2533,31 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.go(session(ID.idle)); const link = t.page.locator(".earlier a"); t.check(await link.count() === 1, "the new part has a link to it"); await link.scrollIntoViewIfNeeded(); await t.snap("link"); await link.click(); await t.settle(300); t.check(t.page.url().includes(ID.stopped), "it opens the part before");
     t.fx.sessions = t.fx.sessions.filter((x) => x.id !== ID.idle); await t.go("#/"); await t.settle(5100); await unfold(t); t.check(await t.page.locator(row(ID.stopped)).count() === 1, "without the new part, the last one is a normal row");
   },
+  /** What is new after an update: one card on the start page, which you see once. */
+  async news(t) {
+    const card = t.page.locator("#whatsnew"), list = t.page.locator("#agenda"), posts = () => t.fx.log.filter((l) => l.startsWith("POST /api/news/seen")), again = async () => { await t.page.reload(); await t.settle(600); };
+    const button = (name: string) => t.page.locator(`#whatsnew .actions :text-is("${name}")`), fresh = async () => { t.fx.news = data.news(); await t.page.evaluate(() => localStorage.removeItem("hometab")); await again(); };
+    t.fx.agenda = data.agenda(); await t.go(); t.check(await card.count() === 0, "nothing new, or a server from before it: no card");
+    t.fx.news = data.news(); await t.settle(5100); t.check(await card.count() === 0, "never in the middle of your work: only a page that starts with it shows it");
+    await again(); t.check(await card.count() === 1 && (await card.innerText()).includes("New in Hwee 1.40.0") && (await card.innerText()).includes("A to-do list on your start page"), `the card, with the version: ${await card.allInnerTexts()}`); t.check(!(await t.page.locator("#phoneoffer").count()), "one thing at a time: the offer for the phone waits");
+    t.check(await t.page.evaluate(() => document.activeElement === document.body || !document.querySelector("#whatsnew")!.contains(document.activeElement)), "it takes no focus"); t.check(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing is wider than the screen"); await t.snap("card");
+    if (t.phone) for (const b of await card.locator(".btn").all()) { const box = (await b.boundingBox())!; t.check(box.height >= 44, `a finger can hit "${await b.innerText()}": ${box.height}`); }
+    const all = button("All changes"); t.check(await all.getAttribute("href") === "https://github.com/huy-jack/hwee/releases" && await all.getAttribute("target") === "_blank", "all changes: the page of all releases, in a new tab");
+    await t.go(session(ID.idle)); t.check(await card.count() === 0, "not inside a conversation"); await t.go("#/settings/look"); t.check(await card.count() === 0, "not beside the settings"); await t.go(); t.check(await card.count() === 1 && !posts().length, "back on the start page it is still there: looking is not an answer");
+    // "Show me" goes to the list, and the card does not come again.
+    await t.click('#whatsnew .actions button:text-is("Show me")'); await t.settle(300); t.check(posts().length === 1 && posts()[0].endsWith('{"ids":["to-do"]}'), `it says which item you saw: ${posts()}`); t.check(await card.count() === 0 && await list.isVisible(), "the card leaves and the list shows"); t.check(await t.page.locator("#list").isVisible() === t.wide, t.wide ? "beside the sessions: they stay" : "behind the switch: the list takes their place");
+    const inAdd = await t.page.evaluate(() => document.activeElement?.matches("#agenda .addrow input") === true); t.check(inAdd === t.wide, t.wide ? "beside the sessions, the cursor is in the field to add" : "behind the switch, no keyboard opens"); await t.snap("shown");
+    await again(); t.check(await card.count() === 0, "seen once, on every device: the server keeps it");
+    // "Got it" ends it where you are.
+    await fresh(); t.check(await card.count() === 1, "a next time"); await t.click('#whatsnew .actions button:text-is("Got it")'); t.check(await card.count() === 0 && posts().length === 2 && posts()[1].endsWith('{"ids":["to-do"]}'), `got it: ${posts()}`); if (!t.wide) t.check(!(await list.isVisible()) && await t.page.locator("#list").isVisible(), "and the sessions stay");
+    await t.settle(5100); t.check(await card.count() === 0, "a later look of the page does not bring it back");
+    // Several at once, and one that this page has no place for.
+    t.fx.news = data.news(true); await again(); t.check(await card.locator("h4").count() === 2 && await card.locator('button:text-is("Show me")').count() === 1 && await button("Show me").count() === 0, "two items: each with its own way there, and only where the page knows one"); await t.snap("two"); t.check(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "two items fit too");
+    await t.click('#whatsnew button:text-is("Show me")'); await t.settle(300); t.check(await card.locator("h4").count() === 1 && posts().at(-1)!.endsWith('{"ids":["to-do"]}'), "one of two: the other stays"); await t.click('#whatsnew .actions button:text-is("Got it")'); t.check(await card.count() === 0 && posts().at(-1)!.endsWith('{"ids":["later"]}'), `and leaves with its own answer: ${posts().at(-1)}`);
+    // A profile without the list has nothing to be shown, and somebody new has the first steps.
+    t.fx.agenda = { ...data.agenda(), on: false, rows: [] }; await fresh(); t.check(await card.count() === 0, "the list is off in this profile: no card about it");
+    t.fx.agenda = data.agenda(); t.fx.sessions = []; await t.page.evaluate(() => localStorage.removeItem("firststeps")); await fresh(); t.check(await card.count() === 0, "somebody new sees the first steps, not what changed");
+  },
   /** The to-do list of the start page: beside the sessions where both fit, behind a switch where they do not. */
   async agenda(t) {
     const list = t.page.locator("#agenda"), tabs = t.page.locator("#hometabs"), line = (key: string) => t.page.locator(`.todo[data-key="${key}"]`), posts = (what: string) => t.fx.log.filter((l) => l.startsWith(`POST /api/agenda/${what}`)), last = (what: string) => posts(what).at(-1) ?? "";

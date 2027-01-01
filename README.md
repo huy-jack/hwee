@@ -133,7 +133,7 @@ Install Node.js with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating
 
 ## Update
 
-A line above the list says when a new version is out. **Settings, Updates** shows what is new and has the button **Update now**. It works on a Mac, on Linux and in WSL 2.
+A line above the list says when a new version is out. **Settings, Updates** shows what is new and has the button **Update now**. It works on a Mac, on Linux and in WSL 2. After an update, the start page says once what is new, with a button that takes you there.
 
 To know about a new version, Hwee asks GitHub once a day. Nothing about you goes with it, and **Off** stops it.
 

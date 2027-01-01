@@ -57,6 +57,7 @@ export class Fixture {
   /** What the server keeps from the settings page. */
   settings: any = { start: { acme: { folder: "", model: "", effort: "", mode: "", worktree: false }, "private": { folder: "", model: "", effort: "", mode: "", worktree: false } }, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, voice: "v3", updates: "tell" };
   /** The to-do list of Acme. Undefined: a server from before there was one. */ agenda: any = undefined; /** The row that Undo brings back. */ gone: any = null;
+  /** What is new since the last update. Undefined: nothing, or a server from before it said that. */ news: any = undefined;
   prompts: Record<string, string[]> = { acme: ["Run the tests and fix what fails", "merge", "Explain this in simple words, with one example for each part"], "private": [] };
   profiles: any[] = [{ id: "acme", name: "Acme", colour: "pink", first: "~/dev/acme/shop" }, { id: "private", name: "Private", colour: "teal", first: "~/dev" }];
   details: any = { profiles: [
@@ -187,7 +188,7 @@ export class Fixture {
     switch (what) {
       case "GET /api/sessions": { // a new device has no profile yet, and one can be removed: then it is the first one
         const at = this.profiles.some((p) => p.id === profile) ? profile : this.profiles[0].id, own = at === "acme";
-        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], cleared: this.cleared, labels: this.labels, moves: this.moves, carries: this.carries, tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits, waiting: this.waiting, ...(own && this.agenda && { agenda: this.agenda }) };
+        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], cleared: this.cleared, labels: this.labels, moves: this.moves, carries: this.carries, tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits, waiting: this.waiting, ...(own && this.agenda && { agenda: this.agenda }), ...(this.news && { news: this.news }) };
       }
       case "GET /api/login": return this.ways;
       case "GET /api/logins": return this.access;
@@ -247,6 +248,7 @@ export class Fixture {
       case "POST /api/agenda/first": { const row = this.agenda.rows.find((r: any) => r.key === body.key); if (body.on && !row.first) row.was = row.group; row.first = body.on; row.group = body.on ? "move" : row.was ?? row.group; return {}; }
       case "POST /api/agenda/link": this.agenda.rows.find((r: any) => r.key === body.key).session = { id: body.session, profile, closed: false, more: 0 }; return {};
       case "POST /api/agenda/show": this.agenda.on = body.on; return {};
+      case "POST /api/news/seen": { const items = this.news.items.filter((i: any) => !body.ids.includes(i.id)); this.news = items.length ? { ...this.news, items } : undefined; return {}; }
       case "POST /api/agenda/look": this.agenda.sources = this.agenda.sources.map((x: any) => ({ ...x, at: data.NOW })); return {};
       case "GET /api/prompts": return { prompts: this.prompts[profile] };
       case "POST /api/prompts/add": return { prompts: (this.prompts[profile] = [...this.prompts[profile], body.text]) };

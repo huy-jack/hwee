@@ -8,6 +8,8 @@ const KEYS = process.env.DASHBOARD_RELEASE_KEY ? [process.env.DASHBOARD_RELEASE_
 export const LATEST = `${FROM}/latest/download/latest.json`;
 export const fileOf = (version: string) => `hwee-${version}.tgz`;
 export const urlOf = (version: string) => `${FROM}/download/v${version}/${fileOf(version)}`;
+/** The page with every release and its changes, the newest first. Who skipped versions finds all of them there. */
+export const CHANGES = FROM;
 /** The extension for Chrome, on the page of the same release. A Hwee that runs from its source takes the newest one. */
 export const EXTENSION = "hwee-extension.zip";
 export const extensionUrl = (version?: string) => `${FROM}/${version ? `download/v${version}` : "latest/download"}/${EXTENSION}`;

@@ -52,11 +52,11 @@ export async function refreshList() {
   looked = Date.now();
   const asked = get().profile;
   try {
-    const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "cleared" | "tells" | "settings" | "health" | "update" | "measures" | "limits"> & Partial<Pick<State, "moves" | "carries" | "labels" | "waiting" | "agenda">> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
+    const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "cleared" | "tells" | "settings" | "health" | "update" | "measures" | "limits"> & Partial<Pick<State, "moves" | "carries" | "labels" | "waiting" | "agenda" | "news">> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
     if (asked !== get().profile) return; // switched while this was loading
     if (data.profile !== asked) store.set("profile", data.profile); // a new device, or this profile was removed
-    const { settings, profiles, setPage, update, agenda } = get(), next = data.settings && !saving && JSON.stringify(data.settings) !== JSON.stringify(settings) ? data.settings : settings;
-    set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, labels: data.labels ?? {}, cleared: data.cleared, moves: data.moves ?? {}, carries: data.carries === true, tells: data.tells, waiting: data.waiting ?? {}, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, update: JSON.stringify(data.update) === JSON.stringify(update) ? update : data.update ?? null, measures: data.measures, limits: data.limits, agenda: changing || JSON.stringify(data.agenda ?? null) === JSON.stringify(agenda) ? agenda : data.agenda ?? null });
+    const { settings, profiles, setPage, update, agenda, news } = get(), next = data.settings && !saving && JSON.stringify(data.settings) !== JSON.stringify(settings) ? data.settings : settings;
+    set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, labels: data.labels ?? {}, cleared: data.cleared, moves: data.moves ?? {}, carries: data.carries === true, tells: data.tells, waiting: data.waiting ?? {}, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, update: JSON.stringify(data.update) === JSON.stringify(update) ? update : data.update ?? null, measures: data.measures, limits: data.limits, agenda: changing || JSON.stringify(data.agenda ?? null) === JSON.stringify(agenda) ? agenda : data.agenda ?? null, news: news === undefined ? data.news ?? null : news });
     if (setPage && !data.profiles.some((p) => p.id === setPage.profile)) set({ setPage: { ...setPage, profile: data.profile } });
     markSeen();
   } catch (e) { if (asked === get().profile && !isLogin()) set({ listErrors: [`No connection to the computer: ${message(e)}`] }); }
@@ -96,6 +96,12 @@ export const putFirst = (row: AgendaRow, on: boolean) => changeAgenda("first", {
 /** Start made this session for the row. */
 export const linkRow = (key: string, session: string) => changeAgenda("link", { key, session });
 export const lookRows = () => changeAgenda("look", {});
+/** You pressed a button of the card about what is new. It leaves at once, and the server keeps that for every device. When that fails, the card comes back with the next start of the page. */
+export async function sawNews(ids: string[]) {
+  const { news } = get(), items = news?.items.filter((i) => !ids.includes(i.id)) ?? [];
+  set({ news: news && items.length ? { ...news, items } : null });
+  try { await call("/api/news/seen", { ids }); } catch (e) { toast(message(e)); }
+}
 /** On or off in one profile, for every device. Off: Hwee reads nothing for it, and keeps your own rows. */
 export async function showAgenda(p: Profile, on: boolean) {
   const { agenda, profile } = get();

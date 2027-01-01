@@ -57,6 +57,7 @@ import { readPage, rulesOf, sendFile } from "./src/static.ts";
 import { addComment, chooseTicket, connectTickets, forgetTickets, linksOf, listTickets, lookAgain, lookTicket, setStatus } from "./src/tickets.ts";
 import { findTranscript } from "./src/transcript.ts";
 import { tokenUse } from "./src/tokens.ts";
+import { newsNow, sawNews } from "./src/news.ts";
 import { look, newerVersion, shownUpdate, skip, startUpdate, updateNow, watchUpdates } from "./src/update.ts";
 import { whoUses } from "./src/usage.ts";
 import { isSpeakerAwake, speak, wakeSpeaker } from "./src/speak.ts";
@@ -226,7 +227,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, carries: o.carries === true, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, carries: false, problem: e.message }));
     const all = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem), { errors } = all, { sessions, moves } = withMoves(all.sessions);
     const listed = await withPulls(await withAsking(await withBrowsers(sessions)));
-    return json(res, 200, { profile, profiles: shown(), sessions: listed, errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), agenda: agendaOf(profile, listed), waiting: waitingNow(), ...can });
+    return json(res, 200, { profile, profiles: shown(), sessions: listed, errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), agenda: agendaOf(profile, listed), news: newsNow(), waiting: waitingNow(), ...can });
   }
   if (url.pathname.startsWith("/api/terminals")) await admitTerminal(req);
   if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: (await openTerminals()).terminals });
@@ -544,6 +545,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     }
     case "/api/agenda/show": showAgenda(parseProfile(body.profile), body.on === true); return json(res, 200, {});
     case "/api/agenda/look": await lookAgenda(parseProfile(body.profile)); return json(res, 200, {});
+    case "/api/news/seen": sawNews(body.ids); return json(res, 200, {});
     case "/api/prompts/add": {
       const prompts = addPrompt(parseProfile(body.profile), parseText(body.text).slice(0, 2_000));
       if (!prompts) throw new HttpError(409, "You have 30 saved prompts. Remove one first.");

@@ -16,6 +16,7 @@ import { keepPush, pushPanel, showNumber } from "./push.tsx";
 import { RecallCard } from "./recall.tsx";
 import { go, openNew, route, start } from "./route.ts";
 import { Meter, MeterButton } from "./server.tsx";
+import { NewsCard } from "./news.tsx";
 import { UpdateRow } from "./update.tsx";
 import { SessionView } from "./session.tsx";
 import { SettingsPage } from "./settings.tsx";
@@ -68,6 +69,7 @@ function Side() {
     </header>
     <UpdateRow />
     <PasskeyOffer />
+    <NewsCard />
     <StartHint />
     <PhoneOffer />
     <Meter />

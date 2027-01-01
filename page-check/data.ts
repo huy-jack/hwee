@@ -12,6 +12,7 @@ import type { Change, Folder, Pr } from "../src/work.ts";
 import type { Listed as Session } from "../src/asking.ts";
 import type { Agenda } from "../src/agenda.ts";
 import type { Row as AgendaRow } from "../src/agenda-rules.ts";
+import type { News } from "../src/news.ts";
 
 export const NOW = Date.parse("2026-12-23T10:00:30Z");
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -274,6 +275,8 @@ export const agenda = (): Agenda => ({ on: true, undo: false, sources: [{ name: 
   todoRow("issue:acme/shop#12", "The invoice has the wrong date", { kind: "issue", ref: "#12", url: "https://github.com/acme/shop/issues/12", why: "Assigned to you", folder: REPO }),
   todoRow("own:new", "Ask the bank about the new fee"),
 ] });
+/** What is new after an update: the to-do list, and with `more` a second item that this page has no place for. */
+export const news = (more = false): News => ({ version: "1.40.0", more: "https://github.com/huy-jack/hwee/releases", items: [...(more ? [{ id: "later", title: "Something that a newer server knows", text: "This page has no place to show it, so it only says it.", target: "a-place-of-later" }] : []), { id: "to-do", title: "A to-do list on your start page", text: "What you type, your pull requests and issues on GitHub, and your tickets in Linear and Jira. Hwee sorts them by who has to act.", target: "todo" }] });
 const ticketRow = (id: string, title: string, priority: string, level: number, more: Partial<AgendaRow> = {}) => todoRow(`ticket:${id}`, title, { kind: "ticket", ref: id, url: `https://linear.app/shop/issue/${id}`, why: "Todo", priority, level, say: `${id}: ${title}`, ...more });
 /** The list with Linear and Jira too, in the order of the rules: the priority of a ticket goes before the rest. An urgent ticket that nobody started, one that is in progress without a session, one without a priority, and two with low priority. */
 export const agendaTickets = (): Agenda => { const { rows, sources, ...rest } = agenda(); return { ...rest, sources: [...sources, { name: "Linear", at: NOW - 4 * 60_000, problem: "" }, { name: "Jira", at: NOW - 4 * 60_000, problem: "" }], rows: [
