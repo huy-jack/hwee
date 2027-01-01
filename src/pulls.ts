@@ -54,6 +54,11 @@ async function readOne(p: Profile, link: PrLink, fresh: boolean): Promise<Pr> {
   const { error, ...now } = await kept.get(key, () => noting(p, readPull(at, link, async () => (await filesOf(at, link, fresh)).value ?? null)), fresh);
   return now.value && !error ? now.value : old(say(error), now);
 }
+/** For the to-do list: a pull request of Bitbucket as it was read last, without a question. It reads it again in the background when `again` is true. */
+export function peekPull(p: Profile, link: PrLink, again: boolean): Pr | undefined {
+  if (again) void readOne(p, link, false).catch(() => {});
+  return kept.peek(keyOf(p, link)).value;
+}
 /** Only when Claude can read that place already: a session that pushed a branch needs no pull request, so nothing complains here. */
 async function ofBranch(p: Profile, { repo, branch }: Pushed, fresh: boolean): Promise<PrLink | null> {
   const at = reach(p, repo);

@@ -26,7 +26,7 @@ import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, h
 import { closeTerminal, closeUnused, forward, joinTerminal, leaves, newTerminal, openSessions, openTerminals, refuseLine, relay, renewTerminals, wholeBody } from "./src/link.ts";
 import { askInvite, cancelInvite, newInvite, shownInvite, useInvite } from "./src/invites.ts";
 import { isKey, once } from "./src/once.ts";
-import { addOwn, agendaOf, attach, forgetAgenda, isKey as isRowKey, isSessionId, linkRow, lookAgenda, removeOwn, setFirst, showAgenda, undoOwn } from "./src/agenda.ts";
+import { addOwn, agendaOf, attach, forgetAgenda, isKey as isRowKey, isLevel, isOwner, isSessionId, linkRow, lookAgenda, pickOwner, removeOwn, setFirst, setLevel, showAgenda, undoOwn } from "./src/agenda.ts";
 import { withAsking } from "./src/asking.ts";
 import { listAll, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
@@ -553,6 +553,20 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       if (url.pathname.endsWith("/first")) setFirst(p, body.key, body.on === true);
       else if (isSessionId(body.session)) linkRow(p, body.key, body.session);
       else throw new HttpError(400, "This session is not known.");
+      return json(res, 200, {});
+    }
+    // Your priority for a row. null: the one of Linear, Jira or a label again.
+    case "/api/agenda/level": {
+      if (!isRowKey(body.key)) throw new HttpError(400, "This row is not known.");
+      if (!isLevel(body.level)) throw new HttpError(400, "A priority is a number from 0 to 4.");
+      setLevel(parseProfile(body.profile), body.key, body.level);
+      return json(res, 200, {});
+    }
+    // Where the pull requests and issues of one owner on GitHub show. null: in the profile that works most for it.
+    case "/api/agenda/owner": {
+      if (!isOwner(body.owner)) throw new HttpError(400, "This owner is not known.");
+      if (body.here !== null && typeof body.here !== "boolean") throw new HttpError(400, "Say true, false or null.");
+      pickOwner(parseProfile(body.profile), body.owner, body.here);
       return json(res, 200, {});
     }
     case "/api/agenda/show": showAgenda(parseProfile(body.profile), body.on === true); return json(res, 200, {});

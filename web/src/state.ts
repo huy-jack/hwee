@@ -52,7 +52,7 @@ export type State = {
   /** The session whose browser you control here. "": none. */ drives: string;
   /** A picture, large, on top of everything. */ viewer: Shown | null;
   /** `action`: a button in the notice, such as Undo. */ toast: { text: string; shown: boolean; action?: Act };
-  /** The to-do list of this profile. Null: the server has none, so the page shows nothing of it. */ agenda: Agenda | null; /** The row that the next new session is for. */ begin: Begin | null; /** What the start page shows, on this device: the rows of the to-do list with their sessions under them, or the sessions alone. */ tab: "tasks" | "sessions";
+  /** The to-do list of this profile. Null: the server has none, so the page shows nothing of it. */ agenda: Agenda | null; /** The tasks that you opened in the Tasks view of this profile, on this device. */ openTasks: string[]; /** The row that the next new session is for. */ begin: Begin | null; /** What the start page shows, on this device: the rows of the to-do list with their sessions under them, or the sessions alone. */ tab: "tasks" | "sessions";
   /** What is new since the last update. Undefined: not asked yet. It is set once, with the first list, so the card never comes while you do something. */ news: News | null | undefined;
   /** The answer whose summary you hear now. */ speaking: Speaking | null;
   /** By profile. Undefined: not asked yet. */ saved: Partial<Record<Profile, string[]>>;
@@ -70,11 +70,19 @@ function nextHint(): State["steps"] {
   try { return Object.keys(localStorage).some((k) => k.startsWith("cwd:")) ? "" : "start"; } catch { return ""; /* it could not remember that you closed it */ }
 }
 const kept = store.get("helplang", "");
+/** The open tasks of a profile stay open after a reload. Each profile has its own, because the keys of your own rows can be the same in two profiles. */
+const OPEN_MAX = 50, openKey = (p: Profile) => `opentasks ${p}`;
+export function openOf(p: Profile): string[] { try { const saved = JSON.parse(store.get(openKey(p), "[]")); return Array.isArray(saved) ? saved.filter((k): k is string => typeof k === "string").slice(-OPEN_MAX) : []; } catch { return []; } }
+/** The one way to open or shut tasks. A key whose row is gone is dropped, but only while the list has rows: a service that does not answer keeps them. `kept`: a key to keep also before its row comes. */
+export function keepOpen(keys: string[], kept = "") {
+  const rows = state.agenda?.rows ?? [], known = new Set(rows.map((r) => r.key)), next = [...new Set(keys)].filter((k) => !rows.length || known.has(k) || k === kept).slice(-OPEN_MAX);
+  store.set(openKey(state.profile), JSON.stringify(next)); set({ openTasks: next });
+}
 try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
   profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], labels: {}, recall: "", cleared: {}, moves: {}, waiting: {}, carries: false, tells: [], listErrors: [], listLoaded: false,
   settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", awake: false, updates: "tell" },
-  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, drives: "", viewer: null, toast: { text: "", shown: false }, agenda: null, begin: null, news: undefined, tab: store.get("homeview", "tasks") === "sessions" ? "sessions" : "tasks", speaking: null, saved: {}, installed: true, steps: nextHint(), awake: null, lang: kept === "vi" || kept === "en" ? kept : /^vi\b/i.test(navigator.language) ? "vi" : "en", health: null, update: null, measures: true, limits: true, windows: "",
+  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, drives: "", viewer: null, toast: { text: "", shown: false }, agenda: null, openTasks: openOf(store.get("profile", "")), begin: null, news: undefined, tab: store.get("homeview", "tasks") === "sessions" ? "sessions" : "tasks", speaking: null, saved: {}, installed: true, steps: nextHint(), awake: null, lang: kept === "vi" || kept === "en" ? kept : /^vi\b/i.test(navigator.language) ? "vi" : "en", health: null, update: null, measures: true, limits: true, windows: "",
 };
 const listeners = new Set<() => void>();
 export const get = () => state;

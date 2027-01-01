@@ -249,7 +249,10 @@ export class Fixture {
       case "POST /api/agenda/attach": this.attach(body.session, body.key, profile); return {};
       case "POST /api/agenda/remove": this.gone = this.agenda.rows.find((r: any) => r.key === `own:${body.id}`); this.agenda.rows = this.agenda.rows.filter((r: any) => r !== this.gone); this.agenda.undo = true; return {};
       case "POST /api/agenda/undo": if (this.gone) this.agenda.rows.push(this.gone); this.gone = null; this.agenda.undo = false; return {};
-      case "POST /api/agenda/first": { const row = this.agenda.rows.find((r: any) => r.key === body.key); if (body.on && !row.first) row.was = row.group; row.first = body.on; row.group = body.on ? "move" : row.was ?? row.group; return {}; }
+      case "POST /api/agenda/first": { const row = this.agenda.rows.find((r: any) => r.key === body.key); if (body.on && !row.first) row.was = row.group; row.first = body.on; row.group = body.on ? "move" : row.was ?? row.group; row.state = data.stateOf(row.step, undefined, undefined, row.first); return {}; }
+      // Your priority, and without it again the one of the ticket or label, which the row kept.
+      case "POST /api/agenda/level": { const row = this.agenda.rows.find((r: any) => r.key === body.key); row.theirs ??= { level: row.level, priority: row.priority, from: row.from }; Object.assign(row, body.level === null ? row.theirs : { level: body.level, priority: ["", "Low", "Medium", "High", "Urgent"][body.level], from: "you" }); return {}; }
+      case "POST /api/agenda/owner": this.agenda.owners = (this.agenda.owners ?? []).map((o: any) => (o.name === body.owner ? { ...o, here: body.here ?? true, picked: body.here !== null } : o)); return {};
       case "POST /api/agenda/link": { const row = this.agenda.rows.find((r: any) => r.key === body.key); row.session = { id: body.session, profile, closed: false, more: 0 }; if (row.sessions) this.attach(body.session, body.key, profile); return {}; }
       case "POST /api/agenda/show": this.agenda.on = body.on; return {};
       case "POST /api/news/seen": { const items = this.news.items.filter((i: any) => !body.ids.includes(i.id)); this.news = items.length ? { ...this.news, items } : undefined; return {}; }

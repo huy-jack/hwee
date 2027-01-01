@@ -11,7 +11,8 @@ import type { FolderLook } from "../src/folders.ts";
 import type { Change, Folder, Pr } from "../src/work.ts";
 import type { Listed as Session } from "../src/asking.ts";
 import type { Agenda } from "../src/agenda.ts";
-import type { Row as AgendaRow } from "../src/agenda-rules.ts";
+import { stateOf, type Row as AgendaRow } from "../src/agenda-rules.ts";
+export { stateOf };
 import type { News } from "../src/news.ts";
 
 export const NOW = Date.parse("2026-12-23T10:00:30Z");
@@ -259,8 +260,9 @@ export const prs = (): Pr[] => [
   pr(39, "Dropped", { state: "closed", ended: NOW - 3 * DAY, checks: [], conflict: "unknown" }),
   pr(38, "Cannot read", { error: "GitHub did not answer." }),
 ];
-/** One row of the to-do list, as the server sends it. Without more, it is a row of your own that is not started. */
-export const todoRow = (key: string, title: string, more: Partial<AgendaRow> = {}): AgendaRow => ({ key, kind: "own", title, ref: "", url: "", group: "new", step: "new", lead: "", why: "", first: false, level: 0, priority: "", say: title, folder: "", at: NOW - HOUR, ...more });
+/** One row of the to-do list, as the server sends it. Without more, it is a row of your own that is not started. Its state words follow its step, as on the server. */
+export const todoRow = (key: string, title: string, more: Partial<AgendaRow> = {}): AgendaRow => ({ key, kind: "own", title, ref: "", url: "", group: "new", step: "new", lead: "", why: "", first: false, level: 0, priority: "", from: more.level || more.priority ? "ticket" : "",
+  state: stateOf(more.step ?? "new", undefined, undefined, more.first), status: "", say: title, folder: "", at: NOW - HOUR, ...more });
 const pull = (n: number) => ({ kind: "pr" as const, ref: `#${n}`, url: `https://github.com/acme/shop/pull/${n}`, folder: REPO });
 /** What the list shows with GitHub and no ticket service: rows of your own, your pull requests, one that waits for your review, and an issue. */
 export const agenda = (): Agenda => ({ on: true, undo: false, sources: [{ name: "GitHub", at: NOW - 2 * 60_000, problem: "" }], rows: [
@@ -277,11 +279,11 @@ export const agenda = (): Agenda => ({ on: true, undo: false, sources: [{ name: 
 ] });
 /** What is new after an update: the to-do list, and with `more` a second item that this page has no place for. */
 export const news = (more = false): News => ({ version: "1.40.0", more: "https://github.com/huy-jack/hwee/releases", items: [...(more ? [{ id: "later", title: "Something that a newer server knows", text: "This page has no place to show it, so it only says it.", target: "a-place-of-later" }] : []), { id: "to-do", title: "A to-do list on your start page", text: "What you type, your pull requests and issues on GitHub, and your tickets in Linear and Jira. Hwee sorts them by who has to act.", target: "todo" }] });
-const ticketRow = (id: string, title: string, priority: string, level: number, more: Partial<AgendaRow> = {}) => todoRow(`ticket:${id}`, title, { kind: "ticket", ref: id, url: `https://linear.app/shop/issue/${id}`, why: "Todo", priority, level, say: `${id}: ${title}`, ...more });
+const ticketRow = (id: string, title: string, priority: string, level: number, more: Partial<AgendaRow> = {}) => todoRow(`ticket:${id}`, title, { kind: "ticket", ref: id, url: `https://linear.app/shop/issue/${id}`, why: "Todo", status: "Todo", priority, level, say: `${id}: ${title}`, ...more });
 /** The list with Linear and Jira too, in the order of the rules: the priority of a ticket goes before the rest. An urgent ticket that nobody started, one that is in progress without a session, one without a priority, and two with low priority. */
 export const agendaTickets = (): Agenda => { const { rows, sources, ...rest } = agenda(); return { ...rest, sources: [...sources, { name: "Linear", at: NOW - 4 * 60_000, problem: "" }, { name: "Jira", at: NOW - 4 * 60_000, problem: "" }], rows: [
   ...rows.filter((r) => r.first), ticketRow("OPS-7", "Pay the invoice", "Urgent", 4, { group: "move", step: "urgent", lead: "Urgent priority, not started", why: "Todo" }), ...rows.filter((r) => r.group === "move" && !r.first), ...rows.filter((r) => r.group === "wait"),
-  ticketRow("ENG-1", "Make the total right", "High", 3, { why: "In Progress, no session yet" }), ticketRow("SHOP-5", "Show the date of the order", "Medium", 2, { url: "https://acme.atlassian.net/browse/SHOP-5", why: "To Do" }), ...rows.filter((r) => r.group === "new"), ticketRow("OPS-4", "Renew the certificate", "", 0), ticketRow("ENG-2", "Tidy the notes", "Low", 1), ticketRow("ENG-6", "A new colour for the button", "Low", 1)] }; };
+  ticketRow("ENG-1", "Make the total right", "High", 3, { why: "In Progress, no session yet", status: "In Progress", state: "Started" }), ticketRow("SHOP-5", "Show the date of the order", "Hoch", 0, { url: "https://acme.atlassian.net/browse/SHOP-5", why: "Ready for dev", status: "Ready for dev" }), ...rows.filter((r) => r.group === "new"), ticketRow("OPS-4", "Renew the certificate", "", 0), ticketRow("ENG-2", "Tidy the notes", "Low", 1), ticketRow("ENG-6", "A new colour for the button", "Low", 1)] }; };
 /** The same shape from Bitbucket: other words, open tasks, and no answer of GitHub. */
 export const bitbucketPrs = (): Pr[] => { const one = (n: number, title: string, more: Partial<Pr>): Pr => pr(n, title, { on: "bitbucket", url: `https://bitbucket.org/acme/shop-web/pull-requests/${n}`, repo: "acme/shop-web", tasks: 0, checks: [{ name: "Pipeline for the pull request", url: "https://bitbucket.org/acme/shop-web/pipelines/results/5", state: "good", seconds: 1042 }], commits: [{ id: "def5678", url: "https://bitbucket.org/acme/shop-web/commits/def5678", title: "Change the basket", who: "Dev One", at: NOW - 3 * HOUR }], ...more }); return [
   one(12, "Change the basket", { tasks: 2, talk: [{ who: "Dev Two", at: NOW - HOUR, kind: "comment", text: "`src/total.ts:12`\n\nIs this right, @Dev One?" }] }),

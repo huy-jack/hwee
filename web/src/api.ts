@@ -1,7 +1,7 @@
 import { dialog, isLogin, store, viewer } from "./lib.ts";
 import { showLogin } from "./route.ts";
 import { askAnyway, tellFull } from "./server.tsx";
-import { get, isPinned, markSeen, set, setView, toast, type Attached, type State, type View } from "./state.ts";
+import { get, isPinned, keepOpen, markSeen, openOf, set, setView, toast, type Attached, type State, type View } from "./state.ts";
 import type { AgendaRow } from "./types.ts";
 import type { Catalog, Folder, Label, Profile, Session, Settings } from "./types.ts";
 
@@ -54,7 +54,7 @@ export async function refreshList() {
   try {
     const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "cleared" | "tells" | "settings" | "health" | "update" | "measures" | "limits" | "windows"> & Partial<Pick<State, "moves" | "carries" | "labels" | "waiting" | "agenda" | "news" | "awake">> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
     if (asked !== get().profile) return; // switched while this was loading
-    if (data.profile !== asked) store.set("profile", data.profile); // a new device, or this profile was removed
+    if (data.profile !== asked) { store.set("profile", data.profile); set({ openTasks: openOf(data.profile) }); } // a new device, or this profile was removed
     const { settings, profiles, setPage, update, agenda, news } = get(), next = data.settings && !saving && JSON.stringify(data.settings) !== JSON.stringify(settings) ? data.settings : settings;
     set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, labels: data.labels ?? {}, cleared: data.cleared, moves: data.moves ?? {}, carries: data.carries === true, tells: data.tells, waiting: data.waiting ?? {}, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, awake: data.awake ?? null, update: JSON.stringify(data.update) === JSON.stringify(update) ? update : data.update ?? null, measures: data.measures, limits: data.limits, windows: data.windows ?? "", agenda: changing || JSON.stringify(data.agenda ?? null) === JSON.stringify(agenda) ? agenda : data.agenda ?? null, news: news === undefined ? data.news ?? null : news });
     if (setPage && !data.profiles.some((p) => p.id === setPage.profile)) set({ setPage: { ...setPage, profile: data.profile } });
@@ -65,7 +65,7 @@ export async function refreshList() {
 export function switchProfile(p: Profile) {
   if (p === get().profile) return;
   store.set("profile", p);
-  set({ profile: p, sessions: [], pins: [], labels: {}, cleared: {}, moves: {}, listErrors: [], listLoaded: false, agenda: null, begin: null });
+  set({ profile: p, sessions: [], pins: [], labels: {}, cleared: {}, moves: {}, listErrors: [], listLoaded: false, agenda: null, openTasks: openOf(p), begin: null });
   void refreshList();
 }
 /** Shows at once, and goes back when the server did not save it. */
@@ -83,22 +83,28 @@ export async function setLabel(s: { id: string }, label: Label | null) {
 
 /* ---------- the to-do list ---------- */
 /** One change of the list of this profile. `now` shows it at once, and it goes back when the server did not save it. False: not saved. */
-async function changeAgenda(path: string, body: object, now?: (rows: AgendaRow[]) => AgendaRow[]): Promise<boolean> {
+async function changeAgenda(path: string, body: object, now?: (rows: AgendaRow[]) => AgendaRow[], then?: (answer: any) => void): Promise<boolean> {
   const was = get().agenda, profile = get().profile;
   if (was && now) set({ agenda: { ...was, rows: now(was.rows) } });
   changing++;
-  try { await call(`/api/agenda/${path}`, { profile, ...body }); return true; } catch (e) { if (now && get().profile === profile) set({ agenda: was }); toast(message(e)); return false; } finally { changing--; void refreshList(); }
+  try { const answer = await call(`/api/agenda/${path}`, { profile, ...body }); then?.(answer); return true; } catch (e) { if (now && get().profile === profile) set({ agenda: was }); toast(message(e)); return false; } finally { changing--; void refreshList(); }
 }
 /** With `session`: a new row for that session, and the session goes under it. */
-export const addRow = (text: string, session?: string) => changeAgenda("add", session ? { text, session } : { text });
+/** A task that gets a session opens, so that the session stays in sight. */
+export const openTask = (key: string) => { if (key && !get().openTasks.includes(key)) keepOpen([...get().openTasks, key], key); };
+export const addRow = (text: string, session?: string) => changeAgenda("add", session ? { text, session } : { text }, undefined, (answer) => { if (session && answer?.key) openTask(answer.key); });
 /** You put the session under this row. "": under no row. The page shows it there at once. */
-export const attachSession = (session: string, key: string) => changeAgenda("attach", { session, key }, (rows) => rows.map((r) => {
+export const attachSession = (session: string, key: string) => { openTask(key); return changeAgenda("attach", { session, key }, (rows) => rows.map((r) => {
   const others = (r.sessions ?? []).filter((x) => x.id !== session), s = get().sessions.find((x) => x.id === session);
   return { ...r, sessions: r.key === key && s ? [{ id: s.id, profile: s.profile, closed: s.status === "stopped" }, ...others] : others };
-}));
+})); };
 /** Only your own rows. The notice has Undo for 5 seconds. */
 export async function removeRow(row: AgendaRow) { if (await changeAgenda("remove", { id: row.key.slice(4) }, (rows) => rows.filter((r) => r.key !== row.key))) toast("Removed from the list.", { label: "Undo", fn: () => void changeAgenda("undo", {}) }); }
 export const putFirst = (row: AgendaRow, on: boolean) => changeAgenda("first", { key: row.key, on }, (rows) => rows.map((r) => (r.key === row.key ? { ...r, first: on } : r)));
+/** Your priority for a row: 0 none to 4 urgent. null: the one of its ticket or label again, which the next list brings. */
+export const setPriority = (row: AgendaRow, level: number | null) => changeAgenda("level", { key: row.key, level }, level === null ? undefined : (rows) => rows.map((r) => (r.key === row.key ? { ...r, level, priority: ["", "Low", "Medium", "High", "Urgent"][level], from: "you" as const } : r)));
+/** Whether the pull requests and issues of this owner on GitHub show in this profile. null: where its sessions are. */
+export const pickOwner = (owner: string, here: boolean | null) => changeAgenda("owner", { owner, here });
 /** Start made this session for the row. */
 export const linkRow = (key: string, session: string) => changeAgenda("link", { key, session });
 export const lookRows = () => changeAgenda("look", {});

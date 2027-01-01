@@ -1,6 +1,6 @@
 import { Component, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { stopLine, stopSign } from "../../src/stopsays.ts";
-import { idsOf, Row as TaskHead, TasksTop } from "./agenda.tsx";
+import { idsOf, TaskButtons, TaskHead, TasksEmpty, TasksTop, TaskWhy } from "./agenda.tsx";
 import { appOf, canEnd, endSession, holderOf, holderSign, hrefOf, takeOver, PinChoice, TellChoice } from "./actions.tsx";
 import { attempt, call, message, outgoing, refreshList } from "./api.ts";
 import { askLine, askPanel, HaltedButtons } from "./asks.tsx";
@@ -11,7 +11,7 @@ import { Icon } from "./icons.tsx";
 import { canMove, carryPanel } from "./carry.tsx";
 import { filesOf } from "./kept.ts";
 import { AddTag, LabelChoice, TagOf } from "./label.tsx";
-import { $, ago, joined, plural, shortPath, store } from "./lib.ts";
+import { $, ago, joined, shortPath, store } from "./lib.ts";
 import { askFirst, moveLine } from "./moves.tsx";
 import { allPanel, renameDialog } from "./panels.tsx";
 import { RecallLines, recalls } from "./recall.tsx";
@@ -19,7 +19,7 @@ import { focusHome, pickables } from "./route.ts";
 import { sendOnce, wentOut } from "./send.ts";
 import { useSwipe } from "./swipe.ts";
 import { showsTasks, TaskChoices } from "./tasks.tsx";
-import { get, isNew, isOldPart, isOpen, isPinned, isWorking, needing, needsYou, place, pullsIn, set, setNow, toast, useApp, type Pull } from "./state.ts";
+import { get, isNew, isOldPart, isOpen, isPinned, isWorking, keepOpen, needing, needsYou, place, pullsIn, set, setNow, toast, useApp, type Pull } from "./state.ts";
 import type { AgendaRow, Ask, Option, Session } from "./types.ts";
 import { Choice, confirmDialog, panel, Soft, useMedia } from "./ui.tsx";
 
@@ -49,7 +49,7 @@ export function List() {
   const profile = useApp((s) => s.profile), reply = useApp((s) => s.reply), search = useApp((s) => s.search).trim(), q = search.toLowerCase(), [folded, setFolded] = useState(foldedNow), phone = useMedia("(max-width: 800px)");
   /** With the first label, every row gets a place for one, so all names start at the same place. */
   const labels = useApp((s) => s.labels), tagged = sessions.some((x) => labels[x.id]);
-  const tasks = useApp(showsTasks), agenda = useApp((s) => s.agenda), [opened, setOpened] = useState<string[]>([]);
+  const tasks = useApp(showsTasks), agenda = useApp((s) => s.agenda), opened = useApp((s) => s.openTasks), [long, setLong] = useState(false);
   useApp((s) => s.cleared); useApp((s) => s.view?.id); useApp((s) => s.seen); // for `isOldPart`, `isOpen` and `isNew`
   const shown = sessions.filter((x) => !q || `${x.title} ${x.cwd} ${labels[x.id]?.text ?? ""}`.toLowerCase().includes(q)), old = shown.filter(isOldPart), away = new Set(old), free = shown.filter((x) => !isPinned(x.id) && !away.has(x) && !needsYou(x)), rest = (status: Session["status"]) => free.filter((x) => x.status === status && !isWorking(x));
   // Working rows are in order of name: their time changes every second, and a row must not move under a finger.
@@ -73,20 +73,28 @@ export function List() {
     const found = agenda.rows.map((r) => { const named = Boolean(q) && `${r.title} ${r.ref}`.toLowerCase().includes(q); return { r, named, of: idsOf(r).map((id) => all.get(id)).filter((x): x is Session => x !== undefined && (named || hits.has(x.id))) }; }).filter((t) => !q || t.named || t.of.length);
     type Task = (typeof found)[number];
     const asks = (t: Task) => t.of.some(needsYou), rest = found.filter((t) => !asks(t)), loose = shown.filter((x) => !placed.has(x.id));
-    const flipTask = (key: string) => setOpened((o) => (o.includes(key) ? o.filter((k) => k !== key) : [...o, key]));
+    const flipTask = (key: string) => keepOpen(opened.includes(key) ? opened.filter((k) => k !== key) : [...opened, key]);
+    // A task is one line. Only a session that asks you shows under it while it is shut. Open, it says why it is in its state, then its sessions, the open ones first, then its buttons.
+    const prio = agenda.rows.some((r) => r.level > 0 || Boolean(r.priority));
     const drawTask = ({ r, of }: Task): typeof kids => {
-      const live = of.filter((x) => x.status !== "stopped" && !isOldPart(x)), closed = of.filter((x) => !live.includes(x)), open = Boolean(q) || opened.includes(r.key), seen = open ? closed : closed.filter((x) => x.id === reply?.id);
-      return [{ node: <TaskHead key={`t ${r.key}`} row={r as AgendaRow} head /> },
-        ...[...live, ...seen].map((x) => ({ id: x.id, node: needsYou(x) ? <div key={x.id} className="in cards"><Card s={x} on={x.id === picked} /></div> : <div key={x.id} className="in"><Row s={x} on={x.id === picked} phone={phone} /></div> })),
-        ...(closed.length && !q ? [{ node: <button key={`e ${r.key}`} className="in closed" type="button" aria-expanded={open} onClick={() => flipTask(r.key)}><Icon name={open ? "down" : "right"} />{open ? "Hide the closed sessions" : `${plural(closed.length, "session")} under Earlier`}</button> }] : [])];
+      const open = Boolean(q) || opened.includes(r.key), live = of.filter((x) => x.status !== "stopped" && !isOldPart(x)), closed = of.filter((x) => !live.includes(x));
+      const shown = open ? [...live, ...closed] : of.filter((x) => needsYou(x) || x.id === reply?.id);
+      return [{ node: <TaskHead key={`t ${r.key}`} row={r as AgendaRow} open={open} flip={() => flipTask(r.key)} prio={prio} /> },
+        ...(open ? [{ node: <TaskWhy key={`w ${r.key}`} row={r as AgendaRow} /> }] : []),
+        ...shown.map((x) => ({ id: x.id, node: needsYou(x) ? <div key={x.id} className="in cards"><Card s={x} on={x.id === picked} /></div> : <div key={x.id} className="in"><Row s={x} on={x.id === picked} phone={phone} /></div> })),
+        ...(open ? [{ node: <TaskButtons key={`b ${r.key}`} row={r as AgendaRow} /> }] : [])];
     };
+    /** Not started can be long: the first 5, and the rest after a press. */
+    const FEW = 5;
     const group = (name: string, of: Task[], more: typeof kids = [], count = of.length) => {
       if (!of.length && !more.length) return;
       const key = `Tasks: ${name}`, isFolded = !q && folded.includes(key), stays = isFolded ? of.filter((t) => t.of.some((x) => x.id === reply?.id)) : of;
       const flip = () => { const next = folded.includes(key) ? folded.filter((n) => n !== key) : [...folded, key]; store.set("folded", JSON.stringify(next)); setFolded(next); };
-      kids.push({ node: <Heading key={key} name={name} folded={isFolded} flip={flip} count={count} always hidden={isFolded ? of.flatMap((t) => t.of) : []} /> }, ...stays.flatMap(drawTask), ...(isFolded ? [] : more));
+      const cut = name === "Not started" && !q && !long && stays.length > FEW + 1, few = cut ? stays.filter((t, i) => i < FEW || t.of.some((x) => x.id === reply?.id)) : stays;
+      kids.push({ node: <Heading key={key} name={name} folded={isFolded} flip={flip} count={count} always hidden={isFolded ? of.flatMap((t) => t.of) : []} /> }, ...few.flatMap(drawTask),
+        ...(cut ? [{ node: <button key="long" className="in showmore" type="button" aria-expanded={false} onClick={() => setLong(true)}><Icon name="right" />{`Show ${stays.length - few.length} more`}</button> }] : []), ...(isFolded ? [] : more));
     };
-    if (!q) kids.unshift({ node: <TasksTop key="top" /> });
+    if (!q) kids.unshift({ node: <TasksTop key="top" /> }, ...(agenda.rows.length ? [] : [{ node: <TasksEmpty key="none" /> }]));
     const needLoose = needing(loose);
     group(NEED, found.filter(asks), needLoose.length ? cards(needLoose) : [], need.length);
     group("Your move", rest.filter((t) => t.r.group === "move")); group("In progress", rest.filter((t) => t.r.group === "wait" && t.r.step === "works"));
@@ -94,7 +102,7 @@ export function List() {
     const free = loose.filter((x) => !away.has(x) && !needsYou(x)), pins = free.filter((x) => isPinned(x.id)), others = free.filter((x) => !isPinned(x.id) && x.status !== "stopped");
     section("Sessions without a task", [...pins, ...others.filter(isWorking).sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id)), ...others.filter((x) => !isWorking(x))], rows);
     section(EARLIER, free.filter((x) => !isPinned(x.id) && x.status === "stopped"), rows); section(OLD, loose.filter((x) => away.has(x)), rows);
-    if (!found.length && !shown.length && !errors.length) kids.push({ node: <p key="empty" className="empty">{!loaded ? "Loading sessions…" : q ? "No task or session matches this search." : "Nothing here yet. Add a task above, or start a session in the box below."}</p> });
+    if (!found.length && !shown.length && !errors.length && (!loaded || q)) kids.push({ node: <p key="empty" className="empty">{!loaded ? "Loading sessions…" : "No task or session matches this search."}</p> });
   } else {
     section(NEED, need, cards);
     section("Pinned", pinned, rows); section("Working", work, rows); section("Ready", rest("idle"), rows); section(EARLIER, rest("stopped"), rows); section(OLD, old, rows);

@@ -284,9 +284,10 @@ export type Pr = PrLink & {
   url: string; title: string; state: "open" | "draft" | "merged" | "closed"; author: string; base: string; head: string; text: string; made: number; ended: number; endedBy: string;
   review: "approved" | "changes" | "none"; reviewers: { who: string; kind: Talk["kind"] }[]; conflict: "yes" | "no" | "unknown";
   checks: Check[]; commits: { id: string; url: string; title: string; who: string; at: number }[]; talk: Talk[]; /** Null: not known. */ files: number | null; plus: number; minus: number; /** Tasks that are still open. Only Bitbucket has them. */ tasks?: number; /** This login may not read what ran for it, so no checks does not mean that nothing ran. */ unread?: true;
+  /** Its labels. Only GitHub has them. */ labels?: string[];
   error?: string; /** Claude has to be connected first: the page shows the way to it. */ connect?: true; /** The platform failed now, so this is its answer from before. */ old?: { at: number; why: string };
 };
-const FIELDS = "title,url,state,isDraft,author,baseRefName,headRefName,body,createdAt,mergedAt,mergedBy,closedAt,reviewDecision,latestReviews,reviews,comments,commits,mergeable,statusCheckRollup,changedFiles,additions,deletions";
+const FIELDS = "title,url,state,isDraft,author,baseRefName,headRefName,body,createdAt,mergedAt,mergedBy,closedAt,reviewDecision,latestReviews,reviews,comments,commits,mergeable,statusCheckRollup,changedFiles,additions,deletions,labels";
 const time = (t: unknown) => Date.parse(String(t)) || 0;
 const who = (x: any) => String(x?.login || x?.name || "someone");
 const REVIEW: Record<string, Talk["kind"]> = { APPROVED: "approved", CHANGES_REQUESTED: "changes" };
@@ -304,6 +305,8 @@ function toChecks(raw: any[]): Check[] {
     return { name: String(c.context ?? (c.workflowName ? `${c.workflowName} / ${c.name}` : c.name)), url: url.startsWith("https://") ? url : "", state, seconds: Math.max(0, Math.round((time(c.completedAt) - time(c.startedAt)) / 1000)) || 0 };
   });
 }
+/** `gh pr view` gives a list, the GraphQL search gives `nodes`. */
+const labelsOf = (raw: any): { labels?: string[] } => { const all: any[] = Array.isArray(raw) ? raw : raw?.nodes ?? []; const names = all.map((l) => String(l?.name ?? "")).filter(Boolean).slice(0, 20); return names.length ? { labels: names } : {}; };
 export function toPr(link: PrLink, raw: any): Pr {
   const last: any[] = raw.latestReviews ?? [], said = (state: string) => raw.reviewDecision === state || (!raw.reviewDecision && last.some((r) => r.state === state));
   const talk: Talk[] = [
@@ -316,7 +319,7 @@ export function toPr(link: PrLink, raw: any): Pr {
     review: said("CHANGES_REQUESTED") ? "changes" : said("APPROVED") ? "approved" : "none", reviewers: last.map((r) => ({ who: who(r.author), kind: reviewKind(r) })),
     conflict: raw.mergeable === "CONFLICTING" ? "yes" : raw.mergeable === "MERGEABLE" ? "no" : "unknown", checks: toChecks(raw.statusCheckRollup ?? []),
     commits: (raw.commits ?? []).map((c: any) => ({ id: String(c.oid).slice(0, 7), url: `${raw.url}/commits/${String(c.oid).slice(0, 7)}`, title: String(c.messageHeadline), who: who(c.authors?.[0]), at: time(c.committedDate) })),
-    talk: talk.sort((a, b) => a.at - b.at), files: raw.changedFiles ?? 0, plus: raw.additions ?? 0, minus: raw.deletions ?? 0,
+    talk: talk.sort((a, b) => a.at - b.at), files: raw.changedFiles ?? 0, plus: raw.additions ?? 0, minus: raw.deletions ?? 0, ...labelsOf(raw.labels),
   };
 }
 const gh = async (args: string[]) => JSON.parse((await run("gh", args, { cwd: HOME, timeout: 20_000, maxBuffer: 64_000_000 })).stdout);
@@ -336,20 +339,20 @@ export const peekPr = (link: PrLink): Pr | undefined => prs.peek(nameOf(link)).v
 /* ---------- what is yours on GitHub ---------- */
 /** For the to-do list: what you opened, what waits for your review, and the issues that are yours. Not more than 30 of each. */
 export type Yours = { login: string; prs: PrFact[]; issues: IssueFact[] };
-const YOURS = `fragment P on PullRequest { number title url isDraft updatedAt reviewDecision mergeable author { login } repository { nameWithOwner } latestReviews(first: 20) { nodes { state } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+const YOURS = `fragment P on PullRequest { number title url isDraft updatedAt reviewDecision mergeable author { login } repository { nameWithOwner } latestReviews(first: 20) { nodes { state } } labels(first: 20) { nodes { name } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
 query { viewer { login }
   mine: search(query: "is:open is:pr author:@me archived:false", type: ISSUE, first: 30) { nodes { ...P } }
   asked: search(query: "is:open is:pr review-requested:@me archived:false", type: ISSUE, first: 30) { nodes { ...P } }
-  issues: search(query: "is:open is:issue assignee:@me archived:false", type: ISSUE, first: 30) { nodes { ... on Issue { number title url updatedAt repository { nameWithOwner } } } } }`;
+  issues: search(query: "is:open is:issue assignee:@me archived:false", type: ISSUE, first: 30) { nodes { ... on Issue { number title url updatedAt repository { nameWithOwner } labels(first: 20) { nodes { name } } } } } }`;
 const ROLLUP: Record<string, PrFact["checks"]> = { SUCCESS: "good", FAILURE: "bad", ERROR: "bad", PENDING: "wait", EXPECTED: "wait" };
 export function toYours(data: any): Yours {
   const login = String(data.viewer?.login ?? "");
   const fact = (asked: boolean) => (raw: any): PrFact[] => {
     const link = prLink(raw?.url), last: any[] = raw?.latestReviews?.nodes ?? [], said = (state: string) => raw.reviewDecision === state || (!raw.reviewDecision && last.some((r) => r.state === state));
     return link ? [{ link, title: String(raw.title), url: String(raw.url), author: who(raw.author), mine: who(raw.author) === login, asked, state: raw.isDraft ? "draft" : "open", review: said("CHANGES_REQUESTED") ? "changes" : said("APPROVED") ? "approved" : "none",
-      conflict: raw.mergeable === "CONFLICTING", checks: ROLLUP[raw.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state] ?? "none", at: time(raw.updatedAt) }] : [];
+      conflict: raw.mergeable === "CONFLICTING", checks: ROLLUP[raw.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state] ?? "none", at: time(raw.updatedAt), ...labelsOf(raw.labels) }] : [];
   };
-  const issues = (data.issues?.nodes ?? []).flatMap((raw: any): IssueFact[] => (raw?.url && raw.repository ? [{ repo: String(raw.repository.nameWithOwner), number: Number(raw.number), title: String(raw.title), url: String(raw.url), at: time(raw.updatedAt) }] : []));
+  const issues = (data.issues?.nodes ?? []).flatMap((raw: any): IssueFact[] => (raw?.url && raw.repository ? [{ repo: String(raw.repository.nameWithOwner), number: Number(raw.number), title: String(raw.title), url: String(raw.url), at: time(raw.updatedAt), ...labelsOf(raw.labels) }] : []));
   return { login, prs: [...(data.mine?.nodes ?? []).flatMap(fact(false)), ...(data.asked?.nodes ?? []).flatMap(fact(true))], issues };
 }
 /** One request for all three lists. It throws what `ghError` can read. */

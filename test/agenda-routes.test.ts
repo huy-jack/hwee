@@ -44,9 +44,13 @@ test("the list is in the answer of the sessions, and the routes change it", asyn
   await post("remove", { id: row.key.slice(4) }); assert.deepEqual(await own(), ["Write the notes"]); assert.equal((await list()).undo, true);
   await post("undo", {}); assert.deepEqual((await own()).sort(), ["Call the bank", "Write the notes"]); assert.equal((await list()).undo, false);
   assert.ok(JSON.parse(readFileSync(join(dir, "agenda.json"), "utf8")).of.acme.items.length === 2, "it is kept in the state folder");
+  const bank = (await list()).rows.find((r) => r.title === "Call the bank")!;
+  await post("level", { key: bank.key, level: 3 }); const high = (await list()).rows.find((r) => r.key === bank.key)!;
+  assert.deepEqual([high.level, high.priority, high.from, high.state], [3, "High", "you", "Up next"], "a priority on a row of your own, with no service");
+  await post("level", { key: bank.key, level: null }); assert.equal((await list()).rows.find((r) => r.key === bank.key)!.level, 0);
 });
 test("a wrong request changes nothing", async () => {
-  for (const [what, body] of [["add", { profile: "nobody", text: "x" }], ["add", { profile: "acme", text: "" }], ["first", { profile: "acme", key: "../etc", on: true }], ["link", { profile: "acme", key: "own:1", session: "../x" }], ["attach", { profile: "acme", key: "own:1", session: "x" }], ["attach", { profile: "acme", key: "../etc", session: S }], ["add", { profile: "acme", text: "x", session: 7 }]] as const) { const r = await api(`/api/agenda/${what}`, body); assert.ok(r.status >= 400 && r.status < 500, `${what} ${JSON.stringify(body)}: ${r.status}`); }
+  for (const [what, body] of [["add", { profile: "nobody", text: "x" }], ["add", { profile: "acme", text: "" }], ["first", { profile: "acme", key: "../etc", on: true }], ["link", { profile: "acme", key: "own:1", session: "../x" }], ["attach", { profile: "acme", key: "own:1", session: "x" }], ["attach", { profile: "acme", key: "../etc", session: S }], ["add", { profile: "acme", text: "x", session: 7 }], ["level", { profile: "acme", key: "own:1", level: 5 }], ["level", { profile: "acme", key: "own:1", level: "high" }], ["level", { profile: "acme", key: "../etc", level: 1 }], ["owner", { profile: "acme", owner: "../etc", here: true }], ["owner", { profile: "acme", owner: "acme", here: "yes" }]] as const) { const r = await api(`/api/agenda/${what}`, body); assert.ok(r.status >= 400 && r.status < 500, `${what} ${JSON.stringify(body)}: ${r.status}`); }
   cookie = ""; const r = await api("/api/agenda/add", { profile: "acme", text: "No login" }); assert.equal(r.status, 401, "not without a login"); cookie = (await api("/api/login", { password: PASSWORD })).cookie;
   assert.ok(!(await own()).includes("No login"));
 });

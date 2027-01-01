@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { Agenda, movesIn } from "./agenda.tsx";
+import { movesIn } from "./agenda.tsx";
 import { refreshList, switchProfile } from "./api.ts";
 import { Home } from "./home.tsx";
 import { Icon } from "./icons.tsx";
@@ -54,8 +54,8 @@ function Toast() {
 
 /* ---------- the list and its header ---------- */
 function Side() {
-  // In the view of sessions, both lists are in one box, so that they can stand side by side. Without it, the box is not there for the layout.
-  const agenda = useApp((s) => s.agenda), tab = useApp((s) => s.tab), moves = agenda?.on ? movesIn(agenda.rows) : 0;
+  // The Sessions view is the sessions alone, at every width: the tasks are in the Tasks view.
+  const agenda = useApp((s) => s.agenda), moves = agenda?.on ? movesIn(agenda.rows) : 0;
   return <aside id="side" aria-label="Sessions">
     <header className="bar">
       <ProfilePick />
@@ -77,7 +77,7 @@ function Side() {
     <Meter />
     <SearchBox />
     <ViewSwitch where="below" />
-    <div id="both" className={agenda?.on && tab === "sessions" ? "two" : undefined}><List /><Agenda /></div>
+    <List />
     <Home />
     <Splitter label="Session list width" controls="side" range={() => [270, Math.max(270, innerWidth * .35)]} now={() => $("#side")!.offsetWidth} set={(px) => setSize("list", px)} reset={() => setSize("list", null)} hide={() => showList(false)} />
   </aside>;

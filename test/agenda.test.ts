@@ -5,7 +5,7 @@ import { delimiter, join, tmpdir } from "../src/path.ts";
 import { after, test } from "node:test";
 import { mkdtempSync, program } from "../scripts/temp.ts";
 import type { Listed } from "../src/asking.ts";
-import { keyOf, levelOf, rowsOf, type Facts, type PrFact, type SessionFact, type TicketFact } from "../src/agenda-rules.ts";
+import { keyOf, levelOf, rowsOf, stateOf, type Facts, type PrFact, type SessionFact, type TicketFact } from "../src/agenda-rules.ts";
 
 // A made-up program of GitHub: it answers what the file beside it says, or fails when that file says so.
 const bin = mkdtempSync(join(tmpdir(), "agenda-gh-")), answer = join(bin, "answer.json"), calls = join(bin, "calls"), asked = () => (existsSync(calls) ? readFileSync(calls, "utf8").length : 0);
@@ -15,7 +15,7 @@ process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
 const { endHelpers, startWith } = await import("../src/connect.ts");
 startWith(async () => ({ over: new Promise(() => {}), close: () => {}, servers: async () => [{ name: "claude.ai Mail", host: "mail.example.com", status: "connected" as const, account: true, tools: null }], call: async () => { throw new Error("nothing to ask"); } }));
 after(() => endHelpers());
-const { addOwn, agendaOf, attach, carryAgenda, forgetAgenda, isKey, isOn, linkRow, lookAgenda, moveAgenda, removeOwn, setFirst, showAgenda, undoOwn } = await import("../src/agenda.ts"), { toYours } = await import("../src/work.ts");
+const { addOwn, agendaOf, attach, carryAgenda, forgetAgenda, isKey, isOn, linkRow, lookAgenda, moveAgenda, pickOwner, removeOwn, setFirst, setLevel, showAgenda, shows, undoOwn } = await import("../src/agenda.ts"), { toYours } = await import("../src/work.ts");
 
 const NOW = Date.parse("2026-12-23T10:00:00Z"), DAY = 86_400_000, S1 = "00000000-0000-4000-8000-000000000001", S2 = "00000000-0000-4000-8000-000000000002", S3 = "00000000-0000-4000-8000-000000000003";
 const link = (number: number, repo = "acme/shop") => ({ on: "github" as const, repo, number });
@@ -81,6 +81,37 @@ test("a ticket: its priority, and who has it", () => {
   assert.deepEqual(said({ ...worked, prs: [pr(7, { state: "merged" })] }), ["move", "merged", "Merged, ticket still open", "#7 is merged, and ENG-1 is still In Review"]);
   assert.deepEqual(said({ ...worked, prs: [pr(7, { review: "approved" })] }), ["move", "ready", "Ready to merge", "#7 is approved, all checks passed"]);
   assert.deepEqual(["Urgent", "highest", "High", "medium", "Low", "Lowest", "No priority", ""].map(levelOf), [4, 4, 3, 2, 1, 1, 0, 0]);
+  // The names that teams give themselves in Jira, and the labels of GitHub.
+  assert.deepEqual(["Blocker", "Critical", "1 - Critical", "P0", "Priority: P1", "prio/high", "Sev 2", "severity: critical", "p-2", "Normal", "Minor", "P3", "sev-4"].map(levelOf), [4, 4, 4, 4, 3, 3, 3, 4, 2, 2, 1, 1, 1]);
+  assert.deepEqual(["bug", "low-hanging fruit", "Hoch", "S1", "priority", "good first issue"].map(levelOf), [0, 0, 0, 0, 0, 0], "a word that names no priority counts as none");
+});
+test("a priority on any row: yours first, then the ticket, then a label", () => {
+  const prio = (more: Partial<Facts>) => { const r = one(more); return [r.level, r.priority, r.from, r.step]; };
+  assert.deepEqual(prio({ tickets: [ticket("ENG-1", { level: 0, priority: "Hoch" })] }), [0, "Hoch", "ticket", "new"], "a word that Hwee does not know is shown as it is");
+  assert.deepEqual(prio({ tickets: [ticket("ENG-1", { level: 4, priority: "Urgent" })], levels: { "ticket:ENG-1": 1 } }), [1, "Low", "you", "new"], "yours counts before Linear's, also for the step");
+  assert.deepEqual(prio({ tickets: [ticket("ENG-1")], levels: { "ticket:ENG-1": 0 } }), [0, "", "you", "new"], "you can say none");
+  assert.deepEqual(prio({ own: [{ id: "a", text: "Fix the total", at: NOW }], levels: { "own:a": 3 } }), [3, "High", "you", "urgent"], "a high row of your own that is not started is your move, as a ticket is");
+  assert.deepEqual(prio({ prs: [pr(7, { labels: ["bug", "priority: high"] })] }), [3, "priority: high", "label", "waits"]);
+  assert.deepEqual(prio({ issues: [{ repo: "acme/shop", number: 3, title: "A bug", url: "https://github.com/acme/shop/issues/3", at: NOW, labels: ["P0", "P2"] }] }), [4, "P0", "label", "urgent"], "the highest label counts");
+  assert.deepEqual(prio({ prs: [pr(7)] }), [0, "", "", "waits"], "no source: no priority");
+  const order = rowsOf(facts({ own: [{ id: "a", text: "A", at: NOW }, { id: "b", text: "B", at: NOW - 1 }], levels: { "own:b": 2 } })).map((r) => r.key);
+  assert.deepEqual(order, ["own:b", "own:a"], "your priority sorts the rows");
+});
+test("the state in a few words is the same with every service, and without one", () => {
+  const state = (more: Partial<Facts>) => { const r = one(more); return [r.state, r.status]; };
+  assert.deepEqual(state({ own: [{ id: "a", text: "Fix the total", at: NOW }] }), ["Not started", ""]);
+  assert.deepEqual(state({ tickets: [ticket("OPS-7", { group: "doing", status: "Waiting for QA" })] }), ["Started", "Waiting for QA"], "a status that a team named itself says Started, and its own name stays for the detail");
+  assert.deepEqual(state({ tickets: [ticket("OPS-7", { group: "todo", status: "Ready for dev" })] }), ["Not started", "Ready for dev"]);
+  assert.deepEqual(state({ prs: [pr(7, { review: "approved" })] }), ["Ready to merge", ""]);
+  assert.deepEqual(state({ prs: [pr(7, { checks: "bad" })] }), ["Checks failed", ""]);
+  assert.deepEqual(state({ own: [{ id: "a", text: "Fix", at: NOW }], links: { "own:a": S1 }, sessions: [session(S1, { status: "busy" })] }), ["Working", ""]);
+  const steps = ["asks", "review", "failed", "changes", "conflict", "ready", "merged", "ended", "finished", "urgent", "works", "running", "waits", "draft", "theirs", "paused", "new"] as const;
+  for (const step of steps) assert.ok(stateOf(step).length > 0 && stateOf(step).length <= 16, `${step} has short words`);
+  // Under Your move a row says why it is your move: never the words of a row that is simply not started.
+  assert.deepEqual(state({ own: [{ id: "a", text: "Fix", at: NOW }], levels: { "own:a": 4 } }), ["Up next", ""], "an urgent row that nobody started");
+  assert.deepEqual(state({ own: [{ id: "a", text: "Fix", at: NOW }], first: ["own:a"] }), ["Up next", ""], "a row that you put first");
+  const rows = rowsOf(facts({ own: [{ id: "a", text: "A", at: NOW }, { id: "b", text: "B", at: NOW }], first: ["own:a"], levels: { "own:b": 3 }, tickets: [ticket("OPS-7", { group: "todo", level: 4, priority: "Urgent" })] }));
+  for (const r of rows.filter((x) => x.group === "move")) assert.notEqual(r.state, stateOf("new"), `${r.key} says why it is your move`);
 });
 test("an issue that is yours", () => {
   const issues = [{ repo: "acme/shop", number: 3, title: "A bug", url: "https://github.com/acme/shop/issues/3", at: NOW }];
@@ -197,6 +228,8 @@ test("what GitHub says becomes facts", () => {
   assert.deepEqual(prs.map((p) => [p.link.number, p.mine, p.asked, p.state, p.review, p.conflict, p.checks]), [[1, true, false, "open", "approved", false, "good"], [2, true, false, "open", "approved", false, "good"], [3, true, false, "draft", "changes", true, "none"], [4, true, false, "open", "none", false, "bad"], [9, false, true, "open", "none", false, "wait"]]);
   assert.deepEqual(issues, [{ repo: "acme/shop", number: 3, title: "A bug", url: "https://github.com/acme/shop/issues/3", at: Date.parse("2026-12-23T09:00:00Z") }]);
   assert.deepEqual(toYours({}), { login: "", prs: [], issues: [] });
+  const labelled = toYours(answers([node(1, { labels: { nodes: [{ name: "P1" }, { name: "bug" }] } })], [], [{ number: 3, title: "A bug", url: "https://github.com/acme/shop/issues/3", updatedAt: "2026-12-23T09:00:00Z", repository: { nameWithOwner: "acme/shop" }, labels: { nodes: [{ name: "urgent" }] } }]).data);
+  assert.deepEqual([labelled.prs[0].labels, labelled.issues[0].labels], [["P1", "bug"], ["urgent"]], "the labels come with them");
 });
 test("rows from GitHub: kept while it fails, and each profile shows the owners of its own sessions", async () => {
   forgetAgenda("acme"); forgetAgenda("private"); await lookAgenda("acme"); // one that still runs has the old answer
@@ -212,4 +245,32 @@ test("rows from GitHub: kept while it fails, and each profile shows the owners o
   writeFileSync(answer, "fail"); await new Promise((r) => setTimeout(r, 5_100)); await lookAgenda("acme"); // Reload counts after 5 seconds
   const { rows, sources } = agendaOf("acme", [], NOW);
   assert.deepEqual([rows.length, sources[0].problem], [3, "GitHub is down"], "the last good answer stays, with the reason");
+});
+
+test("each owner on GitHub shows in the profile that works most for it, and your choice counts first", () => {
+  forgetAgenda("acme"); forgetAgenda("private");
+  const work = (p: string, n: number, repo: string, at = NOW) => Array.from({ length: n }, (_, i) => listed(`00000000-0000-4000-8000-0000000001${p.length}${i}`.slice(0, 36), { profile: p, updatedAt: at, pulls: [link(1, repo)] }));
+  assert.deepEqual([shows("acme", "shop"), shows("private", "shop")], [true, true], "an owner that no profile knows shows in all");
+  agendaOf("acme", work("acme", 5, "shop/web", NOW + 1000), NOW); agendaOf("private", work("private", 2, "shop/web"), NOW);
+  assert.deepEqual([shows("acme", "shop"), shows("private", "shop")], [true, false], "5 sessions beat 2");
+  agendaOf("private", [...work("private", 5, "shop/web", NOW + 1000), listed(S3, { profile: "private", pulls: [], prs: [1] })], NOW);
+  assert.deepEqual([shows("acme", "shop"), shows("private", "shop")], [true, true], "two that are equal both show it; a number alone counts for nothing");
+  agendaOf("private", work("private", 9, "shop/web", NOW - 20 * DAY), NOW);
+  assert.deepEqual([shows("acme", "shop"), shows("private", "shop")], [true, false], "a session older than 14 days counts for nothing, and the count is new each time");
+  agendaOf("acme", work("acme", 1, "shop/web", NOW + 5000), NOW + 5000); agendaOf("acme", [], NOW + 30 * DAY); agendaOf("private", [], NOW + 30 * DAY);
+  assert.deepEqual([shows("acme", "shop"), shows("private", "shop")], [true, false], "with no session any more, the one that worked there last keeps it");
+  pickOwner("private", "shop", true);
+  assert.deepEqual([shows("acme", "shop"), shows("private", "shop")], [true, true], "your choice counts before the count");
+  pickOwner("acme", "shop", false);
+  assert.deepEqual([shows("acme", "shop"), shows("private", "shop")], [false, true]);
+  pickOwner("private", "shop", null);
+  assert.equal(shows("private", "shop"), true, "the one that shows it said no, so the other one shows it: a row is never lost");
+  forgetAgenda("acme"); forgetAgenda("private");
+});
+test("your priority for a row is kept, and goes with a row you remove", () => {
+  forgetAgenda("private"); const p = "private", key = addOwn(p, "Write the report")!, row = () => agendaOf(p, [], NOW).rows[0];
+  setLevel(p, key, 4); assert.deepEqual([row().level, row().priority, row().from, row().group], [4, "Urgent", "you", "move"]);
+  removeOwn(p, key.slice(4)); undoOwn(p); assert.equal(row().level, 4, "Undo brings it back");
+  setLevel(p, key, null); assert.deepEqual([row().level, row().from], [0, ""]);
+  forgetAgenda(p);
 });

@@ -69,7 +69,7 @@ input.flip { position: relative; appearance: none; width: 36px; height: 22px; mi
 /* In a row they are only icons. */
 .do .mini { justify-content: center; width: 28px; padding: 0; border: 0; background: none; } .do .mini:hover, .do .more:hover { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--text); } .do .mini span { display: none; }
 /* A finger pushes a row to the left: swipe.ts. */
-:is(.row, .todo)[data-swipe] { touch-action: pan-y; } :is(.row, .todo)[data-swipe]:not(.pushed) > * { transition: translate .15s; } .row.pushed, .todo.pushed { overflow: hidden; background: var(--on); } .row.pushed > *, .todo.pushed > * { translate: var(--by) 0; } .row.pushed > a, .todo.pushed > .open { background: var(--panel); } .row.pushed > .do, .todo.pushed > .acts { visibility: hidden; } .todo.pushed::after, .row.pushed::after { content: attr(data-swipe); position: absolute; inset: 0 16px 0 auto; display: flex; align-items: center; color: var(--soft); font-size: var(--f13); } .todo.far::after, .row.far::after { color: var(--text); font-weight: 600; }
+.row[data-swipe] { touch-action: pan-y; } .row[data-swipe]:not(.pushed) > * { transition: translate .15s; } .row.pushed { overflow: hidden; background: var(--on); } .row.pushed > * { translate: var(--by) 0; } .row.pushed > a { background: var(--panel); } .row.pushed > .do { visibility: hidden; } .row.pushed::after { content: attr(data-swipe); position: absolute; inset: 0 16px 0 auto; display: flex; align-items: center; color: var(--soft); font-size: var(--f13); } .row.far::after { color: var(--text); font-weight: 600; }
 .reply { margin: 4px 0 12px; padding: 10px 12px 12px; border: 1px solid var(--line2); border-radius: 12px; background: var(--sunk); } .reply p { margin: 0 4px 8px; font-size: var(--f14); } .reply b { font-weight: 600; } .reply small { display: block; font-size: var(--f13); color: var(--soft); } .reply .act { align-items: center; } .reply .mini { border: 0; background: none; }
 .mcp { margin: 0; padding: 0; list-style: none; font-size: var(--f14); } .mcp li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; padding: 8px 0; border-top: 1px solid var(--line); } .mcp li:first-child { border-top: 0; } .mcp li:has(> .copy) { flex-wrap: nowrap; } .mcp b { min-width: 0; font-weight: 500; overflow-wrap: anywhere; } .mcp small { font-size: var(--f13); color: var(--soft); } .mcp .why { flex: 0 0 100%; overflow-wrap: anywhere; } .panel h4.error { color: var(--bad); }
 .how { margin: 0; padding-left: 22px; line-height: 1.7; }
@@ -120,34 +120,17 @@ body:not(.detail) #side { background: var(--panel); } body:not(.detail) :is(.bar
 }
 .empty { padding: 24px 8px; color: var(--soft); }
 /* ---------- the to-do list (web/src/agenda.tsx) ---------- */
-/* In the view of sessions both lists are in one box. It is there for the layout only when they stand side by side: from 1100px. Below that, the view of sessions shows the sessions alone. */
-#both { display: contents; } #agenda { display: none; }
-/* Tasks or Sessions: in the bar on a wide screen, under the search on a phone. Beside a session the list is the one of sessions. */
+/* Tasks or Sessions: in the bar on a wide screen, under the search on a phone. The Sessions view is the sessions alone, and beside a session the list is the one of sessions. */
 .homeview { display: none; gap: 2px; padding: 2px; border-radius: 8px; background: var(--sunk); }
 .homeview button { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 0 12px; border: 0; border-radius: 5px; background: none; color: var(--soft); font: inherit; font-size: var(--f13); cursor: pointer; } .homeview button:hover { color: var(--text); }
 .homeview [aria-selected="true"] { background: var(--on); color: var(--text); font-weight: 500; } .homeview small { font-size: var(--f12); font-weight: 600; font-variant-numeric: tabular-nums; } .homeview .need { color: var(--warn); }
 @media (min-width: 801px) { body:not(.detail) .homeview.head { display: inline-flex; flex: none; margin-right: 6px; } .homeview.head button { flex: none; } }
 @media (max-width: 800px) { body:not(.detail) .homeview.below { display: flex; width: calc(100% - 32px); margin: 0 16px 6px; } }
-@media (min-width: 1100px) {
-  body:not(.detail) #both.two { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); grid-template-rows: minmax(0, 1fr); gap: 0 24px; flex: 1; min-height: 0; width: 100%; max-width: var(--home); margin-inline: auto; padding-inline: 16px; }
-  /* With the name of the box, so that the tab of a narrower window does not hide a list here. */
-  body:not(.detail) #both.two > #list { display: block; width: auto; max-width: none; margin: 0; padding-inline: 0; } body:not(.detail) #both.two > #agenda { display: flex; width: auto; max-width: none; margin: 0; padding-inline: 0; }
-  /* In the narrower column a session is one short line, as beside a conversation: its name, its pull request and its time. */
-  body:not(.detail) .two .row > a { display: flex; min-height: calc(34px * var(--sp)); } body:not(.detail) .two .row :is(.l, .p) { display: none; } body:not(.detail) .two .row > a > .tag + .t { padding-left: 0; } body:not(.detail) .two .cards { display: block; } body:not(.detail) .two .card { margin: 0 0 8px; }
-}
-#agenda { flex-direction: column; min-width: 0; min-height: 0; font-size: var(--f14); }
-#agenda > header { display: flex; align-items: center; gap: 2px; min-height: 36px; padding-left: 8px; } #agenda h2 { flex: none; margin: 0 auto 0 0; padding-right: 10px; font-size: var(--f15); font-weight: 600; } #agenda .from { min-width: 0; margin-right: 4px; font-size: var(--f12); color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #agenda .from.error { color: var(--bad); } #agenda > header .ico { flex: none; width: 30px; height: 30px; } #agenda > header .ico svg { width: 16px; height: 16px; }
 .addrow { display: flex; align-items: center; gap: 4px; margin: 2px 0 4px; } .addrow input { flex: 1; min-width: 0; } .addrow .ico { flex: none; }
-.todos2 { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: calc(16px + env(safe-area-inset-bottom)); } .todos2 .empty small { display: block; margin-top: 8px; font-size: var(--f13); }
-#agenda h3 { display: flex; align-items: baseline; gap: 6px; margin: 14px 8px 4px; font-size: var(--f12); font-weight: 500; color: var(--soft); } #agenda section:first-child h3 { margin-top: 6px; } #agenda h3 small { font-size: inherit; font-weight: 400; font-variant-numeric: tabular-nums; } #agenda .move h3 small { color: var(--warn); font-weight: 600; }
-.todo { position: relative; display: flex; align-items: center; border-radius: 8px; } .todo:hover { background: var(--hover); } :is(.row, .card)[data-hot] { background: var(--hover); }
-.todo .open { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; grid-template-areas: "sign at ref" ". why why"; align-items: center; gap: 1px 8px; flex: 1; min-width: 0; padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
-.todo .at { grid-area: at; font-size: var(--f15); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .todo .ref { grid-area: ref; font-size: var(--f12); color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.todo .why { grid-area: why; font-size: var(--f13); color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .todo .why:empty { display: none; } .todo .why b { font-weight: 600; color: var(--text); } .todo:is(.asks, .failed, .changes, .conflict, .urgent) .why b { color: var(--warn); } .todo:is(.ready, .merged) .why b { color: var(--ghok); } .todo .why small { font-size: inherit; } .todo .why small:not(:first-child)::before { content: " · "; }
-.sign { grid-area: sign; display: grid; place-items: center; width: 18px; height: 18px; color: var(--soft); font-style: normal; } .sign svg { width: 16px; height: 16px; } .sign .dot { width: 6px; height: 6px; background: var(--soft); } .sign:is(.high, .urgent) { color: var(--warn); } .sign.first { color: var(--accent); }
-.tact { display: flex; flex: none; align-items: center; gap: 2px; padding-right: 6px; } .tact .ico { width: 28px; height: 28px; } .tact .ico svg { width: 16px; height: 16px; } .tact [aria-pressed="true"] { color: var(--accent); } .tact .mini { min-height: 26px; }
-@media (pointer: fine) and (min-width: 801px) { .tact .more { display: none; } .tact .fine { opacity: 0; } .todo:is(:hover, :focus-within) .fine, .tact .fine[aria-pressed="true"] { opacity: 1; } }
-.lowfold { display: flex; align-items: center; gap: 6px; min-height: 30px; margin-top: 2px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--soft); font: inherit; font-size: var(--f13); cursor: pointer; } .lowfold:hover { color: var(--text); } .lowfold svg { width: 14px; height: 14px; }
+.todo { position: relative; display: flex; align-items: center; border-radius: 8px; } .todo:hover { background: var(--hover); }
+.todo .open { display: flex; align-items: center; flex: 1; min-width: 0; padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.todo .at { font-size: var(--f15); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .todo .ref { font-size: var(--f12); color: var(--soft); opacity: .8; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tact { display: flex; flex: none; align-items: center; gap: 2px; padding-right: 6px; } .tact .ico { width: 28px; height: 28px; } .tact .ico svg { width: 16px; height: 16px; }
 /* How many rows are your move, on the way back to the start page. */
 #home { position: relative; } #home small { position: absolute; top: 0; right: -2px; color: var(--warn); font-size: var(--f12); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
 #toast button { margin-left: 14px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
@@ -409,7 +392,7 @@ dialog::backdrop { background: var(--shade, rgb(0 0 0 / .4)); /* an older browse
   /* Also where a mouse gets less. */
   .siderow, .sidetools button, .side .work > div > button { min-height: 44px; } .side .where, .siderow, .side .work { font-size: var(--f15); }
   .panelhead .ico, .do .mini, .do .more { width: 44px; height: 44px; } .panelhead { padding-right: 6px; } .btn:is(.btn, .work .btn, .detail .card .btn, .enter .btn, .remark .btn, .remarkbar .btn, .earlier .btn), .choices button:has(> svg), .choices button, .menu button, .prtabs button, .server .line .chips label, .turn { min-height: 44px; }
-  .tact .fine { display: none; } .tact .more, #agenda > header .ico, .addrow .ico { width: 44px; height: 44px; } .tact .more svg { width: 20px; height: 20px; } .tact .mini, .homeview button, .lowfold, #list .in.closed { min-height: 44px; } .tact .mini { padding: 0 14px; } .todo .open { padding-block: 10px; } .todo .why { white-space: normal; } .tact { padding-right: 0; }
+  .tact .more, .addrow .ico { width: 44px; height: 44px; } .tact .more svg { width: 20px; height: 20px; } .homeview button, #list .in.showmore { min-height: 44px; } .todo .open { padding-block: 10px; } .tact { padding-right: 0; }
   .ico { width: 44px; height: 44px; } .btn, .mini { min-height: 44px; } .row > a { min-height: max(48px, calc(48px * var(--sp))); } .p, time { font-size: var(--f13); } #list h2 { font-size: var(--f13); } #list h2 button { min-height: 44px; } #list h2:has(button) { margin-top: 4px; }
   .bar h1, .picks .quiet, .stats button, #strip button, #strip .onward { min-height: 44px; } .picks .quiet { padding: 0 4px; } .picks .quiet:has([name="mode"]) { flex: none; /* what Claude may do is never cut off */ } .voice:not([data-step="off"]) { margin-left: auto; } .picks:has(+ .voice:not([data-step="off"])) { display: none; } .send { min-width: 40px; height: 40px; } .steps > summary { min-height: 40px; }
 }
@@ -632,21 +615,40 @@ body:is(.reviewing, .sided) #review:not([hidden], [data-still]) { animation: rig
 .taskstop .ico { flex: none; width: 30px; height: 30px; } .taskstop .ico svg { width: 16px; height: 16px; }
 #list .task { margin-top: 4px; } #list .task .at { font-weight: 500; }
 #list .in { padding-left: 26px; } #list.tasks .cards { display: block; } #list.tasks .cards > .card + .card { margin-top: 8px; } #list .in .card { margin: 2px 0 8px; }
-#list .in.closed { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding-right: 8px; border: 0; border-radius: 8px; background: none; color: var(--soft); font: inherit; font-size: var(--f13); text-align: left; cursor: pointer; } #list .in.closed:hover { color: var(--text); } #list .in.closed svg { width: 14px; height: 14px; }
+#list .in.showmore { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding-right: 8px; border: 0; border-radius: 8px; background: none; color: var(--soft); font: inherit; font-size: var(--f13); text-align: left; cursor: pointer; } #list .in.showmore:hover { color: var(--text); } #list .in.showmore svg { width: 14px; height: 14px; }
 @media (min-width: 801px) {
-  /* On a wide screen a heading is one line: the name on the left, what is true now on the right. */
-  #list .task .open { grid-template-columns: 18px minmax(0, max-content) auto minmax(0, 1fr); grid-template-areas: "sign at ref why"; gap: 0 10px; }
-  #list .task .why { text-align: right; }
-  /* With a mouse the buttons of a task come over the right end of its line, so the line keeps its width. */
-  @media (pointer: fine) { #list .task .tact { position: absolute; top: 50%; right: 0; translate: 0 -50%; padding-left: 12px; border-radius: 8px; background: var(--hover); opacity: 0; } #list .task:is(:hover, :focus-within) .tact { opacity: 1; } #list .task .tact .mini { opacity: 1; } #list .task .open { padding-right: 60px; } }
+  /* An open task shows its sessions with their name and time only: the whole line is one press away. */
+  #list.tasks .in .row :is(.l, .pr) { display: none; } body:not(.detail) #list.tasks .in .row > a > .t { grid-column: 2 / 4; }
   /* A question under a task is one block: what it asks on the left, the answer on the right. */
   #list.tasks .card { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; padding: 10px 14px; } #list.tasks .card > * { grid-column: 1; }
   #list.tasks .card > .actions { grid-column: 2; grid-row: 1 / span 3; align-self: center; margin: 0; padding: 0; } #list.tasks .card > :is(code, span) { margin-top: 6px; }
 }
 @media (max-width: 800px) {
-  /* On a phone the name of a task wraps, and a second session starts from its menu. A problem of a source still shows. */
-  #list .task .at { white-space: normal; } #list .task .tact .mini.add { display: none; } .taskstop .from:not(.error) { display: none; } #list .in { padding-left: 18px; }
+  /* On a phone a problem of a source still shows, and the buttons of an open task are easy to press. */
+  .taskstop .from:not(.error) { display: none; } #list .in { padding-left: 18px; } #list .taskbtns .btn, #list .in.showmore { min-height: 44px; }
 }
+/* A task is one line: its priority as a word, its name, its state in a few words, and how many sessions it has. The state words are Hwee's own, so they are the same with every service. */
+:root { --p4: var(--bad); --p3: var(--hue-orange); --p2: light-dark(#735600, #e8c24a); --p1: var(--soft); }
+.prio { flex: none; display: inline-block; width: 64px; height: 22px; padding: 0 6px; border-radius: 5px; font-size: var(--f12); font-weight: 600; font-style: normal; line-height: 22px; text-align: center; color: var(--soft); background: color-mix(in srgb, currentColor 13%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prio.p4 { color: var(--p4); } .prio.p3 { color: var(--p3); } .prio.p2 { color: var(--p2); } .prio.p1 { color: var(--p1); } .prio.none { background: none; }
+#list .task .open { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+#list .task .at { flex: 0 1 auto; min-width: 0; } #list .task .at svg { width: 13px; height: 13px; margin-right: 6px; vertical-align: -1px; color: var(--soft); } #list .task .ref { flex: none; }
+.taskstate { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; margin-left: auto; padding: 0 10px; border-radius: 99px; font-size: var(--f13); font-weight: 500; white-space: nowrap; color: var(--soft); background: color-mix(in srgb, currentColor 11%, transparent); }
+.taskstate::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.taskstate:is([data-step=asks], [data-step=failed], [data-step=changes], [data-step=conflict], [data-step=review], [data-step=ended]) { color: var(--warn); } .taskstate:is([data-step=ready], [data-step=merged]) { color: var(--ghok); } .taskstate:is([data-step=works], [data-step=running]) { color: var(--link); } .taskstate[data-step=urgent], .first .taskstate[data-step=new] { color: var(--warn); }
+#list .task .taskcount { flex: none; width: 84px; font-size: var(--f13); color: var(--soft); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#list .task.isopen { background: var(--hover); }
+@media (pointer: fine) and (min-width: 801px) { #list .task .tact .more { opacity: 0; } #list .task:is(:hover, :focus-within) .tact .more { opacity: 1; } }
+/* An open task: why it is in its state, its sessions, its buttons. */
+#list .tasksempty { max-width: 72ch; } #list .tasksempty small { display: block; margin-top: 8px; font-size: var(--f13); }
+#list .taskwhy { margin: 0; padding: 6px 8px 4px 34px; font-size: var(--f14); color: var(--soft); overflow-wrap: anywhere; } #list .taskwhy small { display: block; margin-top: 2px; font-size: var(--f13); }
+#list .taskbtns { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 12px 26px; } #list .taskbtns .btn { gap: 6px; min-height: 30px; padding: 0 12px; font-size: var(--f13); } #list .taskbtns .btn svg { width: 14px; height: 14px; }
+@media (max-width: 800px) {
+  /* On a phone: the priority and the name on top, and the name wraps. The number, the state and the sessions are on a second line. */
+  #list .task .open { flex-wrap: wrap; gap: 6px 10px; padding-block: 10px; } #list .task .at { flex: 1 1 calc(100% - 80px); white-space: normal; } #list .task .open:not(:has(.prio)) .at { flex-basis: 100%; }
+  #list .task .prio { align-self: flex-start; margin-top: 1px; } #list .task .taskstate { margin-left: 0; } #list .task .taskcount { width: auto; }
+}
+
 /* The choice of a task for a session. */
 .taskfind { width: 100%; margin: 0 0 8px; } .tasklist b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tasklist > button:has(> svg) { grid-template-columns: 16px minmax(0, 1fr); } .tasklist > button small { grid-column: 2; }
 
@@ -665,12 +667,8 @@ body:is(.reviewing, .sided) #review:not([hidden], [data-still]) { animation: rig
 body:not(.detail) .card { border-color: transparent; box-shadow: none; background: color-mix(in srgb, var(--warn) 5%, var(--panel)); }
 body:not(.detail) .card .actions .btn { min-height: 30px; padding: 0 12px; font-size: var(--f13); }
 body:not(.detail) .card .actions .btn:not(.primary) { border-color: transparent; background: none; color: var(--soft); } body:not(.detail) .card .actions .btn:not(.primary):hover { color: var(--text); background: var(--hover); }
-#agenda .todo .open { grid-template-columns: 18px minmax(0, max-content) auto minmax(0, 1fr); grid-template-areas: "sign at ref ." ". why why why"; gap: 2px 10px; }
-.todo .ref { font-size: var(--f12); opacity: .8; }
-.todo .why b { font-weight: 500; color: var(--soft); } .todo:is(.asks, .failed, .changes, .conflict, .urgent, .ended) .why b { color: var(--warn); } .todo:is(.ready, .merged) .why b { color: var(--ghok); }
 .addrow { gap: 0; margin: 0 0 6px; } .addrow .ico { order: -1; width: 34px; color: var(--soft); }
 .addrow input { border-color: transparent; background: none; padding-left: 8px; } .addrow input:hover { background: var(--hover); }
 @media (pointer: fine) and (min-width: 801px) {
-  .tact .mini { opacity: 0; } .todo:is(:hover, :focus-within) .mini { opacity: 1; }
   body:not(.detail) .row .do .more { opacity: 0; } body:not(.detail) .row:is(:hover, .picked, :focus-within) .do .more { opacity: 1; }
 }

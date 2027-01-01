@@ -9,8 +9,8 @@ import type { Profile } from "./profile.ts";
 /** What you typed yourself. */
 export type Own = { id: string; text: string; at: number };
 /** A pull request, as far as the list needs it. */
-export type PrFact = { link: PrLink; title: string; url: string; author: string; /** You made it. */ mine: boolean; /** Somebody asks your review. */ asked: boolean; state: "open" | "draft" | "merged" | "closed"; review: "approved" | "changes" | "none"; conflict: boolean; /** All of its checks together. "none": nothing ran. */ checks: "good" | "bad" | "wait" | "none"; at: number };
-export type IssueFact = { repo: string; number: number; title: string; url: string; at: number };
+export type PrFact = { link: PrLink; title: string; url: string; author: string; /** You made it. */ mine: boolean; /** Somebody asks your review. */ asked: boolean; state: "open" | "draft" | "merged" | "closed"; review: "approved" | "changes" | "none"; conflict: boolean; /** All of its checks together. "none": nothing ran. */ checks: "good" | "bad" | "wait" | "none"; at: number; /** Its labels on GitHub. A label like "priority: high" or "P1" gives the row a priority. */ labels?: string[] };
+export type IssueFact = { repo: string; number: number; title: string; url: string; at: number; labels?: string[] };
 /** A ticket in Linear or Jira. `level`: 0 none, 1 low, 2 medium, 3 high, 4 urgent. `priority` is the word of the service. */
 export type TicketFact = { id: string; title: string; url: string; status: string; group: "todo" | "doing" | "done" | "dropped"; level: number; priority: string; /** It is yours. Else you follow the ticket of `person`. */ mine: boolean; person: string; changed: number };
 export type SessionFact = { id: string; profile: Profile; title: string; cwd: string; status: "needs-you" | "busy" | "idle" | "stopped"; /** It waits for your answer. */ asks: boolean; question: string; pulls: PrLink[]; /** The ticket it works on. "": none that Hwee knows. */ ticket: string; at: number };
@@ -23,27 +23,40 @@ export type Row = {
   /** "#7" or "ENG-12". Empty for your own rows. */ ref: string; /** Its page on GitHub, Linear or Jira. */ url: string;
   group: Group; step: Step; /** The reason, written from what is true now. `lead` is its first words. */ lead: string; why: string;
   /** You put it first. */ first: boolean; level: number; priority: string;
+  /** Where the priority comes from. "": it has none. */ from: "you" | "ticket" | "label" | "";
+  /** A few words for its state, the same with every service and without one. */ state: string; /** The status of its ticket, in the words of the service. "": no ticket. */ status: string;
   /** The session that says most about it. `closed`: it is under Earlier, or older than the list. `more`: so many other sessions work on it too. A page from before 1.41 reads only this. */ session?: { id: string; profile: Profile; closed: boolean; more: number };
   /** Every session of the list that works on it, the open ones first, the newest first. A session is under one row at most. */ sessions?: { id: string; profile: Profile; closed: boolean }[];
   /** What Start puts before your message. */ say: string; /** The folder Start proposes. "": the usual one. */ folder: string; at: number;
 };
 export type Facts = { own: Own[]; prs: PrFact[]; issues: IssueFact[]; tickets: TicketFact[]; sessions: SessionFact[]; /** The keys you put first, the latest last. */ first: string[]; /** The session that Start made for a row, by key. */ links: Record<string, string>;
-  /** The row where you put a session yourself, by the id of the session. "": under no row. It counts before everything else. */ hand?: Record<string, string>; now: number };
+  /** The row where you put a session yourself, by the id of the session. "": under no row. It counts before everything else. */ hand?: Record<string, string>; /** The priority you gave a row yourself, by key: 0 none to 4 urgent. It counts before the one of the service. */ levels?: Record<string, number>; now: number };
 
 export const keyOf = { own: (id: string) => `own:${id}`, pr: (l: PrLink) => `pr:${nameOf(l)}`, issue: (i: { repo: string; number: number }) => `issue:${i.repo}#${i.number}`, ticket: (id: string) => `ticket:${id}` };
-/** The words of Linear and of Jira for a priority. */
-const LEVELS: [RegExp, number][] = [[/^(urgent|highest|critical|blocker)$/i, 4], [/^(high|major)$/i, 3], [/^(medium|normal)$/i, 2], [/^(low|lowest|minor|trivial)$/i, 1]];
-export const levelOf = (priority: string): number => LEVELS.find(([form]) => form.test(priority.trim()))?.[1] ?? 0;
+/** The words for a priority: of Linear, of Jira with its own names, and of labels on GitHub such as "priority: high", "P1" or "sev-2". Another word counts as no level: the page shows it as it is. */
+const LEVELS: [RegExp, number][] = [[/^(urgent|highest|critical|blocker|showstopper|emergency|asap|p0|sev0|sev1)$/, 4], [/^(high|major|important|p1|sev2)$/, 3], [/^(medium|normal|moderate|p2|sev3)$/, 2], [/^(low|lowest|minor|trivial|p3|p4|p5|sev4|sev5)$/, 1]];
+/** "Priority: P1", "prio/high", "Sev 2", "severity: critical" and "1 - Critical" are read too. */
+const plainOf = (word: string) => word.trim().toLowerCase().replace(/^(priority|prio|pri)\s*[:/=_ -]\s*/, "").replace(/^severity/, "sev").replace(/^(sev|p)\s*[-_:/ ]?\s*(\d)$/, "$1$2").replace(/^sev\s*[:/=_ -]\s*(?=[a-z])/, "").replace(/^\d\s*[-:.)]\s*(?=[a-z])/, "");
+export const levelOf = (priority: string): number => { const word = plainOf(priority); return LEVELS.find(([form]) => form.test(word))?.[1] ?? 0; };
+/** A label of GitHub counts only when it names a priority. "bug" or "low-hanging fruit" do not. */
+const labelLevel = (labels: string[] = []): { level: number; word: string } => { const best = labels.map((l) => ({ level: levelOf(l), word: l })).filter((l) => l.level).sort((a, b) => b.level - a.level)[0]; return best ?? { level: 0, word: "" }; };
+const WORDS = ["", "Low", "Medium", "High", "Urgent"];
 
 const DAY = 86_400_000;
 const days = (from: number, now: number) => { const n = Math.floor((now - from) / DAY); return n < 1 ? "today" : n === 1 ? "for 1 day" : `for ${n} days`; };
 const GROUP: Record<Step, Group> = { asks: "move", review: "move", failed: "move", changes: "move", conflict: "move", ready: "move", merged: "move", ended: "move", finished: "move", urgent: "move", works: "wait", running: "wait", waits: "wait", draft: "wait", theirs: "wait", paused: "new", new: "new" };
+/** The state of a row in a few words. They come from what Hwee knows itself: its sessions, its pull request, and the group of its ticket's status. So a status that a team named itself, or no service at all, gives the same words. */
+const STATE: Record<Step, string> = { asks: "Claude asks", review: "Review asked", failed: "Checks failed", changes: "Changes asked", conflict: "Conflict", ready: "Ready to merge", merged: "Merged", ended: "Closed",
+  finished: "Claude finished", urgent: "Up next", works: "Working", running: "Checks run", waits: "In review", draft: "Draft", theirs: "Someone else's", paused: "Paused", new: "Not started" };
+/** The state in a few words. `first`: you put the row first, so one that nobody started is up next, as an urgent one is: under Your move it never says only "Not started". */
+export const stateOf = (step: Step, ticket?: TicketFact, pr?: PrFact, first = false): string => (step === "new" && ticket?.group === "doing" ? "Started" : step === "new" && first ? STATE.urgent : step === "ended" && !ticket && pr?.state === "merged" ? "Merged" : STATE[step]);
 /** How near a row is to its end: between two rows of the same priority, the nearer one is first. */
 const NEAR: Record<Step, number> = { ready: 9, merged: 8, ended: 8, review: 7, waits: 6, running: 5, changes: 4, failed: 4, conflict: 4, draft: 3, finished: 2, works: 2, theirs: 1, paused: 1, urgent: 0, new: 0, asks: 0 };
 
 type Said = { step: Step; lead: string; why: string };
 /** The first rule that is true says it. Claude that waits for you comes before everything, because it blocks work that runs. */
-function say(kind: Row["kind"], pr: PrFact | undefined, ticket: TicketFact | undefined, session: SessionFact | undefined, known: boolean, now: number): Said {
+/** `prio`: the priority that counts, yours or the one of the service. */
+function say(kind: Row["kind"], pr: PrFact | undefined, ticket: TicketFact | undefined, session: SessionFact | undefined, known: boolean, now: number, prio: { level: number; word: string }): Said {
   const ref = pr ? `#${pr.link.number}` : "", open = pr?.state === "open" || pr?.state === "draft";
   if (session && session.status !== "stopped" && (session.status === "needs-you" || session.asks)) return { step: "asks", lead: "Claude asks you", why: session.question || "Its session waits for your answer" };
   if (session?.status === "busy") return { step: "works", lead: "Claude works on it", why: pr && open ? `${ref} is open` : "" };
@@ -67,7 +80,7 @@ function say(kind: Row["kind"], pr: PrFact | undefined, ticket: TicketFact | und
   if (ticket && !ticket.mine) return { step: "theirs", lead: `${ticket.person || "Somebody else"} has it`, why: `${ticket.status}, no change ${days(ticket.changed, now)}` };
   if (session && session.status !== "stopped") return { step: "finished", lead: "Claude finished", why: "Read its answer in the session" };
   if (session || known) return { step: "paused", lead: "Paused", why: "Its session is under Earlier" };
-  if (ticket && ticket.level >= 3 && ticket.group === "todo") return { step: "urgent", lead: `${ticket.priority} priority, not started`, why: ticket.status };
+  if (prio.level >= 3 && (ticket ? ticket.group === "todo" : kind !== "pr")) return { step: "urgent", lead: `${prio.word} priority, not started`, why: ticket?.status ?? "" };
   return { step: "new", lead: "", why: ticket ? (ticket.group === "doing" ? `${ticket.status}, no session yet` : ticket.status) : kind === "issue" ? "Assigned to you" : kind === "pr" ? `${ref} is closed` : "" };
 }
 
@@ -79,18 +92,18 @@ const line = (text: string) => text.split("\n")[0].trim().slice(0, 200);
 const rank = (s: SessionFact) => (s.status === "stopped" ? 0 : s.status === "needs-you" || s.asks ? 3 : s.status === "busy" ? 2 : 1);
 
 /** Every row, in the order of the list: your move, waiting, not started. Each session is under one row at most: where you put it, else the row that Start made it for, else the ticket or the pull request it names. */
-export function rowsOf({ own, prs, issues, tickets, sessions, first, links, hand = {}, now }: Facts): Row[] {
+export function rowsOf({ own, prs, issues, tickets, sessions, first, links, hand = {}, levels = {}, now }: Facts): Row[] {
   const byPr = new Map(prs.map((p) => [nameOf(p.link), p])), rows: Row[] = [];
   const newest = (of: SessionFact[]) => [...of].sort((a, b) => Number(b.status !== "stopped") - Number(a.status !== "stopped") || b.at - a.at);
   const folderOf = (repo: string) => newest(sessions.filter((s) => !s.cwd.includes("/worktrees/") && s.pulls.some((l) => l.repo === repo)))[0]?.cwd ?? "";
   const isOpen = (pr: PrFact) => pr.state === "open" || pr.state === "draft", shows = (pr: PrFact) => isOpen(pr) && (pr.mine || pr.asked);
   const ended = (t: TicketFact) => t.group === "done" || t.group === "dropped";
 
-  type Base = Pick<Row, "key" | "kind" | "title" | "ref" | "url" | "say" | "at"> & { folder?: string; ticket?: TicketFact; pr?: PrFact };
+  type Base = Pick<Row, "key" | "kind" | "title" | "ref" | "url" | "say" | "at"> & { folder?: string; ticket?: TicketFact; pr?: PrFact; labels?: string[] };
   const bases = new Map<string, Base>();
   for (const item of own) bases.set(keyOf.own(item.id), { key: keyOf.own(item.id), kind: "own", title: line(item.text), ref: "", url: "", say: item.text, folder: "", at: item.at });
   for (const t of tickets) bases.set(keyOf.ticket(t.id), { key: keyOf.ticket(t.id), kind: "ticket", title: t.title, ref: t.id, url: t.url, say: `${t.id}: ${t.title}\n${t.url}`, at: t.changed, ticket: t });
-  for (const i of issues) bases.set(keyOf.issue(i), { key: keyOf.issue(i), kind: "issue", title: i.title, ref: `#${i.number}`, url: i.url, say: `Issue: ${i.title}\n${i.url}`, folder: folderOf(i.repo), at: i.at });
+  for (const i of issues) bases.set(keyOf.issue(i), { key: keyOf.issue(i), kind: "issue", title: i.title, ref: `#${i.number}`, url: i.url, say: `Issue: ${i.title}\n${i.url}`, folder: folderOf(i.repo), at: i.at, labels: i.labels });
   const isRow = (key: string) => bases.has(key) || (key.startsWith("pr:") && byPr.has(key.slice(3)));
 
   // Where each session goes. A place whose row is not here now (Linear does not answer, or you removed the row) is passed over, and kept.
@@ -111,11 +124,15 @@ export function rowsOf({ own, prs, issues, tickets, sessions, first, links, hand
   }
 
   const add = (base: Base) => {
-    const { ticket, pr, folder, ...row } = base, all = newest(under(base.key)), [lead] = [...all].sort((a, b) => rank(b) - rank(a));
+    const { ticket, pr, folder, labels, ...row } = base, all = newest(under(base.key)), [lead] = [...all].sort((a, b) => rank(b) - rank(a));
+    // Yours first, then the ticket's, then a label of the pull request or the issue.
+    const label = labelLevel(pr?.labels ?? labels), yours = Object.hasOwn(levels, base.key) ? Math.min(4, Math.max(0, Math.round(levels[base.key]))) : -1;
+    const prio = yours >= 0 ? { level: yours, word: WORDS[yours], from: "you" as const } : ticket?.priority ? { level: ticket.level, word: ticket.priority, from: "ticket" as const }
+      : label.level ? { ...label, from: "label" as const } : { level: 0, word: "", from: "" as const };
     // A session that the list no longer has is still the one of its row, when you did not put it elsewhere: no second Start.
     const start = Object.hasOwn(links, base.key) ? links[base.key] : "", id = lead?.id ?? (start && at.get(start) === base.key ? start : "");
-    const said = say(row.kind, pr, ticket, lead, Boolean(id), now), pinned = first.includes(row.key);
-    rows.push({ ...row, ...said, folder: folder ?? (pr ? folderOf(pr.link.repo) : ""), group: pinned ? "move" : GROUP[said.step], first: pinned, level: ticket?.level ?? 0, priority: ticket?.priority ?? "",
+    const said = say(row.kind, pr, ticket, lead, Boolean(id), now, prio), pinned = first.includes(row.key);
+    rows.push({ ...row, ...said, folder: folder ?? (pr ? folderOf(pr.link.repo) : ""), group: pinned ? "move" : GROUP[said.step], first: pinned, level: prio.level, priority: prio.word, from: prio.from, state: stateOf(said.step, ticket, pr, pinned), status: ticket?.status ?? "",
       ...(id && { session: { id, profile: lead?.profile ?? "", closed: !lead || lead.status === "stopped", more: Math.max(0, all.length - 1) } }),
       ...(all.length > 0 && { sessions: all.map((s) => ({ id: s.id, profile: s.profile, closed: s.status === "stopped" })) }) });
   };
