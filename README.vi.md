@@ -37,7 +37,7 @@ Bạn cần máy Mac, Linux hoặc Windows, và hai thứ sau:
 Mở terminal và chạy hai lệnh này. Trên Windows, hãy dùng PowerShell. Nếu dự án của bạn nằm trong WSL, hãy chạy trong cửa sổ WSL.
 
 ```sh
-npm install -g https://github.com/huy-jack/hwee/releases/download/v1.44.0/hwee-1.44.0.tgz
+npm install -g https://github.com/huy-jack/hwee/releases/download/v1.45.0/hwee-1.45.0.tgz
 hwee init
 ```
 
