@@ -1,12 +1,15 @@
+import { HttpError } from "./http.ts";
 import type { ChildProcess } from "node:child_process";
 import type { ModelInfo, Options, PermissionUpdate, Query, SDKMessage, SDKUserMessage, SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import { accessSync, constants } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, join, WINDOWS } from "./path.ts";
+import { placesOf } from "./windows.ts";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { callOf, kindOf, messagesOf, plainCommand, resultOf, stepOf } from "./codex-lines.ts";
 import { start } from "./contain.ts";
-import { EFFORTS, type Mode } from "./modes.ts";
+import { effortOf } from "./chosen.ts";
+import { CODEX_EFFORTS, type Mode } from "./modes.ts";
 import { HOME } from "./paths.ts";
 
 /*
@@ -16,7 +19,9 @@ import { HOME } from "./paths.ts";
 
 export function codexBin(env = process.env): string | null {
   const runs = (path: string) => { try { accessSync(path, constants.X_OK); return true; } catch { return false; } };
-  return env.DASHBOARD_CODEX_BIN ?? [...(env.PATH ?? "").split(delimiter).filter(Boolean).map((d) => join(d, "codex")), `${HOME}/.local/bin/codex`, "/opt/homebrew/bin/codex", "/usr/local/bin/codex"].find(runs) ?? null;
+  if (env.DASHBOARD_CODEX_BIN) return env.DASHBOARD_CODEX_BIN;
+  if (WINDOWS) return placesOf(env).map((d) => join(d, "codex.exe")).find(runs) ?? null;
+  return [...(env.PATH ?? "").split(delimiter).filter(Boolean).map((d) => join(d, "codex")), `${HOME}/.local/bin/codex`, "/opt/homebrew/bin/codex", "/usr/local/bin/codex"].find(runs) ?? null;
 }
 /** The word for a no without a reason. A reason goes to Codex as a message, because its answer has no place for one. */
 export const DENIED = "The user denied this action.";
@@ -34,6 +39,7 @@ const COMMANDS: SlashCommand[] = [["clear", "Start a new conversation"], ["compa
 /** Enough of a message to know which one it is. */
 const startOf = ({ message: { content } }: SDKUserMessage): string => { const text = typeof content === "string" ? content : content.map((p) => (p.type === "text" ? p.text : "[image]")).join(" "); return text.length > 80 ? `${text.slice(0, 80)}…` : text; };
 
+export type CodexModel = ModelInfo & { codexEfforts?: string[] };
 type Asked = { id: number | string; method: string; params: any };
 /** One `codex app-server`: questions with their answers, and what it says by itself. */
 class Server {
@@ -71,9 +77,26 @@ class Server {
     await this.ask("initialize", { clientInfo: { name: "hwee", title: "Hwee", version: "1" }, capabilities: { experimentalApi: true, requestAttestation: false } });
     this.#write({ method: "initialized" });
   }
-  async models(): Promise<ModelInfo[]> {
-    const { data } = await this.ask("model/list") as { data: any[] }, usual = data.find((m) => m.isDefault);
-    return [{ value: "default", displayName: "Default", description: usual ? `${usual.displayName}, or the one in config.toml` : "" }, ...data.filter((m) => !m.hidden).map((m) => ({ value: m.model, displayName: m.displayName, description: m.description }))];
+  async models(configured?: string): Promise<CodexModel[]> {
+    const data: any[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.ask("model/list", { cursor });
+      data.push(...page.data);
+      cursor = page.nextCursor;
+    } while (cursor);
+    const usual = configured || data.find((m) => m.isDefault)?.model;
+    const levels = (m: any) => m?.supportedReasoningEfforts?.map((e: any) => e.reasoningEffort).filter((e: string) => CODEX_EFFORTS.some((v) => v === e));
+    return [{ value: "default", resolvedModel: usual, displayName: "Default", description: usual ?? "", codexEfforts: levels(data.find((m) => m.model === usual)) },
+      ...data.filter((m) => !m.hidden).map((m) => ({ value: m.model, displayName: m.displayName, description: m.description, codexEfforts: levels(m) }))];
+  }
+  async usage() {
+    const { rateLimits: r } = await this.ask("account/rateLimits/read");
+    const of = (minutes: number) => {
+      const w = [r?.primary, r?.secondary].find((x) => x?.windowDurationMins === minutes);
+      return typeof w?.usedPercent === "number" ? { utilization: w.usedPercent, resets_at: w.resetsAt ? new Date(w.resetsAt * 1000).toISOString() : null } : null;
+    };
+    return { session: { total_cost_usd: null }, rate_limits: { five_hour: of(300), seven_day: of(10_080) } };
   }
   close(): void { this.#child.kill(); }
   #write(m: object): void { if (this.#child.stdin!.writable) this.#child.stdin!.write(`${JSON.stringify(m)}\n`); }
@@ -86,25 +109,33 @@ function needBin(): string {
 }
 
 /** Commands and models. Starts no conversation, so it uses no tokens. */
-export async function codexCatalog(cwd: string, env: Record<string, string>): Promise<{ commands: SlashCommand[]; models: ModelInfo[] }> {
+async function inspect<T>(cwd: string, env: Record<string, string>, read: (server: Server) => Promise<T>): Promise<T> {
   const server = new Server(start(needBin(), ARGS, { cwd, env, stdio: ["pipe", "pipe", "pipe"] }).child);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("Codex did not answer in 15 seconds. Try again.")), 15_000); });
-  try { return await Promise.race([late, server.hello().then(async () => ({ commands: COMMANDS, models: await server.models() }))]); } finally { clearTimeout(timer); server.close(); }
+  try { return await Promise.race([late, server.hello().then(() => read(server))]); } finally { clearTimeout(timer); server.close(); }
 }
 
-type Start = { prompt: AsyncIterable<SDKUserMessage>; options: Options; /** Codex gives each conversation its id. Called before `initializationResult` has its answer, and again after "/clear" with an init message. */ named: (id: string) => void };
+export const codexCatalog = (cwd: string, env: Record<string, string>) => inspect(cwd, env, async (server) => {
+  const { config } = await server.ask("config/read", { cwd, includeLayers: false });
+  return { commands: COMMANDS, models: await server.models(config.model) };
+});
+export const codexUsage = (cwd: string, env: Record<string, string>) => inspect(cwd, env, (server) => server.usage());
+
+type Start = { lost: (unconfirmed?: string) => void; updateContext: (percentage: number, model: string) => void; effort?: string; beforeTurnId?: string; prompt: AsyncIterable<SDKUserMessage>; options: Options; /** Codex gives each conversation its id. Called before `initializationResult` has its answer, and again after "/clear" with an init message. */ named: (id: string) => void };
 /** The part of the SDK's Query that live.ts uses. */
 export const codexQuery = (o: Start): Query => new Codex(o) as unknown as Query;
 
 class Codex {
   #o: Start;
   #server: Server;
-  #ready: Promise<{ commands: SlashCommand[]; models: ModelInfo[] }>;
+  #ready: Promise<{ commands: SlashCommand[]; models: CodexModel[] }>;
   #out: SDKMessage[] = [];
   #wake = () => {};
   #end: { why: Error | null } | null = null;
   #thread = "";
+  #canResume = false;
+  #restoring = false;
   #turn = "";
   /** Until the turn ends. A message waits for that, so until then you can take it back. */
   #works: Promise<void> | null = null;
@@ -119,22 +150,63 @@ class Codex {
   #effort: string | undefined;
   /** What Codex uses when you chose nothing. */
   #usual = { model: "", effort: "" };
+  #defaultModel = "";
+  #models: CodexModel[] = [];
   #writes: object = {};
   /** Your own instructions for Codex, and those of Hwee. */
   #instructions = "";
   #usage: any = null;
   /** Items that began and did not end: a question about one names only its id. */
-  #open = new Map<string, any>();
+  #open = new Map<string, Map<string, NonNullable<ReturnType<typeof stepOf>>>>();
   #asked = new Map<Asked["id"], AbortController>();
 
   constructor(o: Start) {
     this.#o = o;
-    const { options: { cwd, env, model, effort, permissionMode, spawnClaudeCodeProcess } } = o;
-    this.#mode = permissionMode as Mode; this.#model = model; this.#effort = typeof effort === "string" ? effort : undefined;
-    this.#server = new Server(spawnClaudeCodeProcess!({ command: needBin(), args: ARGS, cwd, env: env!, signal: new AbortController().signal }) as unknown as ChildProcess, (m, p) => this.#hear(m, p), (a) => void this.#request(a));
-    void this.#server.over.then((why) => this.#finish(why));
+    const { options: { model, effort, permissionMode } } = o;
+    this.#mode = permissionMode as Mode; this.#model = model === "default" ? undefined : model; this.#effort = o.effort ?? (typeof effort === "string" ? effort : undefined);
+    this.#server = this.#start();
     this.#ready = this.#begin();
-    this.#ready.then(() => this.#feed()).catch((e: Error) => { this.#finish(e); this.#server.close(); });
+    this.#ready.then(() => { this.#canResume = true; return this.#feed(); }).catch((e: Error) => { this.#finish(e); this.#server.close(); });
+  }
+
+  #start(): Server {
+    const { cwd, env, spawnClaudeCodeProcess } = this.#o.options;
+    const server = new Server(spawnClaudeCodeProcess!({ command: needBin(), args: ARGS, cwd, env: env!, signal: new AbortController().signal }) as unknown as ChildProcess, (m, p) => { if (server === this.#server && !this.#end) this.#hear(m, p); }, (a) => { if (server === this.#server && !this.#end) void this.#request(a); });
+    void server.over.then((why) => {
+      if (this.#end || server !== this.#server) return;
+      if (!why || !this.#canResume) return this.#finish(why);
+      void this.#restore();
+    });
+    return server;
+  }
+
+  /** Reopen the same thread once. Never replay a command or an approval after a broken connection. */
+  async #restore() {
+    this.#canResume = false;
+    this.#restoring = true;
+    this.#busy();
+    this.#turn = "";
+    for (const controller of this.#asked.values()) controller.abort();
+    this.#asked.clear(); this.#open.clear();
+    this.#o.lost(this.#sent?.uuid);
+    this.#sent = null;
+    const timer = setTimeout(() => this.#server.close(), 15_000);
+    try {
+      this.#server = this.#start();
+      await this.#server.hello();
+      const back = await this.#server.ask("thread/resume", { threadId: this.#thread, excludeTurns: true, ...this.#how() });
+      if (this.#end) return;
+      if (back.thread.id !== this.#thread) throw new Error("Codex returned a different conversation.");
+      this.#init();
+      this.#say({ type: "system", subtype: "local_command_output", content: "Codex reconnected. No message or command was repeated." });
+    } catch (e) {
+      this.#finish(e as Error);
+      this.#server.close();
+    } finally {
+      clearTimeout(timer);
+      this.#restoring = false;
+      this.#rest();
+    }
   }
 
   /* ---------- the conversation ---------- */
@@ -149,17 +221,19 @@ class Codex {
     const more = typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
     this.#instructions = [config.developer_instructions, more].filter(Boolean).join("\n\n");
     const how = this.#how();
-    const began = forkSession ? await this.#server.ask("thread/fork", { threadId: resume, lastTurnId: resumeSessionAt, excludeTurns: true, ...how })
+    const began = forkSession ? await this.#server.ask("thread/fork", { threadId: resume, lastTurnId: resumeSessionAt, beforeTurnId: this.#o.beforeTurnId, excludeTurns: true, ...how })
       : resume ? await this.#server.ask("thread/resume", { threadId: resume, excludeTurns: true, ...how }) : await this.#server.ask("thread/start", how);
     this.#take(began);
     this.#o.named(this.#thread);
     if (title) await this.#name(title);
-    const models = await this.#server.models();
+    const models = this.#models = await this.#server.models(config.model);
+    this.#defaultModel = config.model || models[0].resolvedModel || began.model;
+    if (!this.#allows(this.#effort)) this.#effort = undefined;
     this.#init();
     return { commands: COMMANDS, models };
   }
   #take(began: any): void { this.#thread = began.thread.id; this.#usual = { model: began.model, effort: began.reasoningEffort ?? "" }; this.#usage = null; }
-  #init(): void { this.#say({ type: "system", subtype: "init", session_id: this.#thread, cwd: this.#o.options.cwd, skills: [], apiKeySource: "none", model: this.#model ?? this.#usual.model, ...(this.#effort ? { effort: this.#effort } : {}) }); }
+  #init(): void { this.#say({ type: "system", subtype: "init", session_id: this.#thread, cwd: this.#o.options.cwd, skills: [], apiKeySource: "none", model: this.#model ?? this.#usual.model, effort: this.#effort ?? "" }); }
   #name(name: string) { return this.#server.ask("thread/name/set", { threadId: this.#thread, name }); }
 
   /** One after the other: the next message is taken only when Codex is free. */
@@ -167,7 +241,7 @@ class Codex {
     for await (const m of this.#o.prompt) {
       while (this.#works) await this.#works;
       if (this.#end) return;
-      try { await this.#send(m); } catch (e) { if (this.#end) return; this.#read(); this.#result({ is_error: true, result: `Codex did not take ${m.shouldQuery === false ? "the output of your command" : `your message "${startOf(m)}", so it is not in the conversation. Send it again`}. It said: ${(e as Error).message}` }); }
+      try { await this.#send(m); } catch (e) { if (this.#end) return; if (this.#restoring) continue; this.#read(); this.#result({ is_error: true, result: `Codex did not take ${m.shouldQuery === false ? "the output of your command" : `your message "${startOf(m)}", so it is not in the conversation. Send it again`}. It said: ${(e as Error).message}` }); }
     }
   }
   async #send(m: SDKUserMessage): Promise<void> {
@@ -176,16 +250,20 @@ class Codex {
     const [, word, rest = ""] = text.match(/^\/(clear|compact|model|effort|rename)(?:\s+([\s\S]+))?$/) ?? [];
     if (m.shouldQuery === false) await this.#server.ask("thread/inject_items", { threadId, items: [{ type: "message", role: "user", content: parts.map((p) => ({ type: "input_text", text: (p as { text: string }).text })) }] });
     else if (word === "rename" && rest) await this.#name(rest.trim());
-    else if (word === "model" && rest) this.#model = rest.trim();
-    else if (word === "effort" && rest) this.#effort = EFFORTS.find((e) => e === rest.trim());
+    else if (word === "model" && rest) await this.setModel(rest.trim());
+    else if (word === "effort" && rest) {
+      const level = effortOf(text, true);
+      if (level === null || !this.#allows(level)) this.#say({ type: "system", subtype: "local_command_output", content: "Unknown effort level. The previous level still applies." });
+      else this.#effort = level || undefined;
+    }
     else if (word === "clear") { this.#take(await this.#server.ask("thread/start", { ...this.#how(), model: this.#model ?? this.#usual.model })); this.#init(); }
     else {
       const { rules, reads } = this.#rules(), input = parts.flatMap((p: any): object[] => (p.type === "text" ? [{ type: "text", text: p.text, text_elements: [] }] : p.type === "image" ? [{ type: "image", url: `data:${p.source.media_type};base64,${p.source.data}` }] : []));
       this.#busy();
       try {
         if (word === "compact") await this.#server.ask("thread/compact/start", { threadId });
-        else await this.#server.ask("turn/start", { threadId, input, clientUserMessageId: m.uuid, ...rules, sandboxPolicy: reads ? { type: "readOnly", networkAccess: false } : this.#writes, model: this.#model ?? this.#usual.model, effort: this.#effort ?? (this.#usual.effort || null) });
-      } catch (e) { this.#rest(); throw e; }
+        else await this.#server.ask("turn/start", { threadId, input, clientUserMessageId: m.uuid, ...rules, sandboxPolicy: reads ? { type: "readOnly", networkAccess: false } : this.#writes, model: this.#model ?? this.#usual.model, effort: this.#effort ?? (this.#allows(this.#usual.effort) && this.#usual.effort || null) });
+      } catch (e) { if (!this.#restoring) this.#rest(); throw e; }
       this.#read();
       return void await this.#works; // its end says the result
     }
@@ -198,25 +276,56 @@ class Codex {
   /* ---------- what Codex says ---------- */
   #hear(method: string, p: any): void {
     if (method === "serverRequest/resolved") return this.#asked.get(p.requestId)?.abort(); // answered in another place, or its turn ended
-    if (p?.threadId !== this.#thread) return; // a helper of Codex has a conversation of its own
+    // Helpers ask for approval too. Item ids are local to their thread.
+    let opened = this.#open.get(p?.threadId);
+    const step = method === "item/started" && (p.threadId === this.#thread || kindOf(p.item) === "fileChange") ? stepOf(p.item) : null;
+    if (step) {
+      if (!opened) this.#open.set(p.threadId, (opened = new Map()));
+      opened.set(p.item.id, step);
+    }
+    const started = method === "item/completed" && opened?.delete(p.item.id);
+    if (method === "turn/completed" || method === "thread/closed" || (started && !opened?.size)) this.#open.delete(p.threadId);
+    if (p?.threadId !== this.#thread) return;
+    if (method === "item/started" || method === "item/completed") this.#agents(p.item, method === "item/completed");
     switch (method) {
-      case "turn/started": this.#busy(); this.#turn = p.turn.id; this.#knows(); this.#read(); return this.#say({ type: "stream_event", event: { type: "message_start" } });
+      case "turn/started": this.#canResume = true; this.#busy(); this.#turn = p.turn.id; this.#knows(); this.#read(); return this.#say({ type: "stream_event", event: { type: "message_start" } });
       case "item/agentMessage/delta": return this.#say({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: p.delta } } });
-      case "item/started": { const step = stepOf(p.item); if (step) { this.#open.set(p.item.id, p.item); this.#say(callOf(step)); } return; }
+      case "item/started": if (step) this.#say(callOf(step)); return;
       case "item/completed": {
         if (kindOf(p.item) === "userMessage") return; // the page has it already
-        const step = this.#open.delete(p.item.id) ? stepOf(p.item) : null;
+        const step = started ? stepOf(p.item) : null;
         return (step ? [resultOf(step)] : messagesOf(p.item)).forEach((m) => this.#say(m));
       }
-      case "thread/tokenUsage/updated": this.#usage = p.tokenUsage; return;
+      case "thread/tokenUsage/updated": {
+        this.#usage = p.tokenUsage;
+        const used = p.tokenUsage?.last?.totalTokens, max = p.tokenUsage?.modelContextWindow;
+        if (typeof used === "number" && max > 0) this.#o.updateContext(100 * used / max, this.#model ?? this.#usual.model);
+        return;
+      }
       case "turn/completed": {
-        this.#open.clear();
         const { status, error } = p.turn;
         this.#result(status === "interrupted" ? { subtype: "error_during_execution" } : status === "failed" ? { is_error: true, result: error?.message ?? "Codex could not finish this turn." } : {});
         return this.#rest();
       }
     }
   }
+  #agents(item: any, done: boolean) {
+    const activity = kindOf(item) === "subAgentActivity";
+    if (!activity && kindOf(item) !== "collabAgentToolCall") return;
+    const states = item.agentsStates ?? {};
+    const ids = activity ? [item.agentThreadId] : [...new Set([...(item.receiverThreadIds ?? []), ...Object.keys(states)])];
+    for (const id of ids) {
+      const state = states[id], status = state?.status ?? (activity ? item.kind : item.status === "failed" ? "errored" : "running");
+      if (["running", "started", "interacted", "pendingInit"].includes(status)) {
+        if (!activity && !state && item.tool !== "spawnAgent") continue;
+        this.#say({ type: "system", subtype: "task_started", task_id: id, task_type: "local_agent", description: item.agentPath || item.prompt || id, subagent_type: [item.model, status].filter(Boolean).join(" · "), is_backgrounded: true });
+      } else if (done) {
+        this.#say({ type: "system", subtype: "task_notification", task_id: id });
+        this.#say({ type: "system", subtype: "local_command_output", content: `Subagent ${item.agentPath || id} · ${status}${state?.message ? "\n" + state.message : ""}` });
+      }
+    }
+  }
+
   /** Codex has read your message: it is no longer "Queued". */
   #read(): void { if (this.#sent) this.#say({ ...this.#sent, isReplay: true }); this.#sent = null; }
   #result(more: object): void { this.#say({ type: "result", subtype: "success", is_error: false, result: "", ...more }); }
@@ -233,7 +342,7 @@ class Codex {
 
   /* ---------- what Codex asks you ---------- */
   async #request({ id, method, params: p }: Asked): Promise<void> {
-    const stop = new AbortController();
+    const stop = new AbortController(), server = this.#server;
     this.#asked.set(id, stop);
     /** Null: nobody waits for the answer any more. */
     const ask = async (tool: string, input: Record<string, unknown>, always?: string) => {
@@ -241,50 +350,73 @@ class Codex {
       const r = await this.#o.options.canUseTool!(tool, input, { signal: stop.signal, suggestions, requestId: randomUUID(), toolUseID: String(p.itemId ?? id) } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
       return stop.signal.aborted ? null : r;
     };
+    const explain = async (r: Awaited<ReturnType<typeof ask>>) => {
+      if (r?.behavior !== "deny" || r.message === DENIED) return;
+      if (p.turnId && await server.ask("turn/steer", { threadId: p.threadId, expectedTurnId: p.turnId, input: [{ type: "text", text: r.message, text_elements: [] }] }).then(() => true, () => false)) return;
+      this.#say({ type: "system", subtype: "local_command_output", content: `Codex did not get your reason. Send it as a message: ${r.message}` });
+    };
     const decide = async (tool: string, input: Record<string, unknown>, always?: string) => {
-      const r = await ask(tool, input, always);
+      const offered = (decision: string) => p.availableDecisions == null || p.availableDecisions.includes(decision);
+      const no = offered("decline") ? "decline" : "cancel";
+      if (!offered("accept") || !offered(no)) {
+        this.#say({ type: "system", subtype: "local_command_output", content: no === "cancel" && offered(no) ? "Hwee could only cancel the turn. The command was not approved." : "Codex did not offer a choice Hwee can show. The command was not approved." });
+        return offered(no) ? server.reply(id, { decision: no }) : server.refuse(id, "Unsupported approval choices.");
+      }
+      const r = await ask(tool, input, offered("acceptForSession") ? always : undefined);
       if (!r) return;
-      this.#server.reply(id, { decision: r.behavior === "deny" ? "decline" : r.updatedPermissions?.length ? "acceptForSession" : "accept" });
-      if (r.behavior === "deny" && r.message !== DENIED) await this.#server.ask("turn/steer", { threadId: p.threadId, expectedTurnId: p.turnId, input: [{ type: "text", text: r.message, text_elements: [] }] }).catch(() => this.#say({ type: "system", subtype: "local_command_output", content: `Codex did not get your reason, because its turn had ended. Send it as a message: ${r.message}` }));
+      server.reply(id, { decision: r.behavior === "deny" ? no : r.updatedPermissions?.length && offered("acceptForSession") ? "acceptForSession" : "accept" });
+      await explain(r);
     };
     try {
       switch (method) {
         case "item/commandExecution/requestApproval": {
           const command = p.command ? plainCommand(p.command) : "", net = p.networkApprovalContext, host = net && `${net.protocol}://${net.host}`, away = p.cwd && p.cwd !== this.#o.options.cwd ? p.cwd : "", typing = p.kind === "writeStdin";
-          const notes = [p.reason, host && `It wants to reach ${host}.`, away && `It runs in ${away}.`, typing && "It types into a program that runs already."].filter(Boolean).join(" ");
+          const reason = p.reason || (p.approvalId && "Codex asks for additional approval for this action.");
+          const notes = [reason, p.additionalPermissions && `Extra permissions: ${JSON.stringify(p.additionalPermissions)}`, host && `It wants to reach ${host}.`, away && `It runs in ${away}.`, typing && "It types into a program that runs already."].filter(Boolean).join(" ");
           // More than a command: these also keep the short card of the list from allowing it without the note.
-          return await decide("Bash", { ...(command ? { command } : {}), ...(notes ? { description: notes } : {}), ...(host ? { host } : {}), ...(away ? { cwd: away } : {}), ...(typing ? { typing } : {}) }, host || command);
+          return await decide("Bash", { ...(command ? { command } : {}), ...(notes ? { description: notes } : {}), ...(reason ? { reason } : {}), ...(p.additionalPermissions ? { additionalPermissions: p.additionalPermissions } : {}), ...(host ? { host } : {}), ...(away ? { cwd: away } : {}), ...(typing ? { typing } : {}) }, host || command || undefined);
         }
         case "item/fileChange/requestApproval": {
-          const step = this.#open.get(p.itemId) && stepOf(this.#open.get(p.itemId)), notes = [p.reason, p.grantRoot && `This also allows every later change in ${p.grantRoot}.`].filter(Boolean).join(" ");
-          return await decide("Edit", { ...(step?.input ?? { description: "Codex does not say which files." }), ...(notes ? { description: notes } : {}) }, step ? String(step.input.file_path) : undefined);
+          const item = this.#open.get(p.threadId)?.get(p.itemId), step = item?.name === "Edit" ? item : null;
+          const file = step?.input.file_path, notes = [!file ? "Codex does not say which files." : !step?.input.diff && "Codex did not show the changes.", p.reason, p.grantRoot && `This also allows every later change in ${p.grantRoot}.`].filter(Boolean).join(" ");
+          return await decide("Edit", { ...step?.input, ...(notes ? { description: notes } : {}) }, file && step?.input.diff ? String(file) : undefined);
         }
         case "item/permissions/requestApproval": {
           const r = await ask("Permissions", { description: p.reason ?? "Codex asks for more rights in this turn.", permissions: p.permissions });
-          return void (r && this.#server.reply(id, { permissions: r.behavior === "allow" ? p.permissions : {}, scope: "turn" }));
+          if (r) server.reply(id, { permissions: r.behavior === "allow" ? p.permissions : {}, scope: "turn" });
+          return await explain(r);
         }
         case "item/tool/requestUserInput": {
           // What you write here is saved in the conversation, so it is no place for a secret.
-          if (p.questions.some((q: any) => q.isSecret)) { this.#say({ type: "system", subtype: "local_command_output", content: "Codex asked for a secret. Hwee does not pass one on: give it in a terminal." }); return this.#server.reply(id, { answers: {} }); }
+          if (p.questions.some((q: any) => q.isSecret)) { this.#say({ type: "system", subtype: "local_command_output", content: "Codex asked for a secret. Hwee does not pass one on: give it in a terminal." }); return server.reply(id, { answers: {} }); }
           const r = await ask("AskUserQuestion", { questions: p.questions.map((q: any) => ({ question: q.question, header: q.header, multiSelect: false, options: q.options ?? [] })) });
           if (!r) return;
           const said = (r.behavior === "allow" ? r.updatedInput?.answers ?? {} : {}) as Record<string, string>;
-          return this.#server.reply(id, { answers: Object.fromEntries(p.questions.flatMap((q: any) => (said[q.question] ? [[q.id, { answers: [said[q.question]] }]] : []))) });
+          return server.reply(id, { answers: Object.fromEntries(p.questions.flatMap((q: any) => (said[q.question] ? [[q.id, { answers: [said[q.question]] }]] : []))) });
         }
         case "mcpServer/elicitation/request": {
           // A yes or no, for example before a tool of that server runs. A form or a web page has no place here.
-          if (p.mode === "url" || Object.keys(p.requestedSchema?.properties ?? {}).length) { this.#say({ type: "system", subtype: "local_command_output", content: `${p.serverName} asked for something that Hwee cannot show, so it got a no: ${p.message}` }); return this.#server.reply(id, { action: "decline", content: null, _meta: null }); }
+          if (p.mode !== "form" || Object.keys(p.requestedSchema?.properties ?? {}).length) { this.#say({ type: "system", subtype: "local_command_output", content: `${p.serverName} asked for something that Hwee cannot show, so it got a no: ${p.message ?? p.title ?? p.mode}` }); return server.reply(id, { action: "decline", content: null, _meta: null }); }
           const r = await ask(`mcp__${p.serverName}`, { description: p.message, ...(p._meta ? { details: p._meta } : {}) });
-          return void (r && this.#server.reply(id, { action: r.behavior === "allow" ? "accept" : "decline", content: r.behavior === "allow" ? {} : null, _meta: null }));
+          if (r) server.reply(id, { action: r.behavior === "allow" ? "accept" : "decline", content: r.behavior === "allow" ? {} : null, _meta: null });
+          return await explain(r);
         }
-        default: this.#server.refuse(id, `Hwee does not know ${method}.`);
+        default: server.refuse(id, `Hwee does not know ${method}.`);
       }
-    } catch (e) { this.#server.refuse(id, `Hwee could not ask: ${(e as Error).message}`); } finally { this.#asked.delete(id); }
+    } catch (e) { server.refuse(id, `Hwee could not ask: ${(e as Error).message}`); } finally { if (this.#asked.get(id) === stop) this.#asked.delete(id); }
   }
 
   /* ---------- the calls of live.ts ---------- */
   initializationResult() { return this.#ready; }
   async supportedModels() { return (await this.#ready).models; }
+  async steer(uuid: string, text: string, images: string[]) {
+    const works = this.#works;
+    if (works && !this.#turn && !this.#restoring) await this.#known;
+    const turn = this.#turn;
+    if (!turn || !works || works !== this.#works || this.#restoring || this.#end) throw new Error("There is no active Codex turn.");
+    const input = [...(text ? [{ type: "text", text, text_elements: [] }] : []), ...images.map((url) => ({ type: "image", url }))];
+    await this.#server.ask("turn/steer", { threadId: this.#thread, expectedTurnId: turn, clientUserMessageId: uuid, input });
+  }
   async interrupt() {
     const works = this.#works;
     await this.#known;
@@ -293,24 +425,46 @@ class Codex {
   }
   /** The next turn uses these. The one that runs keeps its own. */
   async setPermissionMode(mode: Mode) { this.#mode = mode; }
-  async setModel(model?: string) { this.#model = model === "default" ? undefined : model; }
-  async applyFlagSettings(s: { effortLevel?: string }) { this.#effort = s.effortLevel; }
-  async getSettings() { return { applied: { model: this.#model ?? this.#usual.model, effort: this.#effort ?? null } }; }
+  async setModel(model?: string) {
+    await this.#ready;
+    this.#model = model === "default" ? undefined : model;
+    if (!this.#model) this.#usual.model = this.#defaultModel;
+    if (!this.#allows(this.#effort)) this.#effort = undefined;
+  }
+  #allows(level?: string): boolean {
+    const model = this.#models.find((m) => m.value === (this.#model ?? this.#usual.model));
+    return !level || (model?.codexEfforts?.includes(level) ?? true);
+  }
+  async applyFlagSettings(s: { effortLevel?: string }) {
+    if (!this.#allows(s.effortLevel)) throw new HttpError(400, "This model does not support that effort level.");
+    this.#effort = s.effortLevel;
+  }
+  async getSettings() { return { applied: { model: this.#model ?? "default", effort: this.#effort ?? null } }; }
   async cancelAsyncMessage() { return false; } // what waits is still in live.ts, and what Codex has it reads at once
-  async stopTask() {}
+  async stopTask() { throw new Error("A Codex helper is controlled by its parent thread."); }
   async mcpServerStatus() {
-    const { data } = await this.#server.ask("mcpServerStatus/list", { threadId: this.#thread, detail: "toolsAndAuthOnly" }) as { data: any[] };
-    return data.map((s) => ({ name: s.name, status: s.runtimeStatus === "disabled" ? "disabled" : s.authStatus === "notLoggedIn" || s.runtimeStatus === "authenticationRequired" ? "needs-auth" : s.toolsError || s.runtimeStatus === "failed" ? "failed" : "connected", error: s.toolsError ?? undefined, tools: Object.keys(s.tools).map((name) => ({ name })) }));
+    const data: any[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.#server.ask("mcpServerStatus/list", { threadId: this.#thread, detail: "toolsAndAuthOnly", cursor });
+      data.push(...page.data);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return data.map((s) => {
+      const state = s.runtimeStatus;
+      const status = state === "disabled" ? "disabled" : s.authStatus === "notLoggedIn" || state === "authenticationRequired" ? "needs-auth"
+        : s.toolsError || state === "failed" || state === "cancelled" ? "failed" : state === "starting" || state === "notStarted" ? "pending" : "connected";
+      return { name: s.name, status, error: s.toolsError ?? undefined, tools: Object.keys(s.tools ?? {}).map((name) => ({ name })) };
+    });
   }
   async getContextUsage() {
-    const max = this.#usage?.modelContextWindow, used = this.#usage?.last.totalTokens;
-    if (!max) throw new Error("Codex says this after its first answer here.");
+    const max = this.#usage?.modelContextWindow, used = this.#usage?.last?.totalTokens;
+    if (!max || typeof used !== "number") throw new Error("Codex says this after its first answer here.");
     return { totalTokens: used, maxTokens: max, percentage: (used / max) * 100, categories: [], model: this.#model ?? this.#usual.model };
   }
   async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET() {
     await this.#ready;
-    const { rateLimits: r } = await this.#server.ask("account/rateLimits/read"), of = (minutes: number) => { const w = [r?.primary, r?.secondary].find((x) => x?.windowDurationMins === minutes); return w ? { utilization: w.usedPercent, resets_at: w.resetsAt ? new Date(w.resetsAt * 1000).toISOString() : null } : null; };
-    return { session: { total_cost_usd: null }, rate_limits: { five_hour: of(300), seven_day: of(10_080) } };
+    return this.#server.usage();
   }
   /** At once, and not when the process is gone: until then a message would go to a session that nobody reads. */
   close() { this.#finish(null); this.#server.close(); }

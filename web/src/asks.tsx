@@ -80,9 +80,9 @@ export function HaltedButtons({ id, ready = () => true }: { id: string; ready?: 
   const act = (what: "leave" | "continue") => (e: React.MouseEvent<HTMLButtonElement>) => { if (ready()) void attempt(e.currentTarget, async () => { try { await call(`/api/sessions/${id}/${what}`, {}); answeredIn(id); } finally { await refreshList(); } }); };
   return <><button className="btn" type="button" onClick={act("leave")}>Not now</button><button className="btn primary" type="button" onClick={act("continue")}>Continue</button></>;
 }
-export function HaltedCard({ of: { unsent }, id }: { of: NonNullable<Halted>; id: string }) {
-  return <section className="ask"><h3>Stopped by a restart</h3><p>Hwee restarted while Claude was working. With Continue, Claude first checks what is done, then goes on.</p>
-    {unsent.length > 0 && <><Soft>Continue also sends what Claude had not read yet:</Soft><pre>{unsent.join("\n\n")}</pre></>}
+export function HaltedCard({ of: { unsent, codex }, id }: { of: NonNullable<Halted>; id: string }) {
+  return <section className="ask"><h3>Stopped by a restart</h3><p>{codex ? "Codex disconnected. Continue asks it to check what finished before resuming. Commands are never replayed automatically." : "Hwee restarted while Claude was working. With Continue, Claude first checks what is done, then goes on."}</p>
+    {unsent.length > 0 && <><Soft>Continue also sends your waiting messages:</Soft><pre>{unsent.join("\n\n")}</pre></>}
     <div className="actions"><HaltedButtons id={id} /></div></section>;
 }
 

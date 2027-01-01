@@ -374,12 +374,19 @@ A profile is one Claude Code login with its own folder, for example one for work
 
 **Settings, Profiles, Add a profile**, then choose Codex. The normal folder is `~/.codex`. Hwee starts the `codex` of your own computer and its `app-server`, with the login that is there. Checked with Codex 0.180 on a Mac. Hwee itself still needs Claude Code on the computer.
 
-- The list shows the sessions that you started, also those of the Codex app and the terminal. It leaves out `codex exec` and the helpers of Codex.
+- Choose a folder inside your home folder. Saving the profile makes the folder if needed. You can still rename an existing profile on an external drive while it is disconnected. Use the login command shown there. For an OpenAI API key, use the same `CODEX_HOME` with `codex login --with-api-key` and supply the key on standard input. Passing `OPENAI_…` variables is for custom providers configured to read them.
+- The list shows the sessions that you started, also those of the Codex app and the terminal. It leaves out `codex exec` and the helpers of Codex. It also reads older user, answer, command and patch events. Some old conversations lack these events or the turn IDs needed to edit or copy them.
+- **Copy conversation** includes the whole turn of the answer you choose. To copy an answer from before a copy, go back to the original conversation.
+- **Edit** on a message starts a copy just before its turn. Send the same message again for a new answer. Your original conversation stays in the list. This does not undo file changes. You cannot edit a message that steered a running turn.
+- **Own worktree** starts a Git branch from HEAD in ~/.local/share/hwee/worktrees. Your uncommitted changes stay in the original folder. The worktree folder and its parents under your home must not be symbolic links. The checkout and branch stay on disk after the session closes. If startup fails, Hwee only cleans up an unchanged checkout. You can manage them with Git. Hwee looks for commits and pull request links in recorded commands and their output.
+- Hwee asks Codex which models and effort levels you can choose. **Settings, Usage** shows the 5-hour and weekly limits and reset times when the account reports them. **Context** shows tokens used and remaining after a turn reports them.
+- You can see running helpers and their reported results. Codex controls when they stop. **MCP servers** shows connection problems and the tools each server offers.
 - **Ask first** asks before every edit and every command that Codex does not know as safe. **Accept edits** lets Codex work in the project folder and asks for more. **Plan only** can only read. **Auto mode** gives the questions to Codex's own reviewer. These win over the sandbox mode and the approvals in your `config.toml`. Its extra writable folders, network access and temporary folders still count when Codex can write.
-- A message that you write while Codex works waits until the turn ends. Until then you can take it back, or send it now. A new model, effort or mode also counts from the next turn.
+- A message that you write while Codex works waits until the turn ends. You can take it back. To guide a running turn without stopping it, choose **Steer** instead of queuing the message. A new model, effort or mode also counts from the next turn.
+- If the Codex process crashes, Hwee tries once to reopen the same conversation. It does not replay messages, commands or approvals. It marks requests that had no delivery confirmation. Check what ran before choosing **Continue**, which also sends the waiting text. Reattach any photos from the queue.
 - Codex lets only one program at a time have a conversation. For one that is open in a terminal, Hwee says so: close it there first.
 - Hwee does not open the settings, the saved conversations and the databases in the folder of Codex.
-- Not there yet: editing an earlier message, continuing in another profile, a worktree for a session, taking over the browser, tickets, spoken summaries, the numbers in **Settings, Usage**, and the state of a session that runs in a terminal.
+- Not there yet: continuing in another profile, taking over the browser, tickets, spoken summaries, historical token reports in **Settings, Usage**, and the state of a session that runs in a terminal.
 </details>
 
 <details>

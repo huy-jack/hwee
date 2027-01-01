@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { attempt, call, copyText, message, refreshList } from "./api.ts";
+import { attempt, call, clearCatalogs, copyText, message, refreshList } from "./api.ts";
 import { plural } from "./lib.ts";
 import { nameOf, set, toast, useApp } from "./state.ts";
 import type { Detail, LoginCheck, ProfileInfo } from "./types.ts";
@@ -14,7 +14,7 @@ export function Profiles() {
   const names = useApp((s) => s.profiles.map((p) => p.name).join()), [all, setAll] = useState<Found | null>(null), [problem, setProblem] = useState("");
   const load = () => call<Found>("/api/profiles").then((r) => { setAll(r); setProblem(""); }, (e) => setProblem(message(e)));
   useEffect(() => void load(), [names]);
-  const changed = async () => { await refreshList(); await load(); };
+  const changed = async () => { clearCatalogs(); await refreshList(); await load(); };
   if (!all) return <Soft>{problem || "Loading…"}</Soft>;
   const edit = (p?: Detail, dir?: string) => openDialog(<Edit p={p} dir={dir} done={changed} />);
   return <>
@@ -34,7 +34,7 @@ function Row({ p, only, edit, done }: { p: Detail; only: boolean; edit: () => vo
     <small className={is && !is.ok ? "bad" : undefined} role="status">{is ? is.text : `Asking ${p.agent === "codex" ? "Codex" : "Claude Code"}…`}</small>
     {p.folders.length > 0 && <small>{`Only this profile starts in ${p.folders.join(", ")}`}</small>}
     {sendsTo && <small>{`Its sessions may continue in ${sendsTo}`}</small>}
-    {is && !is.ok && !p.keys && <div className="how"><small>{`Log in with ${p.agent === "codex" ? "Codex" : "Claude Code"} itself.`} Run this in a terminal on the computer:</small><code>{p.login}</code><button className="btn" type="button" onClick={async () => toast(await copyText(p.login) ? "Copied." : "This browser did not allow the copy.")}>Copy</button></div>}
+    {is && !is.ok && (!p.keys || p.agent === "codex") && <div className="how"><small>{`Log in with ${p.agent === "codex" ? "Codex" : "Claude Code"} itself.`} Run this in a terminal on the computer:</small><code>{p.login}</code><button className="btn" type="button" onClick={async () => toast(await copyText(p.login) ? "Copied." : "This browser did not allow the copy.")}>Copy</button></div>}
     <div className="chips"><button className="btn" type="button" aria-label={`Edit ${p.name}`} onClick={edit}>Edit</button>
       {is && !is.ok && <button ref={again} className="btn" type="button" onClick={() => attempt(again.current, ask)}>Check again</button>}
       {!only && <button className="btn" type="button" aria-label={`Remove ${p.name}`} onClick={remove}>Remove</button>}</div>
@@ -58,11 +58,11 @@ function Edit({ p, dir = "", done }: { p?: Detail; dir?: string; done: () => Pro
     <h3>{p ? `Edit ${p.name}` : "Add a profile"}</h3>
     <label>Name<input value={name} onChange={(e) => write(e.target.value)} required maxLength={40} autoComplete="off" /></label>
     {!p && !dir && <label>Program<select value={codex ? "codex" : "claude"} onChange={(e) => use(e.target.value === "codex")}><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label>}
-    <label>{codex ? "Codex folder" : "Claude folder"}<small>{p ? "This stays the same, because its conversations are in it." : "The login and the conversations of this profile are in it. A new one is made when you log in."}</small>
+    <label>{codex ? "Codex folder" : "Claude folder"}<small>{p ? "This stays the same, because its conversations are in it." : codex ? "Hwee makes this folder when you save. Use the login command shown for this profile." : "The login and the conversations of this profile are in it. A new one is made when you log in."}</small>
       <input value={at} onChange={(e) => { setOwn(false); setAt(e.target.value); }} required disabled={Boolean(p)} placeholder={codex ? "~/.codex" : "~/.claude-work"} autoCapitalize="off" autoComplete="off" spellCheck={false} /></label>
     <label>Its project folders<small>One on each line. Sessions in these folders start in this profile only. Can be empty.</small><textarea rows={3} value={folders} onChange={(e) => setFolders(e.target.value)} placeholder="~/dev/work" autoCapitalize="off" spellCheck={false} /></label>
     <fieldset><legend>Colour</legend><small>Shown when the colour mark is on, in Settings, Look.</small><div className="chips">{COLOURS.map((c) => <label key={c}><input type="radio" name="colour" checked={colour === c} onChange={() => setColour(c)} /><i className="sample who" data-who={c} aria-hidden="true" /><span>{c[0].toUpperCase() + c.slice(1)}</span></label>)}</div></fieldset>
-    <div className="choices"><Choice sign="default" label="Use an API key or a cloud provider" name="Use an API key or a cloud provider" note={`From the environment of the service (${codex ? "OPENAI_…" : "ANTHROPIC_… and CLAUDE_CODE_USE_…"}), not the login of this profile.`} on={keys} fn={() => setKeys(!keys)} /></div>
+    <div className="choices"><Choice sign="default" label={codex ? "Pass OPENAI_… to a custom provider" : "Use an API key or a cloud provider"} name={codex ? "Pass OPENAI_… to a custom provider" : "Use an API key or a cloud provider"} note={codex ? "Only for a provider configured to read these variables. For OpenAI, use codex login --with-api-key with this profile’s CODEX_HOME." : "From the environment of the service (ANTHROPIC_… and CLAUDE_CODE_USE_…), not the login of this profile."} on={keys} fn={() => setKeys(!keys)} /></div>
     {!codex && others.length > 0 && <fieldset><legend>Its sessions may continue in</legend><small>{`For when ${name.trim() || "this account"} is out of its limit. The whole conversation then goes to the organization of that account, with code and command output. This cannot be undone.`}</small>
       <div className="choices">{others.map((o) => <Choice key={o.id} sign="right" label={o.name} name={`Continue in ${o.name}`} on={sendsTo.includes(o.id)} fn={() => setSendsTo(sendsTo.includes(o.id) ? sendsTo.filter((x) => x !== o.id) : [...sendsTo, o.id])} />)}</div></fieldset>}
     <div className="actions"><button className="btn" type="button" onClick={closeDialog}>Cancel</button><button ref={send} className="btn primary" type="submit">{p ? "Save" : "Add"}</button></div>

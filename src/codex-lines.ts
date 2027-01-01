@@ -55,6 +55,12 @@ export function stepOf(item: any): { id: string; name: string; input: Record<str
       return step("Bash", { command: plainCommand(item.command) }, [refused, str(item.aggregatedOutput ?? item.aggregated_output)].filter(Boolean).join("\n"));
     }
     case "fileChange": return step("Edit", editOf(item), failed ? str(item.stderr) || "Nothing changed." : "");
+    case "collabAgentToolCall": {
+      const states = item.agentsStates ?? item.agents_states ?? {};
+      const result = Object.entries<any>(states).map(([id, state]) => [id, state?.status, str(state?.message)].filter(Boolean).join(" · ")).join("\n");
+      return step("Subagent", { action: item.tool, prompt: str(item.prompt), agents: item.receiverThreadIds ?? item.receiver_thread_ids ?? [] }, result);
+    }
+    case "subAgentActivity": return step("Subagent", { agent: item.agentPath ?? item.agent_path, model: item.model }, str(item.kind));
     case "mcpToolCall": return step(`mcp__${item.server}__${item.tool}`, item.arguments ?? {}, str(item.error?.message) || (item.result?.content ?? []).map((c: any) => c?.text ?? `[${c?.type}]`).join("\n"));
     case "webSearch": return step("WebSearch", { query: item.query });
     case "extension": return item.kind === "web.search" ? step("WebSearch", { query: item.query }) : null;
@@ -88,8 +94,14 @@ export function linesOf(line: any): any[] {
     // A command you ran with "!" in Hwee: Codex got it for the model only.
     case "response_item": { const text = p.type === "message" && p.role === "user" ? p.content?.[0]?.text : undefined; return typeof text === "string" && text.startsWith("<bash-input>") ? [{ type: "user", timestamp, message: { content: text } }] : []; }
     case "event_msg":
-      if (p.type === "item_completed") return messagesOf(p.item).map((m) => ({ ...m, timestamp }));
-      return p.type === "turn_aborted" ? [{ type: "codex", note: "Stopped." }] : [];
+      // Legacy rollouts keep the human text in events. Raw response_item messages can be developer instructions.
+      if (p.type === "user_message" && str(p.message)) return [{ type: "user", timestamp, message: { content: p.message } }];
+      if (p.type === "agent_message" && str(p.message)) return [{ type: "assistant", timestamp, message: { content: [{ type: "text", text: p.message }] } }];
+      if (p.type === "exec_command_end") return messagesOf({ ...p, id: p.call_id, type: "commandExecution" }).map((m) => ({ ...m, timestamp }));
+      if (p.type === "patch_apply_end") return messagesOf({ ...p, id: p.call_id, type: "fileChange" }).map((m) => ({ ...m, timestamp }));
+      if (p.type === "item_completed") return messagesOf(p.item).map((m) => ({ ...m, timestamp, codexTurn: p.turn_id }));
+      if (p.type === "task_complete" && str(p.error?.message)) return [{ type: "codex", note: p.error.message, timestamp, codexTurn: p.turn_id }];
+      return p.type === "turn_aborted" ? [{ type: "codex", note: "Stopped.", codexTurn: p.turn_id }] : [];
     default: return [];
   }
 }

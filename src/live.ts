@@ -1,17 +1,18 @@
+import { HttpError } from "./http.ts";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join, slash, WINDOWS } from "./path.ts";
 import { shellName } from "./windows.ts";
 import type { Readable, Writable } from "node:stream";
-import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerConfig, type McpServerStatus, type ModelInfo, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKRateLimitInfo, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
+import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerConfig, type McpServerStatus, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKRateLimitInfo, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import type { Uses } from "./door.ts";
 import { BROWSER_TOOL, ENDED, Hold, LEAVES, OTHER, PASSWORD } from "./hold.ts";
-import { codexCatalog, codexQuery } from "./codex.ts";
-import { chosenFor, rememberChosen, renewChosen, typedEffort } from "./chosen.ts";
+import { codexCatalog, codexQuery, type CodexModel } from "./codex.ts";
+import { chosenFor, rememberChosen, renewChosen, effortOf } from "./chosen.ts";
 import { freshName, knownBrowser, MINE, MINE_TOOL, mineServer, ownServers, PROFILES, rememberBrowser, STARTED } from "./own.ts";
 import { endedText, groupState, start } from "./contain.ts";
-import { EFFORTS, type Mode } from "./modes.ts";
-import { claudeEnv, FILES_DIR, isCodex, sessionEnv, type Profile } from "./profile.ts";
+import { CODEX_EFFORTS, EFFORTS, type Effort, type Mode } from "./modes.ts";
+import { claudeEnv, dirOf, FILES_DIR, isCodex, sessionEnv, type Profile } from "./profile.ts";
 import type { Open } from "./reopen.ts";
 import type { Ask, Names, Option, Session } from "./sessions.ts";
 import { isGood, stopOf, stopOfRetry, type Stop } from "./stop.ts";
@@ -31,7 +32,7 @@ type Limit = { used: number; resets: string | null } | null;
 /** Claude Code can stay silent, and then a panel would load for ever. */
 const inTime = <T>(answer: Promise<T>): Promise<T> => Promise.race([answer, new Promise<never>((_, no) => setTimeout(() => no(new Error("Claude Code did not answer in 15 seconds. Try again.")), 15_000).unref())]);
 
-export type McpServer = { name: string; status: McpServerStatus["status"]; error: string; from: string; tools: number };
+export type McpServer = { name: string; status: McpServerStatus["status"]; error: string; from: string; tools: number; names?: string[] };
 /** Never the config: it can hold keys. An error text can quote an address with a key in it, so addresses lose what follows "?" and any login. */
 export function toMcpServer(s: McpServerStatus): McpServer {
   const error = (s.error ?? "").replace(/(\w+:\/\/)[^\s/@]*@/g, "$1").replace(/(\w+:\/\/[^\s?#"']*)[?#][^\s"']*/g, "$1").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -41,7 +42,7 @@ export function toMcpServer(s: McpServerStatus): McpServer {
 /** How a session that comes from another profile begins. Only an answer of Claude proves that its account works. */
 export type First = { ok: true } | { ok: false; why: string; stop: Stop | null; cancelled?: true };
 /** What a restart cut off: the messages Claude had not read yet. Null when nothing was. */
-export type Halted = { unsent: string[] } | null;
+export type Halted = { unsent: string[]; codex?: true } | null;
 export type Meter = { model: string; context: number | null; cost: number | null; fiveHour: Limit; sevenDay: Limit };
 export type LiveEvent =
   | { type: "item"; item: Item }
@@ -127,12 +128,12 @@ const [FULL, ROOT_OF] = WINDOWS ? ["with its drive and with / between its parts"
 const showRule = (id: string) => `The page shows images, videos and sound files right in your answer. When a result can be seen or heard, show the user the few files that prove it: one Markdown image for each, on its own line, as ![short caption](${ROOT_OF}full/path/file.png). Videos and sound files use the same form. Always write the full path, ${FULL}, never shortened. Put the most important first, and "before" directly in front of "after". Do not show what you only looked at for yourself. When you make a new file only to show it and you can choose its place, save it in ${join(FILES_DIR, "shown", id.slice(0, 8))} (make the folder first), not in the project. Else give the path where it is, and do not copy it. This is for your answers here, not for files, commit messages, pull requests, tickets or posts.`;
 /** The words make a card (web/src/cards.tsx). Without them the files of an answer still open: this only asks for a full path on a line of its own. */
 const FILE_RULE = `The user can open and download files from your answer, also on a phone. When you made a file for the user, such as a PDF, a spreadsheet or a report, name it in your last answer as a Markdown link on its own line, with the full path ${FULL}: \`[report.pdf](<${ROOT_OF}full/path/report.pdf>)\`. Name only the files that the user needs. This is for your answers here, not for files, commit messages, pull requests, tickets or posts.`;
-export type Catalog = { commands: SlashCommand[]; models: ModelInfo[] };
+export type Catalog = { commands: SlashCommand[]; models: CodexModel[] };
 const catalogs = new Map<string, { at: number; value: Promise<Catalog> }>();
 
 /** Commands, skills and models for a folder. Starts Claude Code without a prompt, so it uses no tokens. */
 export function catalog(profile: Profile, cwd: string): Promise<Catalog> {
-  const key = `${profile}:${cwd}`;
+  const key = JSON.stringify([profile, dirOf(profile), isCodex(profile), cwd]);
   const hit = catalogs.get(key);
   if (hit && Date.now() - hit.at < 600_000) return hit.value;
   const value = isCodex(profile) ? codexCatalog(cwd, claudeEnv(profile)) : (async () => {
@@ -171,8 +172,8 @@ export function workStep(work: Work[], m: any): Work[] {
   }
 }
 
-type Start = { profile: Profile; cwd: string; title: string; mode: Mode; model?: string; effort?: EffortLevel; resume?: string; history?: Item[]; answeredAt?: number; halted?: Halted; stop?: Stop | null;
-  /** A new conversation that starts as a copy of another one, up to one answer or whole. */ copy?: { of: string; upTo?: string };
+type Start = { profile: Profile; cwd: string; title: string; mode: Mode; model?: string; effort?: Effort; resume?: string; history?: Item[]; answeredAt?: number; halted?: Halted; stop?: Stop | null;
+  /** A new conversation that starts as a copy of another one, up to one answer or whole. */ copy?: { of: string; upTo?: string; before?: string };
   /** For a new conversation whose id must be known before. */ id?: string; /** The title stays, as with a copy. */ named?: boolean;
   /** It comes from another profile: `first` says if its account works. */ first?: boolean;
   /** More rules for what it may do without a question. */ allow?: string[];
@@ -289,7 +290,7 @@ export class LiveSession {
         env: { ...(codex ? claudeEnv : sessionEnv)(o.profile), PLAYWRIGHT_MCP_BIND: this.browser, PLAYWRIGHT_MCP_IDLE_TIMEOUT: "0" }, // Playwright would close it after an hour, also while you log in. src/tidy.ts closes it.
         ...(o.copy ? { resume: o.copy.of, forkSession: true, sessionId: this.id, ...(o.copy.upTo ? { resumeSessionAt: o.copy.upTo } : {}), title: o.title } : o.resume ? { resume: o.resume } : { sessionId: this.id, ...(o.named ? { title: o.title } : {}) }),
         ...(o.model ? { model: o.model } : {}),
-        ...(o.effort ? { effort: o.effort } : {}),
+        ...(!codex && o.effort && EFFORTS.includes(o.effort as EffortLevel) ? { effort: o.effort as EffortLevel } : {}),
         // Echoes each message when Claude Code reads it, which is what ends its "Queued" state.
         extraArgs: { "replay-user-messages": null, ...(o.worktree ? { worktree: o.worktree } : {}) },
         permissionMode: o.mode,
@@ -311,7 +312,10 @@ export class LiveSession {
       },
     };
     const known = (id: string) => { this.id = id; live.set(id, this); rememberChosen(id, o); };
-    if (codex) this.#query = codexQuery({ ...how, named: known }); // it gives the id
+    if (codex) this.#query = codexQuery({
+      ...how, effort: o.effort, beforeTurnId: o.copy?.before, named: known, lost: (uuid) => this.#lostCodex(uuid),
+      updateContext: (context, model) => { this.meter = { ...this.meter, context, model }; this.#emit({ type: "meter", meter: this.meter }); },
+    }); // it gives the id
     else { this.#query = query(how); known(this.id); }
     this.#own = this.#ownProfile();
     void this.#read();
@@ -327,7 +331,7 @@ export class LiveSession {
   /** For the next start of the dashboard. */
   saved(): Open {
     const unsent = this.items.flatMap((i) => (i.kind === "user" && i.uuid && this.#queued.has(i.uuid) ? [i.photos ? `${i.text}\n(${i.photos.length} photos were not kept)`.trim() : i.text] : []));
-    return { id: this.id, profile: this.profile, mode: this.mode, model: this.model, effort: EFFORTS.find((e) => e === this.effort) ?? "", busy: this.status !== "idle", unsent: this.halted?.unsent ?? unsent };
+    return { id: this.id, profile: this.profile, mode: this.mode, model: this.model, effort: CODEX_EFFORTS.find((e) => e === this.effort) ?? "", busy: this.status !== "idle", unsent: this.halted?.unsent ?? unsent };
   }
   /** In MB, with the commands you started. Null when it has no group of its own. */
   memory(): { id: string; pid: number; mb: number | null; limitGb: number } | null {
@@ -429,11 +433,33 @@ export class LiveSession {
     return () => this.#listeners.delete(fn);
   }
 
+  #lostCodex(unconfirmed?: string): void {
+    const active = this.busy || this.#queued.size > 0 || this.work.length > 0;
+    const waiting = new Set([...this.#queue.map((m) => m.uuid), ...this.#held.map((m) => m.uuid)]);
+    const unsent: string[] = [];
+    for (const i of this.items.slice()) if (i.kind === "user" && i.uuid && this.#queued.has(i.uuid)) {
+      if (waiting.has(i.uuid) || i.uuid === unconfirmed) {
+        const note = i.uuid === unconfirmed ? "Delivery uncertain. Check before repeating this request: " : "";
+        unsent.push(note + (i.photos ? `${i.text} (reattach ${i.photos.length} photos)` : i.text));
+        this.items.splice(this.items.indexOf(i), 1);
+        this.#emit({ type: "takenback", uuid: i.uuid });
+      } else { i.queued = false; this.#emit({ type: "delivered", uuid: i.uuid }); }
+    }
+    this.#queued.clear(); this.#queue = []; this.#held = [];
+    if (this.partial) this.#push({ kind: "text", text: this.partial });
+    this.partial = ""; this.#turn = { uuid: "", said: false };
+    this.#setWork([]);
+    if (active) this.halted = { unsent, codex: true };
+    this.#setBusy(false);
+    this.#emitStatus();
+  }
+
   /** After a restart cut its work off. Only you decide this: a command can have run already. */
   goOn(): void {
     const unsent = this.halted?.unsent ?? [];
+    const stopped = this.halted?.codex ? "The connection to Codex broke." : "The dashboard restarted while you were working, so that work stopped.";
     this.halted = null;
-    this.#send(["The dashboard restarted while you were working, so that work stopped. Check what is done already, then go on from there.", ...unsent].join("\n\n"), []);
+    this.#send([stopped + " Check what is done already, then go on from there.", ...unsent].join("\n\n"), []);
   }
   /** What Claude never read stays on the screen, so you can copy it. */
   leaveIt(): void {
@@ -441,6 +467,15 @@ export class LiveSession {
     this.halted = null;
     for (const text of unsent) this.#push({ kind: "note", text: `Not sent before the restart: ${text}` });
     this.#emitStatus();
+  }
+
+  async steer(text: string, photos: Photo[]) {
+    if (!this.#codex || this.halted || this.#ended || !this.busy) throw new HttpError(409, "There is no active Codex turn.");
+    const uuid = randomUUID();
+    const agent = this.#query as Query & { steer(id: string, text: string, images: string[]): Promise<void> };
+    try { await inTime(agent.steer(uuid, text, photos.map((p) => `data:${p.type};base64,${p.data}`))); }
+    catch (e) { throw new HttpError(409, (e as Error).message); }
+    this.#push({ kind: "user", uuid, text, mid: true, ...(photos.length ? { photos: photos.map((p) => p.thumb) } : {}) });
   }
 
   /** What you typed. "!" at the start runs a shell command, as in the terminal. */
@@ -614,7 +649,7 @@ export class LiveSession {
     });
   }
   async stopWork(id: string): Promise<boolean> {
-    if (!this.work.some((w) => w.id === id)) return false;
+    if (this.#codex || !this.work.some((w) => w.id === id)) return false;
     await this.#query.stopTask(id);
     return true;
   }
@@ -622,7 +657,9 @@ export class LiveSession {
     const { totalTokens, maxTokens, percentage, categories } = await inTime(this.#query.getContextUsage());
     return { totalTokens, maxTokens, percentage, parts: categories.filter((c) => c.kind === "used" && c.tokens > 0).map(({ name, tokens }) => ({ name, tokens })) };
   }
-  async mcp(): Promise<McpServer[]> { return (await inTime(this.#query.mcpServerStatus())).map(toMcpServer); }
+  async mcp(): Promise<McpServer[]> { return (await inTime(this.#query.mcpServerStatus())).map((s) => ({
+    ...toMcpServer(s), ...(this.#codex && { names: s.tools?.map((t) => t.name).sort() }),
+  })); }
   async setMode(mode: Mode): Promise<void> {
     await this.#query.setPermissionMode(mode);
     this.mode = mode;
@@ -631,25 +668,33 @@ export class LiveSession {
   async setModel(model: string): Promise<void> {
     await this.#query.setModel(model);
     this.model = model;
-    rememberChosen(this.id, { model });
+    if (this.#codex) this.effort = (await this.#appliedSettings()).effort ?? "";
+    rememberChosen(this.id, { model, ...(this.#codex && { effort: CODEX_EFFORTS.find((e) => e === this.effort) ?? "" }) });
     this.#emitStatus();
     void this.#readMeter();
   }
-  async setEffort(effort: EffortLevel): Promise<void> {
-    await this.#query.applyFlagSettings({ effortLevel: effort });
+  async setEffort(effort: Effort | ""): Promise<void> {
+    if (!this.#codex && !EFFORTS.some((e) => e === effort)) throw new Error("Unknown effort level.");
+    await this.#query.applyFlagSettings({ effortLevel: (effort || undefined) as EffortLevel | undefined });
     this.effort = effort;
     rememberChosen(this.id, { effort });
     this.#emitStatus();
   }
+  async #appliedSettings() {
+    return (await inTime((this.#query as Query & { getSettings(): Promise<{ applied: { model: string; effort: string | null } }> }).getSettings())).applied;
+  }
   /** You can also type "/model" or "/effort", as in the terminal. Claude Code then says what it uses now. The SDK has this call, but not in its types. */
   async #readTyped(uuid: string): Promise<void> {
-    const said = this.items.findLast((i) => i.kind === "user" && i.uuid === uuid), text = said?.kind === "user" ? said.text : "", effort = typedEffort(text);
+    const said = this.items.findLast((i) => i.kind === "user" && i.uuid === uuid), text = said?.kind === "user" ? said.text : "", effort = effortOf(text, this.#codex);
     if (effort === null && !/^\/model\s+\S/.test(text)) return;
-    const before = this.init?.model, { applied } = await inTime((this.#query as Query & { getSettings(): Promise<{ applied: { model: string; effort: string | null } }> }).getSettings());
-    if (effort !== null) this.effort = effort && (EFFORTS.find((e) => e === applied.effort) ?? effort);
+    const before = this.init?.model, applied = await this.#appliedSettings();
+    if (this.#codex) {
+      this.model = applied.model;
+      this.effort = applied.effort ?? "";
+    } else if (effort !== null) this.effort = effort && (EFFORTS.find((e) => e === applied.effort) ?? effort);
     else if (applied.model === before) return; // no such model, or the same one
     else this.model = (await this.#query.supportedModels()).find((m) => m.resolvedModel === applied.model && m.value !== "default")?.value ?? applied.model;
-    rememberChosen(this.id, effort === null ? { model: this.model } : { effort: EFFORTS.find((e) => e === this.effort) ?? "" });
+    rememberChosen(this.id, { ...(effort === null && { model: this.model }), ...((effort !== null || this.#codex) && { effort: CODEX_EFFORTS.find((e) => e === this.effort) ?? "" }) });
     this.#emitStatus();
   }
   /** `restart`: the dashboard stops, and opens this session again. */

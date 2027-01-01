@@ -93,9 +93,10 @@ export const TodoList = ({ todos }: { todos: Todo[] }) => <ul className="todos">
 export const tasksPanel = () => void panel("Tasks", <Tasks />);
 function Tasks() {
   const work = useView((v) => v.work), todos = useView((v) => v.todos), full = useView((v) => v.session!.control) === "full";
+  const codex = get().profiles.find((p) => p.id === get().view?.session?.profile)?.agent === "codex";
   const stop = (w: Work) => (e: React.MouseEvent<HTMLButtonElement>) => attempt(e.currentTarget, () => call(`/api/sessions/${get().view!.id}/stopwork`, { id: w.id }));
   return <>
-    {work.length > 0 && <><h4>Running now</h4>{work.map((w) => <div key={w.id} className="work"><div><b>{w.title}</b><small>{joined(w.kind, w.detail)}</small></div><button className="btn bad" type="button" aria-label={`Stop: ${w.title}`} onClick={stop(w)}>Stop</button></div>)}</>}
+    {work.length > 0 && <><h4>Running now</h4>{work.map((w) => <div key={w.id} className="work"><div><b>{w.title}</b><small>{joined(w.kind, w.detail)}</small></div>{!codex && <button className="btn bad" type="button" aria-label={`Stop: ${w.title}`} onClick={stop(w)}>Stop</button>}</div>)}</>}
     {todos.length > 0 && <><h4>Task list</h4><TodoList todos={todos} /></>}
     {!work.length && !todos.length && <Soft>{full ? "Nothing runs in the background, and Claude has no task list." : "Claude has no task list. Background work shows only for sessions that are open here."}</Soft>}
   </>;
@@ -112,7 +113,7 @@ function Context() {
   if (!c) return <Soft>Counting…</Soft>;
   const send = (text: string) => attempt(null, async () => { closeDialog(); await say(text); });
   return <>
-    <p><b>{`${Math.round(c.percentage)}% used`}</b>{` · ${thousands(c.totalTokens)} of ${thousands(c.maxTokens)} tokens`}</p><progress max={100} value={c.percentage} aria-label="Context used" />
+    <p><b>{`${Math.round(c.percentage)}% used`}</b>{` · ${c.totalTokens.toLocaleString("en")} of ${c.maxTokens.toLocaleString("en")} tokens · ${Math.max(0, c.maxTokens - c.totalTokens).toLocaleString("en")} left`}</p><progress max={100} value={c.percentage} aria-label="Context used" />
     <dl>{c.parts.toSorted((a, b) => b.tokens - a.tokens).flatMap((p, i) => [<dt key={`${i} name`}>{p.name}</dt>, <dd key={`${i} size`}>{thousands(p.tokens)}</dd>])}</dl>
     <Soft>Compact replaces the conversation with a summary. Clear starts an empty one; the old one stays under Earlier.</Soft>
     <div className="actions"><button className="btn bad" type="button" onClick={() => confirmDialog("Clear the context?", "Claude forgets this conversation. The old one stays under Earlier.", "Clear", () => send("/clear"))}>Clear</button><button className="btn primary" type="button" onClick={() => send("/compact")}>Compact</button></div>
@@ -123,14 +124,15 @@ function Context() {
 export const copyPanel = () => void panel("Copy conversation", <Copy />);
 function Copy() {
   const [v] = useState(() => get().view!), line = (t: string) => t.replace(/[#*`>]/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
+  const codex = get().profiles.find((p) => p.id === v.session?.profile)?.agent === "codex";
   const copy = (button: HTMLButtonElement, upTo: string) => attempt(button, async () => {
     const s = await call(`/api/sessions/${v.id}/copy`, { profile: v.session!.profile, upTo, mode: v.mode });
     sawUntil(s.id, v.readTo); // you read it in the first one
     closeDialog(); await refreshList(); location.hash = `#/s/${s.profile}/${s.id}`; toast("This is the copy. Write a message to go on from here.");
   });
   return <>
-    <Soft>Choose the last answer to keep. A new session opens with everything up to there, and this one stays as it is. Files on the computer do not go back.</Soft>
-    {v.log.points.length > 0 ? <div className="choices">{v.log.points.toReversed().map((p) => <button key={p.uuid} type="button" onClick={(e) => copy(e.currentTarget, p.uuid)}><Icon name="copy" /><b>{line(p.you) || "Start of what is shown"}</b><small>{line(p.answer)}</small></button>)}</div> : <Soft>Claude has not answered yet.</Soft>}
+    <Soft>{codex ? "Choose an answer. The copy includes the whole turn, even the steps after that answer." : "Choose the last answer to keep. A new session opens with everything up to there, and this one stays as it is."} Files on the computer do not go back.</Soft>
+    {v.log.points.length > 0 ? <div className="choices">{v.log.points.toReversed().map((p) => <button key={p.uuid} type="button" onClick={(e) => copy(e.currentTarget, p.uuid)}><Icon name="copy" /><b>{line(p.you) || "Start of what is shown"}</b><small>{line(p.answer)}</small></button>)}</div> : <Soft>{codex ? "There is no answer to copy here yet." : "Claude has not answered yet."}</Soft>}
   </>;
 }
 
@@ -141,7 +143,7 @@ export const mcpPanel = () => void panel("MCP servers", <Mcp />);
 function Mcp() {
   const [v] = useState(() => get().view!), [servers, setServers] = useState<McpServer[] | null>(null), [error, setError] = useState(""), [asking, setAsking] = useState(true), end = useRef<HTMLDivElement>(null);
   const load = async () => {
-    setAsking(true);
+    setError(""); setAsking(true);
     try {
       const { servers } = await call<{ servers: McpServer[] }>(`/api/sessions/${v.id}/mcp`);
       if (!isCurrent(v)) return;
@@ -152,14 +154,15 @@ function Mcp() {
     setAsking(false);
   };
   useEffect(() => void load(), []);
-  if (error) return <ErrorLine>{error}</ErrorLine>;
-  if (!servers) return <Soft>Asking Claude Code…</Soft>;
-  if (!servers.length) return <Soft>This session has no MCP servers.</Soft>;
+  const codex = get().profiles.find((p) => p.id === v.session?.profile)?.agent === "codex";
+  if (error) return <><ErrorLine>{error}</ErrorLine><button className="btn" onClick={load}>Check again</button></>;
+  if (!servers) return <Soft>Asking {codex ? "Codex" : "Claude Code"}…</Soft>;
+  if (!servers.length) return <><Soft>This session has no MCP servers.</Soft><button className="btn" disabled={asking} onClick={load}>Check again</button></>;
   return <>
     {MCP.flatMap(([status, label]) => {
       const found = servers.filter((s) => s.status === status);
-      return found.length ? [<h4 key={status} className={status === "failed" ? "error" : undefined}>{`${label} · ${found.length}`}</h4>, status === "needs-auth" && <Soft key="how">Claude cannot use these until you log in. To log in, run claude in a terminal, then /mcp.</Soft>,
-        <ul key={`${status} list`} className="mcp">{found.map((s) => <li key={s.name}><b>{s.name.replace(/^claude\.ai /, "")}</b><small>{joined(MCP_FROM[s.from] ?? s.from, status === "connected" && plural(s.tools, "tool"))}</small>{s.error && <small className="why">{s.error}</small>}</li>)}</ul>] : [];
+      return found.length ? [<h4 key={status} className={status === "failed" ? "error" : undefined}>{`${label} · ${found.length}`}</h4>, status === "needs-auth" && <Soft key="how">{codex ? "Run codex mcp login with the server name and this profile’s CODEX_HOME." : "Claude cannot use these until you log in. To log in, run claude in a terminal, then /mcp."}</Soft>,
+        <ul key={`${status} list`} className="mcp">{found.map((s) => <li key={s.name}><b>{s.name.replace(/^claude\.ai /, "")}</b><small>{joined(MCP_FROM[s.from] ?? s.from, status === "connected" && plural(s.tools, "tool"))}</small>{s.names?.length ? <details><summary>Tools</summary><small>{s.names.join(", ")}</small></details> : null}{s.error && <small className="why">{s.error}</small>}</li>)}</ul>] : [];
     })}
     <div className="actions" ref={end}><button className="btn" type="button" disabled={asking} onClick={load}>Check again</button></div>
   </>;

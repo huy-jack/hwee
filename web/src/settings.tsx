@@ -6,7 +6,7 @@ import { GitDiff } from "./files.tsx";
 import { folderDialog } from "./folder.tsx";
 import { Help } from "./help.tsx";
 import { Icon } from "./icons.tsx";
-import { EFFORTS, fine, KEY, MODES, store, type Options } from "./lib.ts";
+import { fine, KEY, MODES, store, type Options } from "./lib.ts";
 import { Security } from "./login.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Profiles } from "./profiles.tsx";
@@ -69,15 +69,15 @@ const Preview = () => <div className="preview" aria-hidden="true" inert><div cla
 /* ---------- new sessions ---------- */
 const LAST = ["", "The last one used on this device"] as const;
 function Start() {
-  const p = useApp((s) => s.setPage!.profile), here = useApp((s) => s.profile), all = useApp((s) => s.profiles), s = useApp(() => startWith(p)), models = useModels(s.model || "default", s.folder || firstFolder(p), p);
+  const p = useApp((s) => s.setPage!.profile), here = useApp((s) => s.profile), all = useApp((s) => s.profiles), s = useApp(() => startWith(p)), { models, efforts } = useModels(s.model || "default", s.folder || firstFolder(p), p);
   const save = (key: string) => (value: string | boolean) => void saveSetting(key, value, p), known = [...new Set([s.folder, ...(p === here ? knownFolders(p) : [firstFolder(p)])].filter(Boolean))];
   return <>
     <Chips label="Profile" of={all.map((x) => [x.id, x.name] as const)} value={p} pick={(v: Profile) => set({ setPage: { ...get().setPage!, profile: v } })} />
     <Field label="Folder" value={s.folder} pick={(f) => { if (f === "+") folderDialog(p, save("folder")); else save("folder")(f); }} of={[LAST, ...known.map((f) => [f, f] as const), ["+", "Another folder…"]]} />
     <Field label="Model" name="Model" value={s.model || "default"} pick={(m) => save("model")(m === "default" ? "" : m)} of={models} />
-    <Field label="Effort" name="Effort level" value={s.effort} pick={save("effort")} of={[["", "Default"], ...EFFORTS]} />
+    <Field label="Effort" name="Effort level" value={efforts.some(([v]) => v === s.effort) ? s.effort : ""} pick={save("effort")} of={[["", "Default"], ...efforts]} />
     <Field label="Mode" value={s.mode} pick={save("mode")} of={[LAST, ...MODES]} note="What Claude may do without asking you." />
-    {!all.find((x) => x.id === p)?.agent && <Flip sign="branch" label="Own worktree" note="Claude works in a new copy of the project, on its own branch. Only in a Git project." on={s.worktree} pick={save("worktree")} />}
+    <Flip sign="branch" label="Own worktree" note="Start from HEAD on an independent branch in Git projects." on={s.worktree} pick={save("worktree")} />
   </>;
 }
 

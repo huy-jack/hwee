@@ -1,3 +1,4 @@
+import { plainCommand } from "./codex-lines.ts";
 import { reader } from "./lines.ts";
 
 /* The address of a pull request, on GitHub or on Bitbucket, and how Hwee finds them in a conversation. */
@@ -46,7 +47,35 @@ function kindOf(name: string, input: any): "push" | "one" | null {
 const textOf = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? content.map((b) => String(b?.text ?? "")).join("\n") : "");
 /** The latest goes last. */
 const put = <T>(map: Map<string, T>, key: string, value: T) => { map.delete(key); map.set(key, value); };
+/** Look only at completed commands, never at a URL pasted into a conversation. */
+export function codexCommand(line: string) {
+  if (!line.includes('"CommandExecution"') && !line.includes('"exec_command_end"')) return;
+  let parsed: any;
+  try { parsed = JSON.parse(line); } catch { return; }
+  if (parsed?.type !== "event_msg") return;
+  const p = parsed.payload, item = p?.type === "exec_command_end" ? p : p?.type === "item_completed" && p.item?.type === "CommandExecution" ? p.item : null;
+  if (!item || (item.status && item.status !== "completed" && item.status !== "success") || (item.exit_code != null && item.exit_code !== 0)) return;
+  const command = plainCommand(item.command), output = String(item.aggregated_output ?? item.stdout ?? "");
+  const at = (p.completed_at_ms || Date.parse(parsed.timestamp)) / 1000, from = p.started_at_ms / 1000 || at - (Number(item.duration_ms) || 0) / 1000;
+  const kind = kindOf("Bash", { command }) ?? (/\bgh\s+pr\s+(view|edit|merge|checkout|ready|review)\b/.test(command) ? "one" : null);
+  const found = kind ? addressesIn(output) : { links: [], pushed: [] };
+  if (kind) for (const match of output.matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/g)) {
+    const link = prLink(match[0]);
+    if (link) found.links.push(link);
+  }
+  const links = unique(found.links);
+  return { command, output, at, from, cwd: typeof item.cwd === "string" ? item.cwd : "", links: kind === "one" && links.length !== 1 ? [] : links, pushed: kind === "push" ? found.pushed : [] };
+}
+
 const bookOf = reader((): Book => ({ next: 0, calls: new Map(), links: new Map(), pushed: new Map() }), (book, line) => {
+  if (line.includes('"CommandExecution"') || line.includes('"exec_command_end"')) {
+    const command = codexCommand(line.toString("utf8"));
+    if (command) {
+      for (const l of command.links) put(book.links, nameOf(l), l);
+      for (const p of command.pushed) put(book.pushed, `${p.repo} ${p.branch}`, p);
+      return;
+    }
+  }
   const calls = line.includes(CALL) && (line.includes(BASH) || line.includes(POWER) || line.includes(TOOL)), saved = line.includes(SAVED);
   const answers = book.calls.size > 0 && line.includes(ANSWER) ? [...book.calls.keys()].filter((id) => line.includes(id)) : [];
   if (!calls && !saved && !answers.length) return;

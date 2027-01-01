@@ -133,7 +133,8 @@ export function rowsOf({ own, prs, issues, tickets, sessions, first, links, hand
     // A session that the list no longer has is still the one of its row, when you did not put it elsewhere: no second Start.
     const start = Object.hasOwn(links, base.key) ? links[base.key] : "", id = lead?.id ?? (start && at.get(start) === base.key ? start : "");
     const said = say(row.kind, pr, ticket, lead, Boolean(id), now, prio), pinned = first.includes(row.key);
-    rows.push({ ...row, ...said, folder: folder ?? (pr ? folderOf(pr.link.repo) : ""), group: pinned ? "move" : GROUP[said.step], first: pinned, level: prio.level, priority: prio.word, from: prio.from, state: stateOf(said.step, ticket, pr, pinned), status: ticket?.status ?? "",
+    const state = lead?.codex && said.step === "asks" ? "Codex asks" : lead?.codex && said.step === "finished" ? "Codex finished" : stateOf(said.step, ticket, pr, pinned);
+    rows.push({ ...row, ...said, folder: folder ?? (pr ? folderOf(pr.link.repo) : ""), group: pinned ? "move" : GROUP[said.step], first: pinned, level: prio.level, priority: prio.word, from: prio.from, state, status: ticket?.status ?? "",
       ...(id && { session: { id, profile: lead?.profile ?? "", closed: !lead || lead.status === "stopped", more: Math.max(0, all.length - 1) } }),
       ...(all.length > 0 && { sessions: all.map((s) => ({ id: s.id, profile: s.profile, closed: s.status === "stopped" })) }) });
   };

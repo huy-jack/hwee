@@ -150,15 +150,20 @@ function AddFiles({ take }: { take: (files: File[]) => void }) {
 
 /* ---------- the choices under the text ---------- */
 /** The models of a folder, or only the one in use without a folder. A model that is not in the list, because an older version chose it, is added. */
-export function useModels(value: string, cwd: string | null, of?: Profile): Options {
-  const [models, setModels] = useState<Options>([["default", "Default"]]);
+export function useModels(value: string, cwd: string | null, of: Profile = get().profile) {
+  const [list, setList] = useState<{ key: string; models: { value: string; displayName: string; codexEfforts?: string[] }[] }>();
+  const key = `${of}:${cwd}`;
   useEffect(() => {
     if (cwd === null) return;
     let on = true;
-    getCatalog(cwd, of).then((c) => { if (on) setModels(c.models.map((m) => [m.value, m.value === "default" ? "Default" : m.displayName])); }, () => {});
+    getCatalog(cwd, of).then((c) => { if (on) setList({ key, models: c.models }); }, () => {});
     return () => { on = false; };
-  }, [cwd, of]);
-  return labelOf(models, value) ? models : [...models, [value, value]];
+  }, [cwd, of, key]);
+  const all = list?.key === key ? list.models : [];
+  const models: Options = all.length ? all.map((m) => [m.value, m.value === "default" ? "Default" : m.displayName]) : [["default", "Default"]];
+  const allowed = all.find((m) => m.value === value)?.codexEfforts;
+  const efforts: Options = allowed?.map((v) => [v, labelOf(EFFORTS, v) ?? v[0].toUpperCase() + v.slice(1)] as const) ?? EFFORTS;
+  return { models: labelOf(models, value) ? models : [...models, [value, value] as const], efforts };
 }
 type PickProps = { value: string; pick: (value: string) => void; disabled?: boolean };
 /** `usual` is what "Default" means now, when that is known. */
@@ -168,6 +173,6 @@ export function ModelPick({ models, usual = "Default model", ...rest }: PickProp
 export function ModePick(props: PickProps) {
   return <QuietSelect name="mode" aria-label="Permission mode" sign={props.value} text={labelOf(SHORT_MODES, props.value) ?? props.value} {...props}><OptionList of={SHORT_MODES} /></QuietSelect>;
 }
-export function EffortPick({ first, fixed, ...rest }: PickProps & { first: string; /** You can only go from one level to another. */ fixed?: boolean }) {
-  return <QuietSelect aria-label="Effort level" sign="effort" text={labelOf(EFFORTS, rest.value) ?? (rest.value || "Effort")} wide=" effort" {...rest}><option value="" disabled={fixed}>{first}</option><OptionList of={EFFORTS} /></QuietSelect>;
+export function EffortPick({ first, fixed, efforts, ...rest }: PickProps & { efforts: Options; first: string; /** You can only go from one level to another. */ fixed?: boolean }) {
+  return <QuietSelect aria-label="Effort level" sign="effort" text={labelOf(efforts, rest.value) ?? (rest.value || "Effort")} wide=" effort" {...rest}><option value="" disabled={fixed}>{first}</option><OptionList of={efforts} /></QuietSelect>;
 }

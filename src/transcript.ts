@@ -131,10 +131,33 @@ export function statusLine(text: string): string {
 const OF_CODEX = /^(session_meta|turn_context|compacted|response_item|event_msg)$/;
 /** The lines of Codex get the shape of Claude Code's. */
 export function parseLines(text: string): any[] {
-  return text.split("\n").flatMap((l) => {
-    if (!l) return [];
-    try { const line = JSON.parse(l); return line?.payload && OF_CODEX.test(line.type) ? linesOf(line) : [line]; } catch { return []; }
-  });
+  const turns = new Set<string>();
+  let previous: { key: string; legacy: boolean; start: number } | undefined;
+  const out: any[] = [];
+  for (const l of text.split("\n")) {
+    if (!l) continue;
+    try {
+      const line = JSON.parse(l);
+      if (!line?.payload || !OF_CODEX.test(line.type)) { previous = undefined; out.push(line); continue; }
+      const messages = linesOf(line);
+      if (!messages.length) continue;
+      // In mixed rollouts a legacy event and an item can describe the same step. Prefer the item with its turn and id.
+      const legacy = line.payload.type !== "item_completed", first = messages[0], content = first.message?.content;
+      const textPart = typeof content === "string" ? content : content?.[0]?.text;
+      const key = content?.[0]?.type === "tool_use" ? "tool:" + content[0].id : textPart ? first.type + ":" + textPart : "";
+      if (key && previous && previous.key === key && previous.legacy !== legacy) {
+        if (legacy) { previous = undefined; continue; }
+        out.length = previous.start;
+      }
+      previous = { key, legacy, start: out.length };
+      for (const m of messages) if (m.type === "user" && m.uuid && m.codexTurn) {
+        if (turns.has(m.codexTurn)) m.mid = true;
+        turns.add(m.codexTurn);
+      }
+      out.push(...messages);
+    } catch { /* a partial or unreadable line */ }
+  }
+  return out;
 }
 
 const ID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/;
@@ -176,6 +199,16 @@ export async function readTail(path: string, wanted = 40): Promise<{ items: Item
     const items = lines.flatMap(toItems);
     if (items.length >= wanted || from === 0 || span > 24_000_000) return { items: items.slice(-400), next, lines };
   }
+}
+
+/** Codex forks a whole turn. Earlier answers belong to the original file and cannot be forked from the copy. */
+export function codexCopy(lines: any[], upTo: string) {
+  const turn = lines.find((l) => l?.type === "assistant" && l.uuid === upTo)?.codexTurn;
+  if (typeof turn !== "string" || !turn) return;
+  const end = lines.findLastIndex((l) => l?.codexTurn === turn);
+  const history = lines.slice(0, end + 1).flatMap(toItems).slice(-400);
+  for (const item of history) if (item.kind === "text" || item.kind === "user") delete item.uuid;
+  return { turn, history };
 }
 
 /* ---------- the task list ---------- */

@@ -86,7 +86,7 @@ export function firstFolder(p: ProfileInfo): string {
 /** The same folder under two names is one folder. */
 export const real = (path: string): string => { try { return realpathSync(path); } catch { return resolve(path); } };
 /** The normal folder of Codex is never one of Claude Code, also when the page or the file does not say so. */
-export const isCodexDir = (dir: string): boolean => real(dir) === real(`${HOME}/.codex`);
+export const isCodexDir = (dir: string): boolean => same(real(dir)) === same(real(`${HOME}/.codex`));
 /** Folders beside ~/.claude that Claude Code uses too, and the one of Codex. A copy or the folder of a plugin has none of these files, or a dot before the rest of its name. */
 export function foundDirs(home = HOME, used = profiles().map((p) => p.dir ?? NORMAL_DIR)): string[] {
   const taken = new Set(used.map(real));

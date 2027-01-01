@@ -76,13 +76,14 @@ async function resultsAfter(file: FileHandle, from: number, size: number, items:
 export type Prompt = {
   /** Claude read it while it worked, so it is a part of the turn before it. */ mid: boolean;
   /** The entry that it follows. Null: the conversation starts with it. */ parent: string | null;
+  beforeTurn?: string;
   photos: Picture[]; /** What the page shows before it: at most `wanted` items. */ before: Item[];
 };
 /** One message of yours in the saved conversation. Null: it is not there. */
 export async function promptAt(path: string, uuid: string, wanted = 0): Promise<Prompt | null> {
   const file = await open(path);
   try {
-    let found: Prompt | null = null, talk = false, count = 0;
+    let found: Prompt | null = null, talk = false, count = 0, checkTurn = false;
     const pages: Item[][] = [];
     for await (const { line } of linesBack(file, (await file.stat()).size)) {
       if (!found) {
@@ -91,13 +92,18 @@ export async function promptAt(path: string, uuid: string, wanted = 0): Promise<
         if (!(mid ? l.attachment?.source_uuid === uuid : l?.type === "user" && l.uuid === uuid) || !toItems(l).some((i) => i.kind === "user")) continue;
         const content = mid ? l.attachment.prompt : l.message.content;
         found = { mid, parent: typeof l.parentUuid === "string" ? l.parentUuid : null, photos: (Array.isArray(content) ? content : []).flatMap(pictureOf), before: [] };
-        if (!wanted || !found.parent) return found;
+        if (typeof l.codexTurn === "string" && l.codexTurn) { found.beforeTurn = l.codexTurn; checkTurn = true; }
+        if (!wanted || (!found.parent && !found.beforeTurn)) return found;
         continue;
       }
-      const [l] = parseLines(line.toString("utf8")), items = l ? toItems(l) : [];
+      const lines = parseLines(line.toString("utf8")), l = lines[0], items = lines.flatMap(toItems);
+      if (checkTurn && l?.codexTurn && l.codexTurn !== found.beforeTurn) checkTurn = false;
+      if (checkTurn && l?.codexTurn === found.beforeTurn && items.some((i) => i.kind === "user")) return { ...found, mid: true };
+      if (count >= wanted) { if (checkTurn) continue; break; }
+      if (found.beforeTurn) for (const i of items) if (i.kind === "text" || i.kind === "user") delete i.uuid;
       talk ||= l?.type === "user" || l?.type === "assistant";
       if (items.length) pages.push(items);
-      if ((count += items.length) >= wanted) break;
+      if ((count += items.length) >= wanted && !checkTurn) break;
     }
     if (!found) return null;
     return { ...found, parent: talk ? found.parent : null, before: pages.reverse().flat().slice(-wanted) }; // before the first message there are only notes of Claude Code itself, which a new conversation gets too

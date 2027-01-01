@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, WINDOWS } from "./src/path.ts";
+import { codexWorktree } from "./src/codex-files.ts";
 import { chosenAfter } from "./src/chosen.ts";
 import { DENIED } from "./src/codex.ts";
-import { codexTurn } from "./src/codex-files.ts";
 import { endHolder } from "./src/holder.ts";
 import { HttpError, json, parseFolder, parseProfile, parseText, readBody } from "./src/http.ts";
 import { catalog, dropMoves, isUnused, live, LiveSession, moves, whatStops, type LiveEvent, type Photo } from "./src/live.ts";
@@ -11,7 +11,7 @@ import { prepareGroups } from "./src/contain.ts";
 import { promptAt } from "./src/earlier.ts";
 import type { Leaves, Open } from "./src/link.ts";
 import { folderOf, locate } from "./src/locate.ts";
-import { EFFORTS, MODES, type Mode } from "./src/modes.ts";
+import { CODEX_EFFORTS, EFFORTS, MODES, type Mode } from "./src/modes.ts";
 import { carried, cancelMove, carry, dropFailed, isArriving, isLeaving, leaveMoves, rights, settleMoves } from "./src/move.ts";
 import { cameFrom, moveOf, noteCopy, onMove } from "./src/moved.ts";
 import { sessionPart } from "./src/part.ts";
@@ -22,7 +22,7 @@ import { dropSocket, holdSocket, LINK, SOCKET } from "./src/socket.ts";
 import { whenTold } from "./src/windows.ts";
 import { readState } from "./src/state.ts";
 import { stopIn } from "./src/stop.ts";
-import { findTranscript, parseLines, readFrom, readTail, readTodos, toItems } from "./src/transcript.ts";
+import { codexCopy, findTranscript, parseLines, readFrom, readTail, readTodos, toItems } from "./src/transcript.ts";
 
 /**
  * The session service: it holds every open session, and nothing else. The page service (server.ts) can restart
@@ -44,6 +44,11 @@ function parseEffort(value: unknown) {
   const effort = EFFORTS.find((e) => e === value);
   if (!effort) throw new HttpError(400, "Unknown effort level.");
   return effort;
+}
+function codexEffort(value: unknown) {
+  const level = CODEX_EFFORTS.find((e) => e === value);
+  if (!level) throw new HttpError(400, "Unknown effort level.");
+  return level;
 }
 /** The browser makes photos smaller first. The limit keeps one history line within what the page reads back. */
 function parseMessage(body: Record<string, any>): { text: string; photos: Photo[] } {
@@ -98,10 +103,10 @@ async function resumeHere(profile: Profile, id: string, mode: Mode, again?: Agai
 /** A second conversation with everything up to one answer. The first one, and all files, stay as they are. */
 async function copyOf(profile: Profile, id: string, upTo: string, mode: Mode): Promise<LiveSession> {
   const { session } = await locate(profile, id, 3_000), path = await findTranscript(profile, id);
-  const items = path ? (await readTail(path)).items : [], end = items.findIndex((i) => i.kind === "text" && i.uuid === upTo);
-  const to = end >= 0 && isCodex(profile) ? await codexTurn(path!, upTo) : upTo;
+  const { items, lines } = path ? await readTail(path) : { items: [], lines: [] }, end = items.findIndex((i) => i.kind === "text" && i.uuid === upTo);
+  const codex = isCodex(profile), copy = codex ? codexCopy(lines, upTo) : undefined, to = codex ? copy?.turn : upTo;
   if (end < 0 || !to) throw new HttpError(404, "This answer is not saved yet, or it is too far back.");
-  const next = await begun(new LiveSession({ profile, cwd: folderOf(session.cwd), title: `Copy: ${session.title.slice(0, 90)}`, mode, copy: { of: id, upTo: to }, ...rights(cameFrom(id)), history: [...items.slice(0, end + 1), { kind: "note", text: "This is a copy. The first conversation stays as it is. Files on the computer are the same for both." }] }));
+  const next = await begun(new LiveSession({ profile, cwd: folderOf(session.cwd), title: `Copy: ${session.title.slice(0, 90)}`, mode, copy: { of: id, upTo: to }, ...rights(cameFrom(id)), history: [...(copy?.history ?? items.slice(0, end + 1)), { kind: "note", text: "This is a copy. The first conversation stays as it is. Files on the computer are the same for both." }] }));
   noteCopy(id, { profile, id: next.id }, true);
   return next;
 }
@@ -111,21 +116,23 @@ async function copyOf(profile: Profile, id: string, upTo: string, mode: Mode): P
  * Files on the computer do not go back. Nothing changes before the new one runs: until then your text and the first one are safe.
  */
 async function editOf(profile: Profile, id: string, uuid: string, mode: Mode, { text, photos }: { text: string; photos: Photo[] }): Promise<{ session: Session; back: { text: string; photos: Photo[] }[] }> {
-  if (isCodex(profile)) throw new HttpError(400, "A message to Codex cannot be edited here yet.");
+  const codex = isCodex(profile);
   if (!/^[\w-]{1,100}$/.test(uuid)) throw new HttpError(400, "Say which message you edit.");
   const { session } = await locate(profile, id), owned = live.get(id), said = owned?.items.find((i) => i.kind === "user" && i.uuid === uuid);
+  if (session.profile !== profile) throw new HttpError(409, "This session belongs to a different profile.");
   if (session.control !== "full" && session.control !== "resume") throw new HttpError(409, "This session is open in another program. Take it over, or close it there.");
-  if (said?.kind === "user" && said.queued) throw new HttpError(409, "Claude has not read this message yet.");
+  if (said?.kind === "user" && said.queued) throw new HttpError(409, "This message is still waiting.");
   const path = await findTranscript(profile, id), at = path ? await promptAt(path, uuid, 400) : null;
-  if (at?.mid || (said?.kind === "user" && said.mid)) throw new HttpError(409, "Claude read this message during its work, or together with another one. So nothing can start right before it. Edit the message before it.");
+  if (at?.mid || (said?.kind === "user" && said.mid)) throw new HttpError(409, "This message arrived during the turn, or together with another one. So nothing can start right before it. Edit the message before it.");
   if (!at) throw new HttpError(404, "This message is not in the saved conversation.");
-  const title = at.parent ? `Edit: ${session.title.replace(/^((Edit|Copy): )+/, "").slice(0, 90)}` : titleOf(text);
+  if (codex && !at.beforeTurn) throw new HttpError(409, "This older message has no Codex turn to edit.");
+  const title = at.parent || at.beforeTurn ? `Edit: ${session.title.replace(/^((Edit|Copy): )+/, "").slice(0, 90)}` : titleOf(text);
   const next = new LiveSession({
-    profile, cwd: folderOf(session.cwd), title, mode, ...(at.parent ? { copy: { of: id, upTo: at.parent } } : {}), ...rights(cameFrom(id)), model: owned && owned.model !== "default" ? owned.model : undefined, effort: EFFORTS.find((e) => e === owned?.effort),
+    profile, cwd: folderOf(session.cwd), title, mode, ...(codex ? { copy: { of: id, before: at.beforeTurn } } : at.parent ? { copy: { of: id, upTo: at.parent } } : {}), ...rights(cameFrom(id)), model: owned && owned.model !== "default" ? owned.model : undefined, effort: CODEX_EFFORTS.find((e) => e === owned?.effort),
     history: [...at.before, { kind: "note", text: "You edited your message here. The conversation from before is in the list. Files on the computer stay as they are." }],
   });
   try { await next.ready(); } catch (e) { next.close(); throw new HttpError(502, `The new session did not start, so nothing changed here: ${(e as Error).message}`); }
-  noteCopy(id, { profile, id: next.id }, Boolean(at.parent));
+  noteCopy(id, { profile, id: next.id }, Boolean(at.parent || at.beforeTurn));
   const back = owned ? await owned.giveUp() : [];
   next.say(text, photos);
   return { session: next.summary(), back };
@@ -173,7 +180,7 @@ async function stream(req: IncomingMessage, res: ServerResponse, profile: Profil
   if (owned) {
     open();
     tellMoves();
-    send({ type: "snapshot", edits: !isCodex(profile), move: moveOf(id), session: owned.summary(), mode: owned.mode, model: owned.model, effort: owned.effort, halted: owned.halted, items: owned.items.slice(-400), partial: owned.partial, pending: owned.pending, init: owned.init, work: owned.workNow, todos: owned.todos, meter: owned.meter, suggestion: owned.suggestion });
+    send({ type: "snapshot", edits: true, move: moveOf(id), session: owned.summary(), mode: owned.mode, model: owned.model, effort: owned.effort, halted: owned.halted, items: owned.items.slice(-400), partial: owned.partial, pending: owned.pending, init: owned.init, work: owned.workNow, todos: owned.todos, meter: owned.meter, suggestion: owned.suggestion });
     unsubscribe = owned.subscribe((e: LiveEvent) => { send(e); if (e.type === "closed") res.end(); });
   } else {
     const { session, path } = await locate(profile, id, 3_000);
@@ -182,7 +189,7 @@ async function stream(req: IncomingMessage, res: ServerResponse, profile: Profil
     if (stopped) return;
     open();
     tellMoves();
-    send({ type: "snapshot", edits: !isCodex(profile), move: moveOf(id), session, items: tail.items, partial: "", pending: [], work: [], todos });
+    send({ type: "snapshot", edits: true, move: moveOf(id), session, items: tail.items, partial: "", pending: [], work: [], todos });
     let next = tail.next;
     let known = `${session.control}/${session.status}`;
     let working = false;
@@ -270,9 +277,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     if (wrong) throw new HttpError(400, wrong);
     const title = titleOf(text);
     if (body.worktree === true && gitTop(cwd) !== cwd) throw new HttpError(400, "This folder is not the top of a Git project, so it cannot have a worktree.");
-    if (body.worktree === true && isCodex(profile)) throw new HttpError(400, "A session of Codex cannot have its own worktree here yet.");
-    if (body.worktree === true && text.startsWith("!")) throw new HttpError(400, "A session in its own worktree starts with a message to Claude, not with a command.");
-    const session = await begun(new LiveSession({ profile, cwd, title, ...(body.worktree === true ? { worktree: worktreeName(title) } : {}), mode: parseMode(body.mode), model: body.model ? parseModel(body.model) : undefined, effort: body.effort ? parseEffort(body.effort) : undefined }));
+    if (body.worktree === true && text.startsWith("!")) throw new HttpError(400, "A session in its own worktree starts with a message, not with a shell command.");
+    const codex = isCodex(profile), mode = parseMode(body.mode), model = body.model ? parseModel(body.model) : undefined;
+    const effort = body.effort ? (codex ? codexEffort : parseEffort)(body.effort) : undefined;
+    const branch = body.worktree === true ? worktreeName(title) : undefined;
+    const start = (folder: string) => begun(new LiveSession({ profile, cwd: folder, title, ...(!codex && branch ? { worktree: branch } : {}), mode, model, effort }));
+    const session = codex && branch ? await codexWorktree(profile, cwd, branch, start) : await start(cwd);
     session.say(text, photos);
     return json(res, 201, session.summary());
   }
@@ -299,6 +309,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     case "dropmove": return json(res, 200, dropFailed(id, body.id));
     case "message": {
       const { text, photos } = parseMessage(body);
+      if (body.steer === true) {
+        const current = needOwned();
+        if (parseProfile(body.profile) !== current.profile) throw new HttpError(409, "This session belongs to a different profile.");
+        await current.steer(text, photos);
+        return json(res, 200, current.summary());
+      }
       const session = owned ?? (await resumeHere(parseProfile(body.profile), id, parseMode(body.mode)));
       session.say(text, photos);
       return json(res, 200, session.summary());
@@ -351,7 +367,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
     }
     case "mode": await needOwned().setMode(parseMode(body.mode)); return json(res, 200, {});
     case "model": await needOwned().setModel(parseModel(body.model)); return json(res, 200, {});
-    case "effort": await needOwned().setEffort(parseEffort(body.effort)); return json(res, 200, {});
+    case "effort": await needOwned().setEffort(isCodex(needOwned().profile) ? body.effort === "" ? "" : codexEffort(body.effort) : parseEffort(body.effort)); return json(res, 200, {});
     case "rename": needOwned().rename(parseText(body.title).replace(/\s+/g, " ").slice(0, 100)); return json(res, 200, {});
     case "answer": {
       const session = needOwned();

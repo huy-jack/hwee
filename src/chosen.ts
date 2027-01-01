@@ -1,5 +1,5 @@
-import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
-import { EFFORTS } from "./modes.ts";
+import type { Effort as EffortLevel } from "./modes.ts";
+import { CODEX_EFFORTS, EFFORTS } from "./modes.ts";
 import { readState, writeState } from "./state.ts";
 
 /*
@@ -12,13 +12,14 @@ const FILE = `chosen-${process.env.DASHBOARD_PORT ?? 5197}.json`, KEEP_MS = 60 *
 let known: Record<string, Chosen & { at: number }> | null = null;
 const all = () => (known ??= readState<{ of: Record<string, Chosen & { at: number }> }>(FILE, { of: {} }).of);
 /** The level in a typed "/effort", or null when that is not what it is. */
-export function typedEffort(text: string): EffortLevel | "" | null {
+export const typedEffort = (text: string) => effortOf(text, false);
+export function effortOf(text: string, codex: boolean): EffortLevel | "" | null {
   const word = /^\/effort\s+(\w+)\s*$/.exec(text)?.[1];
-  return word === "auto" ? "" : (EFFORTS.find((e) => e === word) ?? null);
+  return word === "auto" ? "" : ((codex ? CODEX_EFFORTS : EFFORTS).find((e) => e === word) ?? null);
 }
 /** Ready for a new process: what you did not choose is left out, and "default" too, because that is no model. */
 export function chosenFor(id: string): { model?: string; effort?: EffortLevel } {
-  const c = Object.hasOwn(all(), id) ? all()[id] : undefined, effort = EFFORTS.find((e) => e === c?.effort);
+  const c = Object.hasOwn(all(), id) ? all()[id] : undefined, effort = CODEX_EFFORTS.find((e) => e === c?.effort);
   return { ...(typeof c?.model === "string" && c.model !== "default" ? { model: c.model } : {}), ...(effort ? { effort } : {}) };
 }
 /** An answer here used the choice, so it is as new as that answer. Without a choice there is nothing to keep. */

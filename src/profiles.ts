@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { isAbsolute, WINDOWS } from "./path.ts";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, isAbsolute, same, WINDOWS } from "./path.ts";
 import { HttpError } from "./http.ts";
 import { full, HOME } from "./paths.ts";
 import { claudeEnv, COLOURS, dirOf, FILE, findProfile, firstFolder, foundDirs, isCodex, isCodexDir, isId, nameOf, NORMAL_DIR, profiles, real, type Colour, type Profile, type ProfileInfo } from "./profile.ts";
@@ -35,6 +35,22 @@ function freeId(name: string): Profile {
   for (let n = 1; ; n++) { const id = n === 1 ? base : `${base}-${n}`; if (!findProfile(id)) return id; }
 }
 const MAX = 10;
+/** Do not make a Codex folder through a link out of the home folder, or on a missing drive. */
+function canMakeHome(dir: string): boolean {
+  if (!dir.startsWith(`${HOME}/`) || dir.includes("/..")) return false;
+  let parent = dirname(dir);
+  while (!existsSync(parent) && parent !== dirname(parent)) parent = dirname(parent);
+  const folder = real(parent), home = real(HOME);
+  return folder === home || folder.startsWith(`${home}/`);
+}
+/** Codex needs its folder even for "codex login". */
+function codexHome(dir: string): void {
+  if (same(real(dir)) === same(real(NORMAL_DIR))) throw new HttpError(400, "This is the folder of Claude Code. The one of Codex is ~/.codex.");
+  if (!existsSync(dir) && !canMakeHome(dir)) throw new HttpError(400, "The Codex folder must be inside your home folder.");
+  try { mkdirSync(dir, { recursive: true, mode: 0o700 }); }
+  catch { throw new HttpError(400, `Could not make the Codex folder ${tilde(dir)}. Check its name and permissions.`); }
+}
+
 /** Makes a profile, or changes one when `id` is there. The Claude folder of a profile never changes: its sessions are in it. */
 export function saveProfile(body: Record<string, any>): Profile {
   const all = profiles(), old = body.id === undefined ? undefined : findProfile(body.id);
@@ -51,7 +67,11 @@ export function saveProfile(body: Record<string, any>): Profile {
   // A page from before this choice sends no list.
   const sendsTo = Array.isArray(body.sendsTo) ? all.filter((p) => p !== old && body.sendsTo.includes(p.id)).map((p) => p.id) : (old?.sendsTo ?? []);
   const more = { name, folders, sendsTo, colour: COLOURS.includes(body.colour) ? body.colour as Colour : (old?.colour ?? COLOURS[all.length % COLOURS.length]), keys: body.keys === true };
-  if (old) { save(all.map((p) => (p === old ? { ...old, ...more } : p))); return old.id; }
+  if (old) {
+    if (old.agent === "codex" && old.dir && !existsSync(old.dir) && canMakeHome(old.dir)) codexHome(old.dir);
+    save(all.map((p) => (p === old ? { ...old, ...more } : p)));
+    return old.id;
+  }
 
   if (all.length >= MAX) throw new HttpError(409, `You have ${MAX} profiles. Remove one first.`);
   const dir = full(String(body.dir ?? ""));
@@ -59,7 +79,7 @@ export function saveProfile(body: Record<string, any>): Profile {
   const same = all.find((p) => real(p.dir ?? NORMAL_DIR) === real(dir));
   if (same) throw new HttpError(409, `The profile ${same.name} uses this Claude folder already.`); // two of them would show each session twice
   const id = freeId(name), codex = body.agent === "codex" || isCodexDir(dir);
-  if (codex && dir === NORMAL_DIR) throw new HttpError(400, "This is the folder of Claude Code. The one of Codex is ~/.codex.");
+  if (codex) codexHome(dir);
   save([...all, { id, ...(codex ? { agent: "codex" as const } : {}), ...more, dir: dir === NORMAL_DIR ? null : dir }]);
   return id;
 }
@@ -75,8 +95,12 @@ export function removeProfile(id: unknown, open: Profile[]): void {
 export type LoginCheck = { ok: boolean; text: string };
 /** Asks Claude Code itself if this profile is logged in. */
 export async function checkProfile(id: Profile): Promise<LoginCheck> {
+  if (isCodex(id)) {
+    const dir = dirOf(id);
+    if (existsSync(dir)) return codexLogin(id);
+    return { ok: false, text: canMakeHome(dir) ? "The Codex folder is missing. Edit and save this profile to make it." : "The Codex folder is unavailable. Check the folder or reconnect its drive." };
+  }
   if (!existsSync(dirOf(id)) && !findProfile(id)!.keys) return { ok: false, text: "Not logged in yet. Claude Code makes this folder when you log in." };
-  if (isCodex(id)) return codexLogin(id);
   let out = "";
   // It answers in the same way when you are not logged in, but ends with an error.
   try { out = await claude(id, ["auth", "status", "--json"]); } catch (e) { out = (e as { stdout?: string }).stdout ?? ""; if (!out.trim()) return { ok: false, text: (e as Error).message.split("\n")[0] }; }

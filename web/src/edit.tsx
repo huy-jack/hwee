@@ -99,5 +99,5 @@ function editedSince(log: Log, uuid: string): number {
 /** Above the message box, as long as you edit. */
 export function Editing({ uuid }: { uuid: string }) {
   const files = useView((v) => editedSince(v.log, uuid)), works = useView((v) => v.work.length > 0);
-  return <div className="box locked editing"><p><b>You edit an earlier message.</b> {`Send starts a new session from there, and this one closes${works ? ", with everything that runs in it" : ""}. Files do not go back${files ? `: Claude edited ${plural(files, "file")} since then` : ""}.`}</p><button className="btn" type="button" onClick={cancelEdit}>Cancel</button></div>;
+  return <div className="box locked editing"><p><b>You edit an earlier message.</b> {`Send starts a new session from there, and this one closes${works ? ", with everything that runs in it" : ""}. Files do not go back${files ? `: ${plural(files, "file")} edited since then` : ""}.`}</p><button className="btn" type="button" onClick={cancelEdit}>Cancel</button></div>;
 }

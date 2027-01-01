@@ -42,32 +42,34 @@ function TakeOver() {
 function Message({ place, full }: { place: (open: boolean) => void; full: boolean }) {
   const v = get().view!, form = useRef<HTMLSpanElement>(null);
   const cwd = useView((v) => v.session!.cwd), busy = useView((v) => v.session!.status) === "busy" && full, modelNow = useView((v) => v.meter?.model), hint = useView((v) => (full && v.session!.status === "idle" && !v.edit ? v.suggestion : "")), edit = useView((v) => v.edit);
-  const mode = useChoice("mode"), model = useChoice("model"), effort = useChoice("effort"), models = useModels(model.value, full ? cwd : null); // asking for them starts Claude Code
+  const mode = useChoice("mode"), model = useChoice("model"), effort = useChoice("effort"), { models, efforts } = useModels(model.value, full ? cwd : null, v.session!.profile); // asking for them starts Claude Code
+  const codex = get().profiles.find((p) => p.id === v.session!.profile)?.agent === "codex";
   const pickMode = (m: string) => { store.set("mode", m); if (full) void mode.pick(m); else setView({ mode: m }); };
-  const deliver = () => attempt(form.current!.querySelector<HTMLButtonElement>("[type=submit]"), async () => {
-    const { profile } = get(), { value: text } = boxes.session!.text, draft = draftOf(v.id), files = [...filesOf(draft)], what = outgoing(text, files), message = { profile, mode: mode.value, ...what };
+  const deliver = (steer = false) => attempt(form.current!.querySelector<HTMLButtonElement>("[type=submit]"), async () => {
+    const { profile } = get(), { value: text } = boxes.session!.text, draft = draftOf(v.id), files = [...filesOf(draft)], what = { ...outgoing(text, files), ...(steer && { steer: true }) }, message = { profile, mode: mode.value, ...what };
     if (edit) return sendEdit(v, edit, message, text, files);
     await sendOnce(draft, `/api/sessions/${v.id}/message`, message, what);
     wentOut(draft, text, files);
     if (!isCurrent(v)) return;
     setView({ suggestion: "" }); answeredIn(v.id); toBottom();
   });
-  const submit = () => { askFirst(listed(get().view!), deliver); };
+  const submit = () => { askFirst(listed(get().view!), () => deliver()); };
   /** Stop means stop: what waits does not start after it. It comes back, so you can change it or send it again. */
   const stop = (e: React.MouseEvent<HTMLButtonElement>) => attempt(e.currentTarget, async () => {
     const { back = [] } = await call<{ /** Not there from an older session service, which goes on through an update. */ back?: Sent[] }>(`/api/sessions/${v.id}/interrupt`, { back: true });
     giveBack(v, back);
     if (back.length) toast(`Stopped. Your waiting ${back.length > 1 ? "messages are" : "message is"} back in the message box${savedEdit(v.id) ? " after this edit" : ""}.`);
   });
-  return <>{edit && <Editing uuid={edit} />}<MessageBox name="session" draft={() => draftOf(v.id)} placeholder={!full ? "Continue this session" : busy ? "Write the next message" : "Message Claude"} hint={hint} label="Message, / for commands, @ for files, ! for a shell command" where={() => [cwd]} fit={`${busy} ${full} ${cwd} ${edit}`} saved
+  return <>{edit && <Editing uuid={edit} />}<MessageBox name="session" draft={() => draftOf(v.id)} placeholder={!full ? "Continue this session" : busy ? "Write the next message" : codex ? "Message Codex" : "Message Claude"} hint={hint} label="Message, / for commands, @ for files, ! for a shell command" where={() => [cwd]} fit={`${busy} ${full} ${cwd} ${edit}`} saved
     onFocus={() => place(true)} shrink={() => { if (boxes.session?.isEmpty()) place(false); }} submit={submit}
     mode={{ ...mode, pick: pickMode }} earlier={async () => (await call<{ prompts: string[] }>(`/api/sessions/${v.id}/prompts?profile=${get().profile}`)).prompts}
     picks={<>
       {full && <ModelPick {...model} models={models} usual={modelName(modelNow) || undefined} />}
       <ModePick {...mode} pick={pickMode} />
-      {full && <EffortPick {...effort} first="Effort" fixed />}
+      {full && <EffortPick {...effort} efforts={efforts} first="Effort" fixed={!codex} />}
     </>}
     act={(shell) => <span ref={form} id="act" className="act">
+      {busy && codex && !edit && !shell && <button className="btn steer" type="button" title="Send guidance without stopping this turn" onClick={() => deliver(true)}>Steer</button>}
       {busy && <button className="send stop" type="button" aria-label="Stop" title="Stop (Ctrl C)" onClick={stop}><Icon name="stop" /></button>}
       <Send label={shell ? "Run" : busy && !edit ? "Queue" : "Send"} shell={shell} />
     </span>}

@@ -1,5 +1,5 @@
 import { SESSION_MEMORY } from "./contain.ts";
-import { EFFORTS, MODES } from "./modes.ts";
+import { CODEX_EFFORTS, MODES } from "./modes.ts";
 import { isId, profileIds, type Profile } from "./profile.ts";
 import { readState, writeState } from "./state.ts";
 import { VOICE_KEYS, type Voice } from "./voices.ts";
@@ -32,7 +32,7 @@ const isZone = (v: unknown) => { try { return typeof v === "string" && Boolean(n
 /** The server checks the folder itself: it has to exist. */
 const START: Record<keyof StartWith, (v: unknown) => boolean> = {
   folder: (v) => typeof v === "string" && v.length <= 1_000, model: (v) => typeof v === "string" && /^[\w.:[\]-]{0,80}$/.test(v),
-  effort: one("", ...EFFORTS), mode: one("", ...MODES), worktree: yesNo,
+  effort: one("", ...CODEX_EFFORTS), mode: one("", ...MODES), worktree: yesNo,
 };
 const RULES: Record<Exclude<keyof Settings, "start">, (v: any) => boolean> = {
   run: one("risky", "always"), steps: one("folded", "open"), warnAt: one(0, 70, 80, 90), reopen: yesNo, idleHours: one(0, 2, 6, 12, 24), days: one(3, 7, 14, 30), sessionMemory: one(...SESSION_MEMORY), guard: yesNo, voice: one(...VOICE_KEYS), awake: yesNo, updates: one("off", "tell", "auto"),

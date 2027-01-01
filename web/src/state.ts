@@ -154,7 +154,7 @@ export const pullsOf = (v: View): Pull[] => { const known = pullsIn(listed(v)); 
 
 /** The folder most sessions use says nothing, so only another folder or a worktree is shown. */
 export function place(cwd: string): string {
-  const worktree = cwd.match(/\/\.claude\/worktrees\/([^/]+)/)?.[1];
+  const worktree = cwd.match(/\/(?:\.claude|\.local\/share\/hwee)\/worktrees\/([^/]+)/)?.[1];
   if (worktree) return worktree;
   const count = new Map<string, number>();
   for (const s of state.sessions) if (!s.cwd.includes("/worktrees/")) count.set(s.cwd, (count.get(s.cwd) ?? 0) + 1);
