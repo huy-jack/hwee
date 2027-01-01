@@ -31,7 +31,7 @@ startWith(async (p): Promise<Helper> => {
 after(() => endHelpers());
 
 world.state["HELP-6"] = "To Do";
-const { connectTickets, forgetTickets, lookAgain, readMine } = await import("../src/tickets.ts");
+const { connectTickets, forgetTickets, listTickets, lookAgain, readMine } = await import("../src/tickets.ts");
 const { agendaOf, forgetAgenda, lookAgenda, showAgenda } = await import("../src/agenda.ts");
 
 const NOW = Date.parse("2026-12-23T10:00:00Z"), S1 = "00000000-0000-4000-8000-000000000001";
@@ -93,6 +93,13 @@ test("later looks: in the background, and not before 30 minutes are over", async
   const from = asked.length, real = Date.now, at = (minutes: number) => { const now = real() + minutes * 60_000; Date.now = () => now; try { agendaOf("acme", [], now); } finally { Date.now = real; } };
   at(29); await new Promise((r) => setTimeout(r, 50)); assert.deepEqual(tools(from), []);
   at(31); await until(() => tools(from).includes("ListIssues") && tools(from).includes("searchJiraIssuesUsingJql"));
+});
+
+test("the tickets that a session names: Jira's other form of answer gives their titles too", async () => {
+  const path = join(home, "names.jsonl"); writeFileSync(path, `${JSON.stringify({ type: "user", uuid: "u", gitBranch: "main", message: { content: "See https://acme.atlassian.net/browse/SHOP-8 and https://acme.atlassian.net/browse/SHOP-404" } })}\n`);
+  say = (a) => (a.tool === "searchJiraIssuesUsingJql" ? { issues: { nodes: [{ key: "SHOP-8", fields: { summary: "Other form", status: { name: "To Do", statusCategory: { key: "new" } } } }], pageInfo: { hasNextPage: false } } } : undefined);
+  const { list, problem } = await listTickets("acme", path); say = null;
+  assert.equal(problem, ""); assert.deepEqual(list.map((n) => [n.id, n.title, n.status?.group ?? null]), [["SHOP-404", "", null], ["SHOP-8", "Other form", "todo"]], "the last one named is first, and one that Jira does not know has no title");
 });
 
 test("a service that you disconnect, and a list that is off: nothing is asked", async () => {

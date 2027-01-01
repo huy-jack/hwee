@@ -40,16 +40,16 @@ export async function readTicket({ p, server, site }: At, id: string): Promise<T
     pulls: [], talk: talk.sort((a, b) => a.at - b.at), older: Number(comments.data.total) > talk.length,
   };
 }
-/** The open tickets that are yours, the latest change first. At most 50 are read. Jira wraps the list in two ways: under "data" as a list, or under "issues" as "nodes". Both count. */
+/** Jira wraps the list of a search in two ways: under "data" as a list, or under "issues" as "nodes". Both count. */
+const listOf = (out: any): any[] => { const found = out?.data?.issues ?? out?.issues; return Array.isArray(found) ? found : Array.isArray(found?.nodes) ? found.nodes : []; };
+/** The open tickets that are yours, the latest change first. At most 50 are read. */
 export async function readMine({ p, server, site }: At): Promise<Mine[]> {
   const out = await ask(p, "Jira", server, "searchJiraIssuesUsingJql", { ...VIEW, cloudId: site.ref, jql: "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", maxResults: 50, fields: ["summary", "status", "priority", "updated"] });
-  const found = out?.data?.issues ?? out?.issues, all: any[] = Array.isArray(found) ? found : Array.isArray(found?.nodes) ? found.nodes : [];
-  return all.map((n) => ({ id: String(n.key), title: String(n.fields.summary), url: addressOf(String(n.key), site.space), status: status(n.fields.status), priority: n.fields.priority?.name && n.fields.priority.name !== "None" ? String(n.fields.priority.name) : "", changed: time(n.fields.updated) })).filter((t) => t.status.group !== "done");
+  return listOf(out).map((n) => ({ id: String(n.key), title: String(n.fields.summary), url: addressOf(String(n.key), site.space), status: status(n.fields.status), priority: n.fields.priority?.name && n.fields.priority.name !== "None" ? String(n.fields.priority.name) : "", changed: time(n.fields.updated) })).filter((t) => t.status.group !== "done");
 }
 /** One that Jira does not know is not in the answer. */
 export async function readTitles({ p, server, site }: At, ids: string[]): Promise<Title[]> {
-  const { data } = await ask(p, "Jira", server, "searchJiraIssuesUsingJql", { ...VIEW, cloudId: site.ref, jql: `key in (${ids.join(", ")})`, maxResults: 50, fields: ["summary", "status"] });
-  return data.issues.map((n: any) => ({ id: String(n.key), title: String(n.fields.summary), status: status(n.fields.status) }));
+  return listOf(await ask(p, "Jira", server, "searchJiraIssuesUsingJql", { ...VIEW, cloudId: site.ref, jql: `key in (${ids.join(", ")})`, maxResults: 50, fields: ["summary", "status"] })).map((n: any) => ({ id: String(n.key), title: String(n.fields.summary), status: status(n.fields.status) }));
 }
 export const move = ({ p, server, site }: At, t: Ticket, step: string): Promise<unknown> => ask(p, "Jira", server, "transitionJiraIssue", { cloudId: site.ref, issueIdOrKey: t.id, transition: { id: step } });
 /** A ticket of a service desk has a customer who gets every normal comment by mail. So there it is a note for your team. */
