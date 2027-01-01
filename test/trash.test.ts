@@ -2,7 +2,7 @@ import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
+import { join } from "../src/path.ts";
 import { afterEach, test } from "node:test";
 import { talk } from "../scripts/made-up-talk.ts";
 import { DELETED_DIR } from "../src/paths.ts";

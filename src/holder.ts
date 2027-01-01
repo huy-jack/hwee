@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { promisify } from "node:util";
 import { HttpError } from "./http.ts";
 import { LINUX } from "./paths.ts";

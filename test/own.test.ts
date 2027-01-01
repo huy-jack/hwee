@@ -1,11 +1,12 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { existsSync, lutimesSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lutimesSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { hostname } from "node:os";
+import { join, tmpdir } from "../src/path.ts";
 import { test } from "node:test";
+import { mkdtempSync, DISK } from "../scripts/temp.ts";
 import { chromium } from "playwright-core";
 import { Hold, SHUT } from "../src/hold.ts";
 import { readBody } from "../src/http.ts";
@@ -27,10 +28,10 @@ test("only the Playwright servers that share a profile get their own", () => {
     s("plugin:playwright:playwright", npx(["@playwright/mcp@latest"], { TOKEN: "x" })), s("two", npx(["-y", "@playwright/mcp", "--browser", "firefox"]), "pending"),
     s("qa", npx(["@playwright/mcp@latest", "--isolated"])), s("mac", npx(["@playwright/mcp@latest", "--cdp-endpoint", "http://localhost:9222"])), s("mine", npx(["@playwright/mcp@latest", "--user-data-dir=/x"])),
     s("env", npx(["@playwright/mcp@latest"], { PLAYWRIGHT_MCP_ISOLATED: "1" })), s("off", npx(["@playwright/mcp@latest"]), "disabled"), s("other", npx(["@playwright/mcp-tools"])), s("web", { type: "http", url: "https://a.b" }), s("none", undefined),
-  ], "/p/dashboard-1");
+  ], `${DISK}/p/dashboard-1`);
   assert.deepEqual(own, {
-    "plugin:playwright:playwright": { type: "stdio", command: "npx", args: ["@playwright/mcp@latest", "--user-data-dir", "/p/dashboard-1/plugin_playwright_playwright"], env: { TOKEN: "x" } },
-    two: { type: "stdio", command: "npx", args: ["-y", "@playwright/mcp", "--browser", "firefox", "--user-data-dir", "/p/dashboard-1/two"] },
+    "plugin:playwright:playwright": { type: "stdio", command: "npx", args: ["@playwright/mcp@latest", "--user-data-dir", `${DISK}/p/dashboard-1/plugin_playwright_playwright`], env: { TOKEN: "x" } },
+    two: { type: "stdio", command: "npx", args: ["-y", "@playwright/mcp", "--browser", "firefox", "--user-data-dir", `${DISK}/p/dashboard-1/two`] },
   });
 });
 

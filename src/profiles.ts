@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute } from "./path.ts";
 import { HttpError } from "./http.ts";
 import { full, HOME } from "./paths.ts";
 import { claudeEnv, COLOURS, dirOf, FILE, findProfile, firstFolder, foundDirs, isId, nameOf, NORMAL_DIR, profiles, real, type Colour, type Profile, type ProfileInfo } from "./profile.ts";

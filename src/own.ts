@@ -1,7 +1,7 @@
 import type { McpServerConfig, McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join } from "./path.ts";
 import { doorFor, type Uses } from "./door.ts";
 import { CACHE } from "./paths.ts";
 import { DIR, readState, writeState } from "./state.ts";

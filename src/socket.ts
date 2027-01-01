@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { connect } from "node:net";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { DIR, PORT, RUN } from "./paths.ts";
 
 /** Linux cuts a longer address of a socket (107 letters, 103 on a Mac), and then nothing connects. A long home folder gets a short place that is private too. */

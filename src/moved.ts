@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { maySend, type Profile } from "./profile.ts";
 import { DIR, readState, writeState } from "./state.ts";
 import type { Stop } from "./stop.ts";

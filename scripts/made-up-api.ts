@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, program } from "./temp.ts";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, tmpdir, WINDOWS } from "../src/path.ts";
 
 /*
  * The real session service and the real Claude Code, with a made-up Anthropic API on this computer. No account is used: each
@@ -67,8 +67,8 @@ export async function home(api: Api, sends: Record<string, string[]> = { a: ["b"
   const profiles = (more: Record<string, object> = {}, to = sends) => writeFileSync(join(state, "profiles.json"), JSON.stringify({ profiles: all.map((id) => ({ id, name: id.toUpperCase(), dir: dir(id), folders: [], colour: "pink", keys: true, sendsTo: to[id] ?? [], ...more[id] })) }));
   profiles();
   // `claude agents --json`: nothing runs outside this service. `claude auth status --json`: every profile has a login.
-  writeFileSync(bin, "#!/bin/sh\n[ \"$1\" = auth ] && echo '{\"loggedIn\":true}' || echo '[]'\n"); chmodSync(bin, 0o755);
-  const env = { PATH: process.env.PATH, HOME: root, XDG_RUNTIME_DIR: join(root, "run"), DASHBOARD_STATE_DIR: state, DASHBOARD_FILES_DIR: join(root, "files"), DASHBOARD_PORT: String(port), DASHBOARD_CLAUDE_BIN: bin, ANTHROPIC_API_KEY: "sk-ant-made-up", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1", DISABLE_AUTOUPDATER: "1", HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1" };
+  program(bin, "#!/bin/sh\n[ \"$1\" = auth ] && echo '{\"loggedIn\":true}' || echo '[]'\n");
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, ...(WINDOWS ? { NODE_OPTIONS: process.env.NODE_OPTIONS, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP } : {}), HOME: root, USERPROFILE: root, XDG_RUNTIME_DIR: join(root, "run"), DASHBOARD_STATE_DIR: state, DASHBOARD_FILES_DIR: join(root, "files"), DASHBOARD_PORT: String(port), DASHBOARD_CLAUDE_BIN: bin, ANTHROPIC_API_KEY: "sk-ant-made-up", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1", DISABLE_AUTOUPDATER: "1", HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1" };
   let host: ChildProcess, log = "";
   const socket = join(state, `host-${port}.sock`);
   const ask = (method: string, path: string, body?: object) => new Promise<{ status: number; body: any }>((done, fail) => {

@@ -1,11 +1,11 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, tmpdir } from "../src/path.ts";
 import { after, before, test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { WebSocket } from "ws";
 import { lineOf, newerOf, nextWait, parseLine, SPEAKS as THEIRS, ENDS as THEIR_ENDS } from "../extension/src/shared.ts";
 import { fakeTailscale, serving, status } from "../scripts/fake-tailscale.ts";
@@ -24,7 +24,7 @@ test("the extension and Hwee mean the same", () => {
 const PASSWORD = "test-only-1", HOST = "box.example.ts.net", EXT = `chrome-extension://${"a".repeat(32)}`, dir = mkdtempSync(join(tmpdir(), "hwee-chromes-")), tailscale = fakeTailscale(), NEAR = { host: HOST, "x-forwarded-proto": "https", "x-forwarded-for": "100.64.0.0" };
 let port = 0, cookie = "", server: ChildProcess;
 const start = () => new Promise<void>((done, fail) => {
-  server = spawn(process.execPath, [join(import.meta.dirname, "../server.ts")], { env: { ...process.env, HOME: dir, DASHBOARD_STATE_DIR: dir, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_TAILSCALE: tailscale.command, DASHBOARD_QUIET_MS: "300" }, stdio: ["ignore", "pipe", "inherit"] });
+  server = spawn(process.execPath, [join(import.meta.dirname, "../server.ts")], { env: { ...process.env, HOME: dir, USERPROFILE: dir, DASHBOARD_STATE_DIR: dir, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_TAILSCALE: tailscale.command, DASHBOARD_QUIET_MS: "300" }, stdio: ["ignore", "pipe", "inherit"] });
   server.stdout!.on("data", (d) => { if (String(d).includes("Hwee on")) done(); }); server.once("exit", (code) => fail(new Error(`The server ended: ${code}`)));
 });
 const stop = () => new Promise<void>((done) => { server.removeAllListeners("exit"); server.once("exit", () => done()); server.kill("SIGTERM"); });

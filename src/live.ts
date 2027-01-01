@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { join, slash } from "./path.ts";
 import type { Readable, Writable } from "node:stream";
 import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerConfig, type McpServerStatus, type ModelInfo, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKRateLimitInfo, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import type { Uses } from "./door.ts";
@@ -680,7 +680,7 @@ export class LiveSession {
         if (m.type === "system" && m.subtype === "init") {
           // After /clear. The id in "conversation_reset" is not the one the conversation is saved under.
           if (m.session_id !== this.id) this.#move(m.session_id);
-          if (this.#inWorktree) this.cwd = m.cwd;
+          if (this.#inWorktree) this.cwd = slash(m.cwd);
           this.init = { skills: m.skills, apiKeySource: m.apiKeySource, model: m.model };
           if (typeof m.effort === "string") this.effort = m.effort;
           this.#emitStatus();

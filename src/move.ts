@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants, existsSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { cp, copyFile, mkdir, statfs } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join } from "./path.ts";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { chosenAfter } from "./chosen.ts";
 import { HttpError } from "./http.ts";

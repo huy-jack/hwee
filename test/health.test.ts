@@ -1,10 +1,10 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, tmpdir } from "../src/path.ts";
 import { test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { endedText, inGroup, isTight } from "../src/contain.ts";
 import { admission, alerts, diskOf, FIRST_WATCH, judgeDisk, judgeMemory, parseRows, step, systemOf, toHealth, toPoints, type Row, type Watch } from "../src/health.ts";
 import { change, settings } from "../src/settings.ts";

@@ -1,6 +1,6 @@
 import { query, type McpServerConfig, type McpServerStatus, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { HOME } from "./paths.ts";
 import { findProfile, sessionEnv, type Profile } from "./profile.ts";
 import { DIR, readState, writeState } from "./state.ts";

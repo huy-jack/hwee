@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, join, resolve, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { basename, join, realpath, realpathSync, resolve, same, tmpdir } from "./path.ts";
 import { setImmediate as pause } from "node:timers/promises";
 import { clean, inGit, locksOf, mentionsOf, withReal, type Cleaned } from "./clean.ts";
 import { makeGallery } from "./gallery.ts";
@@ -27,7 +26,7 @@ export async function openNow(): Promise<{ id: string; paths: Set<string> }[]> {
 export const othersThan = async (id: string) => (await openNow()).filter((o) => o.id !== id).map((o) => o.paths);
 
 /** The browser tools put their screenshots there, also inside a project. */
-const byBrowser = (path: string) => path.includes(`${sep}.playwright-mcp${sep}`);
+const byBrowser = (path: string) => path.includes("/.playwright-mcp/");
 /** On a Mac the folder for temporary files is behind a link. */
 const TMP = (() => { try { return realpathSync(tmpdir()); } catch { return tmpdir(); } })();
 /**
@@ -35,7 +34,7 @@ const TMP = (() => { try { return realpathSync(tmpdir()); } catch { return tmpdi
  * proof for a ticket, or the work itself: no answer has to name it, and Git does not have to know it. A place that is not here stays.
  */
 export function isTemporary(path: string, claude = profileIds().map(dirOf)): boolean {
-  const p = resolve(path), under = (root: string) => p.startsWith(resolve(root) + sep);
+  const p = resolve(path), under = (root: string) => same(p).startsWith(same(`${resolve(root)}/`));
   return ["/tmp", "/private/tmp", tmpdir(), TMP, CACHE].some(under) || byBrowser(p) || claude.some((root) => under(root) && /^\/jobs\/[^/]+\/tmp\//.test(p.slice(resolve(root).length)));
 }
 
@@ -100,7 +99,7 @@ async function look(): Promise<void> {
     }
     if (!list.size && !forYou.files) continue;
     chosen.set(`${t.profile} ${t.id}`, { path: t.path, checks: [...list.values()] });
-    out.push({ profile: t.profile, id: t.id, title: (await saved(t.path, t.mtime)).title || t.id.slice(0, 8), at: t.mtime, checks, forYou });
+    out.push({ profile: t.profile, id: t.id, title: (await saved(t.path, t.mtime, t.size)).title || t.id.slice(0, 8), at: t.mtime, checks, forYou });
   }
   now = { looks: null, problem: "", stamp: randomUUID(), at, talks: out.sort((a, b) => b.checks[0].bytes - a.checks[0].bytes || b.forYou.bytes - a.forYou.bytes), total, checks: sums };
 }

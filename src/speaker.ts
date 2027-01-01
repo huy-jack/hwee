@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { VOICE_DIR } from "./paths.ts";
 
 /** The languages of a spoken summary. The model knows 31, and `summary.ts` has a length for each of these. */

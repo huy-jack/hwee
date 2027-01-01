@@ -1,6 +1,6 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "./temp.ts";
+import { join, tmpdir } from "../src/path.ts";
 import { after } from "node:test";
 import { galleryOf } from "../src/gallery.ts";
 

@@ -1,10 +1,10 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, tmpdir, WINDOWS } from "../src/path.ts";
 import { test } from "node:test";
+import { mkdtempSync, DISK } from "../scripts/temp.ts";
 import { claudeEnv, gitTop, HOME, sessionEnv, wrongFolder } from "../src/profile.ts";
 import { endHolder, isHolder, isOver, nameHolder, parseStat } from "../src/holder.ts";
 import { describe, runningToSession } from "../src/sessions.ts";
@@ -207,7 +207,7 @@ test("the list offers Allow only when it shows the whole command", () => {
   assert.equal(ask("Bash", { command: "a\n".repeat(9) }).whole, false);
   assert.equal(ask("Bash", { command: "ls", dangerouslyDisableSandbox: true }).whole, false);
   assert.equal(ask("Bash", { command: "ls \u202e fr- mr" }).whole, false);
-  assert.equal(ask("Edit", { file_path: "/a", old_string: "a", new_string: "b" }).whole, false);
+  assert.equal(ask("Edit", { file_path: `${DISK}/a`, old_string: "a", new_string: "b" }).whole, false);
   assert.deepEqual(ask("AskUserQuestion", { questions: [{ question: "Red or blue?" }] }), { requestId: "r", tool: "AskUserQuestion", text: "Red or blue?", whole: false, more: 0 });
 });
 
@@ -233,7 +233,7 @@ test("the list offers the options only when the card can show the whole question
 });
 
 test("a notification comes once, only for a request that still waits at the second look", () => {
-  const base: Session = { id: "a", profile: "acme", title: "Fix login", cwd: "/x", control: "full", status: "busy", updatedAt: 0, answeredAt: 0, line: "", prs: [] };
+  const base: Session = { id: "a", profile: "acme", title: "Fix login", cwd: `${DISK}/x`, control: "full", status: "busy", updatedAt: 0, answeredAt: 0, line: "", prs: [] };
   const need = (requestId: string, more: Partial<Session> = {}): Session => ({ ...base, status: "needs-you", ask: { requestId, tool: "Bash", text: "rm secret", whole: true, more: 0 }, ...more });
   const run = (...looks: Session[][]) => {
     let known: Known | null = null;
@@ -286,14 +286,14 @@ test("an attached file cannot leave its folder or break the message", () => {
 
 test("a session with a very long first request still has its folder", async () => {
   const path = join(mkdtempSync(join(tmpdir(), "dash-test-")), "a.jsonl");
-  writeFileSync(path, [{ type: "user", cwd: "/work" }, { type: "api-request-blob", text: "x".repeat(300_000) }, { type: "custom-title", customTitle: "Long" }].map((l) => JSON.stringify(l)).join("\n") + "\n");
+  writeFileSync(path, [{ type: "user", cwd: `${DISK}/work` }, { type: "api-request-blob", text: "x".repeat(300_000) }, { type: "custom-title", customTitle: "Long" }].map((l) => JSON.stringify(l)).join("\n") + "\n");
   const { cwd, title } = await describe(path);
-  assert.deepEqual([cwd, title], ["/work", "Long"]);
+  assert.deepEqual([cwd, title], [`${DISK}/work`, "Long"]);
 });
 
 test("a name from /rename is kept apart from one that Claude made", async () => {
   const path = join(mkdtempSync(join(tmpdir(), "dash-test-")), "a.jsonl"), add = (l: object) => appendFileSync(path, `${JSON.stringify(l)}\n`);
-  add({ type: "user", cwd: "/work" }); add({ type: "ai-title", aiTitle: "Made by Claude" });
+  add({ type: "user", cwd: `${DISK}/work` }); add({ type: "ai-title", aiTitle: "Made by Claude" });
   const names = async () => { const { title, name, made } = await describe(path); return [title, name, made]; };
   assert.deepEqual(await names(), ["Made by Claude", "", "Made by Claude"]);
   add({ type: "custom-title", customTitle: "mine" }); add({ type: "ai-title", aiTitle: "Made by Claude" });
@@ -308,7 +308,7 @@ test("a session asks when Claude's last message ends with a question and you did
     ["Look.\n\n**needs input:** your word on [#12](https://x.io).\n\nMore text.", "your word on #12. More text."], ["Is it right?\n\nneeds input:\n\n1. Is it \"review\"?\n2. Shall I post it?", '1. Is it "review"? 2. Shall I post it?'], ["needs input:", "Needs your input"],
   ]) assert.equal(askedIn(text), question);
   const path = join(mkdtempSync(join(tmpdir(), "dash-")), "s.jsonl"), add = (l: object) => appendFileSync(path, `${JSON.stringify(l)}\n`), says = (text: string) => add({ type: "assistant", message: { content: [{ type: "text", text }] } });
-  add({ type: "user", cwd: "/work", message: { content: "Go" } }); says("Shall I merge it?"); assert.equal(await openQuestion(path), "Shall I merge it?");
+  add({ type: "user", cwd: `${DISK}/work`, message: { content: "Go" } }); says("Shall I merge it?"); assert.equal(await openQuestion(path), "Shall I merge it?");
   add({ type: "user", isMeta: true, message: { content: "hidden" } }); add({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t", content: "out" }] } }); assert.equal(await openQuestion(path), "Shall I merge it?", "not an answer of yours");
   add({ type: "user", message: { content: "Yes" } }); assert.equal(await openQuestion(path), "", "you answered");
   says("Merged."); assert.equal(await openQuestion(path), "");
@@ -400,7 +400,7 @@ test("changes of a branch: every kind of file, and never the text of a whole fol
   assert.deepEqual(await readDiff(dir, "branch", "gone.ts"), { text: "@@ -1 +0,0 @@\n-x", cut: false, files: [{ lines: 2, file: null }] });
   assert.match((await readDiff(dir, "open", "a/fresh file.ts") as { text: string }).text, /^@@ .*\n\+p\n\+q\n\\ No newline/);
   assert.deepEqual(await readDiff(dir, "branch", "new.ts", "old.ts"), { text: "", cut: false, files: [] });
-  for (const other of [".", "", "one", "one/", "./keep.ts", "/etc/hostname", "../x", "*.ts", ":/"]) assert.equal(await readDiff(dir, "branch", other).catch(() => "missing"), "missing", other);
+  for (const other of [".", "", "one", "one/", "./keep.ts", "/etc/hostname", "../x", "*.ts", ":/"]) assert.equal(await readDiff(dir, "branch", other).catch(() => "missing"), WINDOWS && other === ":/" ? "hidden" : "missing", other);
   // A link can lead to any file of the computer. Git shows its address, and the page never gets what is behind it.
   symlinkSync("keep.ts", join(dir, "link.txt")); symlinkSync("keep.ts", join(dir, "was.txt")); g("add", "was.txt"); g("commit", "-qm", "third");
   for (const [scope, name] of [["open", "link.txt"], ["branch", "was.txt"]] as const) { const d = await readDiff(dir, scope, name) as FileDiff; assert.match(d.text, /\+keep\.ts/); assert.equal(d.files[0].file, null, name); }
@@ -410,16 +410,16 @@ test("changes of a branch: every kind of file, and never the text of a whole fol
 });
 
 test("a conversation tells the folders it worked in, the latest first", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "trace-")), "s.jsonl"), use = (name: string, input: object) => JSON.stringify({ cwd: "/start", message: { content: [{ type: "tool_use", name, input }] } });
+  const path = join(mkdtempSync(join(tmpdir(), "trace-")), "s.jsonl"), use = (name: string, input: object) => JSON.stringify({ cwd: `${DISK}/start`, message: { content: [{ type: "tool_use", name, input }] } });
   const pr = (n: number) => JSON.stringify({ type: "pr-link", prUrl: `https://github.com/a/b/pull/${n}` });
-  writeFileSync(path, [use("Edit", { file_path: "/w1/a.ts" }), pr(1), pr(2), pr(1), use("Write", { file_path: "/w2/b.ts" }), use("Read", { file_path: "/w3/c.ts" }), use("Bash", { command: "cd /w4/x && git status" }), '{"half'].join("\n"));
-  assert.deepEqual(await trace(path), { edited: ["/w2", "/w1"], visited: ["/w4/x", "/start"], prs: [{ on: "github", repo: "a/b", number: 1 }, { on: "github", repo: "a/b", number: 2 }], commits: [] });
+  writeFileSync(path, [use("Edit", { file_path: `${DISK}/w1/a.ts` }), pr(1), pr(2), pr(1), use("Write", { file_path: `${DISK}/w2/b.ts` }), use("Read", { file_path: `${DISK}/w3/c.ts` }), use("Bash", { command: `cd ${DISK}/w4/x && git status` }), '{"half'].join("\n"));
+  assert.deepEqual(await trace(path), { edited: [`${DISK}/w2`, `${DISK}/w1`], visited: [`${DISK}/w4/x`, `${DISK}/start`], prs: [{ on: "github", repo: "a/b", number: 1 }, { on: "github", repo: "a/b", number: 2 }], commits: [] });
 });
 
 test("the folders of a command, also behind a name", () => {
   assert.deepEqual(foldersIn("W=$HOME/dev/x; [ -e $W ] || exit; git worktree add $W && cd $W && ls"), [`${HOME}/dev/x`]);
-  assert.deepEqual(foldersIn('A=/a\ncd "$A/b c" && cd ${A}-icons; (cd ~/y)'), ["/a/b c", "/a-icons", `${HOME}/y`]);
-  assert.deepEqual(foldersIn("D=$(mktemp -d); cd $D; cd $OTHER/x; cd web; echo cd /no"), []);
+  assert.deepEqual(foldersIn(`A=${DISK}/a\ncd "$A/b c" && cd \${A}-icons; (cd ~/y)`), [`${DISK}/a/b c`, `${DISK}/a-icons`, `${HOME}/y`]);
+  assert.deepEqual(foldersIn(`D=$(mktemp -d); cd $D; cd $OTHER/x; cd web; echo cd ${DISK}/no`), []);
 });
 
 test("what a session committed stays after the merge, without the commits of others", async (t) => {
@@ -528,7 +528,7 @@ test("three starts in two minutes open nothing by themselves", () => {
 });
 
 test("work that a restart cut off is news, also at the first look", () => {
-  const s: Session = { id: "a", profile: "acme", title: "Fix login", cwd: "/x", control: "full", status: "needs-you", updatedAt: 0, answeredAt: 0, line: "", prs: [], halted: true };
+  const s: Session = { id: "a", profile: "acme", title: "Fix login", cwd: `${DISK}/x`, control: "full", status: "needs-you", updatedAt: 0, answeredAt: 0, line: "", prs: [], halted: true };
   assert.deepEqual(news(news(null, [s]).known, [s]).news.map((n) => n.note.body), ["Stopped by a restart · Acme"]);
 });
 
@@ -563,7 +563,7 @@ test("quiet hours go over midnight, in the time zone of the device", async () =>
 });
 
 test("in quiet hours nothing is told, and what still waits is told after them", () => {
-  const s = (id: string, status: Session["status"], answeredAt = 0): Session => ({ id, profile: "acme", title: id, cwd: "/x", control: "full", status, updatedAt: 0, answeredAt, line: "", prs: [] });
+  const s = (id: string, status: Session["status"], answeredAt = 0): Session => ({ id, profile: "acme", title: id, cwd: `${DISK}/x`, control: "full", status, updatedAt: 0, answeredAt, line: "", prs: [] });
   const known = news(null, [s("a", "busy"), s("b", "busy"), s("c", "busy")]).known;
   const night = news(known, [s("a", "needs-you"), s("b", "idle", 5), s("c", "needs-you")], true);
   assert.deepEqual(night.news, []);
@@ -571,7 +571,7 @@ test("in quiet hours nothing is told, and what still waits is told after them", 
 });
 
 test("an answer that ends with a question rings like a request, once", () => {
-  const s = (status: Session["status"], more: object = {}) => ({ id: "a", profile: "acme", title: "a", cwd: "/x", control: "full" as const, status, updatedAt: 0, answeredAt: 0, line: "", prs: [], ...more }), asks = { asks: true as const, question: "Shall I delete the secret table?" };
+  const s = (status: Session["status"], more: object = {}) => ({ id: "a", profile: "acme", title: "a", cwd: `${DISK}/x`, control: "full" as const, status, updatedAt: 0, answeredAt: 0, line: "", prs: [], ...more }), asks = { asks: true as const, question: "Shall I delete the secret table?" };
   const one = news(news(null, [s("busy")]).known, [s("idle", asks)]), two = news(one.known, [s("idle", asks)]), three = news(two.known, [s("idle", asks)]);
   assert.deepEqual([one.news.length, two.news.map((n) => [n.kind, n.over, n.note.body.split(" · ")[0]]), three.news.length], [0, [["need", true, "Has a question"]], 0]); assert.ok(!JSON.stringify(two.news).includes("secret"), "the question stays off the lock screen");
   const other = { ...asks, control: "view" as const }; assert.deepEqual(news(news(news(null, [s("busy", other)]).known, [s("idle", other)]).known, [s("idle", other)]).news, [], "you sit at that other program");
@@ -595,7 +595,7 @@ test("a program is closed only when it is still the one that has the session ope
   const note = { sessionId: "x", procStart: "5555", kind: "interactive", entrypoint: "cli" };
   assert.equal(isHolder(note, stat, "x"), true);
   assert.deepEqual([isHolder(note, { ...stat, start: "6666" }, "x"), isHolder(note, stat, "y"), isHolder({ ...note, kind: "bg" }, stat, "x"), isHolder(null, stat, "x"), isHolder(note, null, "x"), isHolder({}, stat, "x")], [false, false, false, false, false, false], "a reused number, another session, a background session, nothing known");
-  const child = spawn("sleep", ["30"]);
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"]);
   try {
     await assert.rejects(endHolder("private", child.pid!, "x"), /has changed. Nothing was closed/);
     assert.equal(await isOver(child.pid!), false, "a process that Claude Code did not write down goes on");

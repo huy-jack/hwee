@@ -1,5 +1,5 @@
 import { fork, type ChildProcess } from "node:child_process";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { HttpError } from "./http.ts";
 import { EXT } from "./paths.ts";
 

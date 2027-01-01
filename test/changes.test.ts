@@ -2,11 +2,12 @@ import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
+import { join } from "../src/path.ts";
 import { mock, test, type TestContext } from "node:test";
+import { DISK, mkdtempSync } from "../scripts/temp.ts";
 import { setViewed } from "../src/marks.ts";
 import { HOME } from "../src/profile.ts";
 import { readChanges, type Change, type CommitCall } from "../src/work.ts";
@@ -26,11 +27,11 @@ function place(t: TestContext) {
 test("a link counts as its address, as in Git, and nothing of the file behind it comes out", async (t) => {
   const p = place(t);
   // Git does not know these yet.
-  p.link(p.key, "pic2.png"); p.link("keep.ts", "near.txt"); p.link(p.away, "folder"); p.link("/x/nowhere", "broken.txt"); p.link(p.key, ".env.local");
+  p.link(p.key, "pic2.png"); p.link("keep.ts", "near.txt"); p.link(p.away, "folder"); p.link(`${DISK}/x/nowhere`, "broken.txt"); p.link(p.key, ".env.local");
   // These it knows: a link that has another address now, and a normal file that became a link.
   p.link(p.key, "was.txt"); p.link(p.key, "plain.ts");
   const { f, of } = await p.read(), at = sha(p.key);
-  assert.deepEqual({ pic: of("pic2.png"), near: of("near.txt"), folder: of("folder"), broken: of("broken.txt") }, { pic: ["untracked", 1, at], near: ["untracked", 1, sha("keep.ts")], folder: ["untracked", 1, sha(p.away)], broken: ["untracked", 1, sha("/x/nowhere")] });
+  assert.deepEqual({ pic: of("pic2.png"), near: of("near.txt"), folder: of("folder"), broken: of("broken.txt") }, { pic: ["untracked", 1, at], near: ["untracked", 1, sha("keep.ts")], folder: ["untracked", 1, sha(p.away)], broken: ["untracked", 1, sha(`${DISK}/x/nowhere`)] });
   assert.deepEqual([of("was.txt"), of("plain.ts")], [["changed", 1, at], ["changed", 1, at]]);
   // A name that can hold keys gives only size and time, and they are those of the link.
   const own = f.openFiles.find((c) => c.path === ".env.local")!; assert.deepEqual([own.hidden, own.plus, own.stamp!.split("-")[0]], [true, 0, String(p.key.length)]);

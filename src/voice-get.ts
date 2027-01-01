@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join } from "./path.ts";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { LINUX, VOICE_DIR } from "./paths.ts";

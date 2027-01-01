@@ -1,5 +1,5 @@
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { isOver, OTHER } from "./holder.ts";
 import { dirOf, type Profile } from "./profile.ts";
 import { prLink, unique, type PrLink } from "./prlinks.ts";
@@ -46,9 +46,9 @@ export async function prLinks(profile: Profile, id: string, path: string | null)
 }
 
 /** Saved conversations that changed after `since`. */
-export async function transcripts(profile: Profile, since = 0): Promise<{ id: string; path: string; mtime: number }[]> {
+export async function transcripts(profile: Profile, since = 0): Promise<{ id: string; path: string; mtime: number; size: number }[]> {
   const root = join(dirOf(profile), "projects");
-  const files: { id: string; path: string; mtime: number }[] = [];
+  const files: { id: string; path: string; mtime: number; size: number }[] = [];
   // A linked project folder belongs to another profile, so only real folders count.
   // Before the first session there is no such folder.
   for (const dir of await readdir(root, { withFileTypes: true }).catch((e) => { if (e.code === "ENOENT") return []; throw e; })) {
@@ -56,8 +56,8 @@ export async function transcripts(profile: Profile, since = 0): Promise<{ id: st
     for (const name of await readdir(join(root, dir.name))) {
       if (!name.endsWith(".jsonl")) continue;
       const path = join(root, dir.name, name);
-      const { mtimeMs } = await stat(path);
-      if (mtimeMs > since) files.push({ id: name.slice(0, -6), path, mtime: mtimeMs });
+      const { mtimeMs, size } = await stat(path);
+      if (mtimeMs > since) files.push({ id: name.slice(0, -6), path, mtime: mtimeMs, size });
     }
   }
   return files.sort((a, b) => b.mtime - a.mtime);
@@ -67,7 +67,7 @@ async function recent(profile: Profile, days: number): Promise<Session[]> {
   const files = await transcripts(profile, Date.now() - days * 86_400_000);
   const sessions: Session[] = [];
   for (const f of files.slice(0, days > 14 ? 150 : 55)) {
-    const { mtime, name, made, ...rest } = await saved(f.path, f.mtime);
+    const { mtime, name, made, ...rest } = await saved(f.path, f.mtime, f.size);
     if (rest.title && rest.cwd) sessions.push({ id: f.id, profile, control: "resume", status: "stopped", updatedAt: mtime, ...rest });
   }
   return sessions;

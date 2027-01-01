@@ -1,11 +1,11 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, tmpdir } from "../src/path.ts";
 import { after, test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { chromium } from "playwright-core";
 import { readBody } from "../src/http.ts";
 import { SOCKET } from "../src/socket.ts";

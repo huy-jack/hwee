@@ -1,6 +1,6 @@
 import { fork } from "node:child_process";
-import { lstat, readdir, readlink, realpath, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readdir, readlink, rename, rm } from "node:fs/promises";
+import { join, realpath } from "./path.ts";
 import { endControl, isShown, sharedBrowsers, VIEW_ENV, type Shared, type ToView } from "./browser.ts";
 import { HttpError } from "./http.ts";
 import { openSessions, shutBrowser, unshutBrowser } from "./link.ts";

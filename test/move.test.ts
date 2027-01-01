@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { program } from "../scripts/temp.ts";
+import { join, WINDOWS } from "../src/path.ts";
 import { after, describe, test } from "node:test";
 import { home, madeUpApi, until } from "../scripts/made-up-api.ts";
 
@@ -165,11 +166,11 @@ describe("a session goes on in another profile", { concurrency: 4 }, () => {
   test("a second stop while a move is looked at: every session still opens again; a broken note stops nothing", async () => {
     const p = await place(), one = await p.session("a", "Hello"), other = await p.session("a", "Other"); p.api.set("b", "hang"); const { body } = await p.move(one);
     await until("the request", () => p.api.of("b").length); await until("all to be noted", () => [one, other, body.id].every((id) => readFileSync(join(p.state, "open-1.json"), "utf8").includes(id)));
-    const bin = join(p.root, "claude"), normal = readFileSync(bin, "utf8"); await p.stop();
-    writeFileSync(bin, `#!/bin/sh\necho '${JSON.stringify([{ sessionId: body.id, kind: "interactive", cwd: p.work, startedAt: 1, status: "idle" }])}'\n`);
+    const bin = join(p.root, "claude"), normal = readFileSync(WINDOWS ? `${bin}.sh` : bin, "utf8"); await p.stop();
+    program(bin, `#!/bin/sh\necho '${JSON.stringify([{ sessionId: body.id, kind: "interactive", cwd: p.work, startedAt: 1, status: "idle" }])}'\n`);
     await p.start(); await new Promise((r) => setTimeout(r, 1_500)); assert.equal(p.notes()[0].state, "starting", "it still waits for the old process"); await p.stop();
     const saved = () => JSON.parse(readFileSync(join(p.state, "open-1.json"), "utf8")).sessions.map((s: any) => s.id); assert.ok([one, other].every((id) => saved().includes(id)), `${saved()}`);
-    writeFileSync(bin, normal); writeFileSync(join(p.state, "moves-1.json"), JSON.stringify({ list: [{ state: "starting" }, null, ...p.notes()] }));
+    program(bin, normal); writeFileSync(join(p.state, "moves-1.json"), JSON.stringify({ list: [{ state: "starting" }, null, ...p.notes()] }));
     await p.start(); await p.note(one, "failed"); await until("both to open again", async () => (await p.list()).map((s) => s.id).sort().join() === [one, other].sort().join());
   });
 

@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join } from "./path.ts";
 import { dirOf, real, type Profile } from "./profile.ts";
 
 /*

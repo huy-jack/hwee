@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, isNetwork, join, slash, WINDOWS } from "./path.ts";
 import { promisify } from "node:util";
 import type { Uses } from "./door.ts";
 import { holderOf, type Holder } from "./holder.ts";
@@ -13,6 +13,8 @@ const run = promisify(execFile);
 /** Where Claude Code is. Its own installer uses the first place; npm and others put it somewhere in PATH. */
 export function claudeBin(env = process.env): string | null {
   if (env.DASHBOARD_CLAUDE_BIN) return env.DASHBOARD_CLAUDE_BIN;
+  // npm puts a script beside its folder there, and Node cannot start that one. The program is inside the folder.
+  if (WINDOWS) return [`${HOME}/.local/bin/claude.exe`, ...(env.PATH ?? env.Path ?? "").split(delimiter).filter((d) => d && !isNetwork(d)).flatMap((d) => [join(d, "claude.exe"), join(d, "node_modules/@anthropic-ai/claude-code/bin/claude.exe")])].find((p) => existsSync(p)) ?? null;
   const runs = (path: string) => { try { accessSync(path, constants.X_OK); return true; } catch { return false; } };
   return [`${HOME}/.local/bin/claude`, ...(env.PATH ?? "").split(delimiter).filter(Boolean).map((d) => join(d, "claude")), `${HOME}/.claude/local/claude`, "/opt/homebrew/bin/claude", "/usr/local/bin/claude"].find(runs) ?? null;
 }
@@ -76,7 +78,7 @@ export async function claude(profile: Profile, args: string[]): Promise<string> 
 }
 
 async function agents(profile: Profile): Promise<Running[]> {
-  const all = (JSON.parse(await claude(profile, ["agents", "--json"])) as Running[]).filter((s) => s.sessionId && !s.cwd.includes("/.claude-mem/"));
+  const all = (JSON.parse(await claude(profile, ["agents", "--json"])) as Running[]).map((s) => ({ ...s, cwd: slash(s.cwd ?? "") })).filter((s) => s.sessionId && !s.cwd.includes("/.claude-mem/"));
   return Promise.all(all.map(async (s) => ({ ...s, on: profile, ...(s.kind !== "background" && s.pid ? { held: await holderOf(profile, s.pid) } : {}) })));
 }
 
@@ -150,7 +152,7 @@ export async function describe(path: string): Promise<Described> {
       if (l.type === "custom-title") custom = l.customTitle ?? custom;
       if (l.type === "ai-title") auto = l.aiTitle ?? auto;
       if (l.type === "last-prompt") prompt = l.lastPrompt ?? prompt;
-      if (typeof l.cwd === "string") cwd = l.cwd;
+      if (typeof l.cwd === "string") cwd = slash(l.cwd);
       if (l.type === "pr-link" && Number.isInteger(l.prNumber)) prs.add(l.prNumber);
       const text = l.type === "assistant" && !l.isSidechain && Array.isArray(l.message?.content) ? l.message.content.findLast((b: any) => b.type === "text" && b.text?.trim() && b.text !== FILLER) : undefined;
       if (text) { answeredAt = Date.parse(l.timestamp) || answeredAt; line = statusLine(text.text) || line; }
@@ -158,7 +160,7 @@ export async function describe(path: string): Promise<Described> {
     if (!cwd && size > span) { // the first request alone can be longer than the part read above
       const head = Buffer.alloc(64_000);
       const { bytesRead } = await file.read(head, 0, head.length, 0);
-      cwd = parseLines(head.toString("utf8", 0, bytesRead)).find((l) => typeof l.cwd === "string")?.cwd ?? "";
+      cwd = slash(parseLines(head.toString("utf8", 0, bytesRead)).find((l) => typeof l.cwd === "string")?.cwd ?? "");
     }
     return { title: (custom || auto || prompt).slice(0, 120), name: custom.slice(0, 120), made: auto.slice(0, 120), cwd, answeredAt, line, prs: [...prs], ...(stop && { stop }) };
   } finally {
@@ -166,18 +168,20 @@ export async function describe(path: string): Promise<Described> {
   }
 }
 
-const described = new Map<string, Saved>();
-/** Reads a conversation again only after it changed. */
-export async function saved(path: string, mtime: number): Promise<Saved> {
+const described = new Map<string, { size: number; saved: Saved }>();
+/** Reads a conversation again only after it changed. Two lines can have the same time, above all on Windows, so its size counts too. */
+export async function saved(path: string, mtime: number, size: number): Promise<Saved> {
   let hit = described.get(path);
-  if (hit?.mtime !== mtime) described.set(path, (hit = { mtime, ...(await describe(path)) }));
-  return hit;
+  if (hit?.saved.mtime !== mtime || hit.size !== size) described.set(path, (hit = { size, saved: { mtime, ...(await describe(path)) } }));
+  return hit.saved;
 }
 
 /** The saved conversation of a session, when there is one already. */
 export async function savedOf(profile: Profile, id: string): Promise<Saved | undefined> {
   const path = await findTranscript(profile, id);
-  return path ? saved(path, (await stat(path)).mtimeMs) : undefined;
+  if (!path) return undefined;
+  const { mtimeMs, size } = await stat(path);
+  return saved(path, mtimeMs, size);
 }
 export type Names = Pick<Described, "name" | "made">;
 /** The name given with /rename, in the dashboard or in a terminal, and the one that Claude made. Empty when there is none. */

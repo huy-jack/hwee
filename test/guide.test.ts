@@ -1,11 +1,11 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, tmpdir } from "../src/path.ts";
 import { test } from "node:test";
 import { promisify } from "node:util";
+import { mkdtempSync, program } from "../scripts/temp.ts";
 import { topicsOf } from "../web/src/guide.ts";
 import { fakeTailscale, serving, status } from "../scripts/fake-tailscale.ts";
 
@@ -40,10 +40,10 @@ test("the text for a public report has nothing of this computer in it", async ()
   try {
     mkdirSync(dir); mkdirSync(join(home, ".claude-secretfirm"));
     writeFileSync(join(dir, "profiles.json"), JSON.stringify({ profiles: [{ id: "secretfirm", name: "Secretfirm", dir: "~/.claude-secretfirm", colour: "pink" }, { id: "gone", name: "Secretgone", dir: "~/.claude-secretgone", colour: "teal" }] }));
-    writeFileSync(claude, `#!/bin/sh\necho '{"loggedIn":true,"email":"anna@secret.example","subscriptionType":"max"}'\n`); chmodSync(claude, 0o755);
+    program(claude, `#!/bin/sh\necho '{"loggedIn":true,"email":"anna@secret.example","subscriptionType":"max"}'\n`);
     fake.put(status(), serving(5999));
     const ask = async (...more: string[]) => {
-      const env = { ...process.env, HOME: home, DASHBOARD_STATE_DIR: dir, DASHBOARD_CLAUDE_BIN: claude, DASHBOARD_TAILSCALE: fake.command };
+      const env = { ...process.env, HOME: home, USERPROFILE: home, DASHBOARD_STATE_DIR: dir, DASHBOARD_CLAUDE_BIN: claude, DASHBOARD_TAILSCALE: fake.command };
       writeFileSync(join(dir, "server.json"), JSON.stringify({ host: "127.0.0.1", port: 5999 }));
       return run(process.execPath, [join(ROOT, "cli.ts"), "doctor", ...more], { env }).then((r) => r.stdout, (e: { stdout: string }) => e.stdout); // no password, so it ends with 1
     };

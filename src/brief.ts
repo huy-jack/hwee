@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { prLinks } from "./list.ts";
 import type { Profile } from "./profile.ts";
 import { addressOf } from "./prlinks.ts";

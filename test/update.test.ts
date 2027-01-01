@@ -2,11 +2,11 @@ import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, tmpdir } from "../src/path.ts";
 import { after, test } from "node:test";
+import { mkdtempSync, setHome } from "../scripts/temp.ts";
 
 /* A release server of our own, a key of our own, and a home folder of our own: nothing here touches the Hwee that you use. */
 const DAY = 86_400_000, FILE = Buffer.from("not a package, but the right bytes"), home = mkdtempSync(join(tmpdir(), "dashboard-home-"));
@@ -15,7 +15,7 @@ const ours = pair(), other = pair(), sha = (b: Buffer) => createHash("sha256").u
 let answer: { status: number; body: Buffer; /** Says more bytes than it sends. */ cut?: boolean } = { status: 200, body: FILE };
 const server = createServer((_req, res) => { res.writeHead(answer.status, answer.cut ? { "content-length": answer.body.length + 10 } : {}); res.write(answer.body); if (answer.cut) setTimeout(() => res.destroy(), 20); else res.end(); });
 await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-process.env.HOME = home; process.env.DASHBOARD_RELEASES = `http://127.0.0.1:${(server.address() as { port: number }).port}`; process.env.DASHBOARD_RELEASE_KEY = ours.open;
+setHome(home); process.env.DASHBOARD_RELEASES = `http://127.0.0.1:${(server.address() as { port: number }).port}`; process.env.DASHBOARD_RELEASE_KEY = ours.open;
 const { isHigher, openRelease, publicUpdates, unitPrint, urlOf } = await import("../src/release.ts"), { found, foundRelease, isRunning, lastJob, prepare, runNew, saveFound, saveJob, usedBy, wasBad, WORK } = await import("../src/job.ts"), { isTime, startUpdate, updateNow } = await import("../src/update.ts"), { change, settings } = await import("../src/settings.ts");
 after(() => { server.close(); server.closeAllConnections(); rmSync(home, { recursive: true, force: true }); });
 

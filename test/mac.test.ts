@@ -1,10 +1,10 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, tmpdir } from "../src/path.ts";
 import { after, test } from "node:test";
+import { mkdtempSync, program as script } from "../scripts/temp.ts";
 
 /* The parts for a Mac. They run here on Linux: its ps knows the same questions. The answers of a real Mac are below as text. */
 process.env.DASHBOARD_PLATFORM = "darwin";
@@ -119,7 +119,7 @@ test("Mac: a session counts with what it started, and the background service wit
   assert.deepEqual([...parseFolders("p11\nfcwd\nn/Users/me/dev/shop\np22\nfcwd\nn/Users/me/a b\n")], [[11, "/Users/me/dev/shop"], [22, "/Users/me/a b"]]);
 });
 test("Mac: after a restart the sessions wait while macOS says critical, and not at a warning", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "sysctl-test-")), path = process.env.PATH, level = (n: number) => { writeFileSync(join(dir, "sysctl"), `#!/bin/sh\n[ "$2" = kern.memorystatus_vm_pressure_level ] && echo ${n}\n`); chmodSync(join(dir, "sysctl"), 0o755); };
+  const dir = mkdtempSync(join(tmpdir(), "sysctl-test-")), path = process.env.PATH, level = (n: number) => { script(join(dir, "sysctl"), `#!/bin/sh\n[ "$2" = kern.memorystatus_vm_pressure_level ] && echo ${n}\n`); };
   process.env.PATH = `${dir}:${path}`;
   try {
     level(2); await room(); assert.equal(isWaiting(), false);

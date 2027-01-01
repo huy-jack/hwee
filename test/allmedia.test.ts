@@ -1,15 +1,15 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { homedir, join } from "../src/path.ts";
 import { after, before, test } from "node:test";
+import { mkdtempSync, program } from "../scripts/temp.ts";
 import { dir, png, talk } from "../scripts/made-up-talk.ts";
 
 const STATE = process.env.DASHBOARD_STATE_DIR!, bin = join(dir, "claude"), homes = { acme: join(dir, "acme"), private: join(dir, "private") };
-writeFileSync(bin, "#!/bin/sh\necho '[]'\n", { mode: 0o755 }); process.env.DASHBOARD_CLAUDE_BIN = bin;
+program(bin, "#!/bin/sh\necho '[]'\n"); process.env.DASHBOARD_CLAUDE_BIN = bin;
 writeFileSync(join(STATE, "profiles.json"), JSON.stringify({ profiles: Object.entries(homes).map(([id, home]) => ({ id, name: id, dir: home, colour: "pink" })) }));
 for (const home of Object.values(homes)) mkdirSync(join(home, "projects", "p"), { recursive: true });
 const { allMedia, cleanAll, isTemporary } = await import("../src/allmedia.ts"), { SOCKET } = await import("../src/socket.ts"), { restore, trash } = await import("../src/trash.ts");

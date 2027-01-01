@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, get, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, tmpdir } from "../src/path.ts";
 import { test } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { readPage, rulesOf, sendFile } from "../src/static.ts";
 
 const root = mkdtempSync(join(tmpdir(), "page-")), text = "const a = 1;\n".repeat(200);

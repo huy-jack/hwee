@@ -3,7 +3,7 @@ import { accessSync, constants, cpSync, existsSync, lstatSync, mkdirSync, readdi
 import { request } from "node:http";
 import { createServer } from "node:net";
 import { arch, userInfo } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "./src/path.ts";
 import { createInterface } from "node:readline/promises";
 import { parseArgs, promisify } from "node:util";
 import { hashPassword, writeSecret } from "./src/login.ts";

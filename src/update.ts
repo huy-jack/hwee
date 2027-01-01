@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join } from "./path.ts";
 import { promisify } from "node:util";
 import { HttpError } from "./http.ts";
 import { found, foundRelease, HOMEDIR, isRunning, lastJob, saveFound, saveJob, UPDATE_UNIT, wasBad, type Job } from "./job.ts";

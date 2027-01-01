@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
-import { basename } from "node:path";
+import { basename } from "./path.ts";
 import type { IPty } from "@lydell/node-pty";
 import serialize from "@xterm/addon-serialize";
 import headless from "@xterm/headless";

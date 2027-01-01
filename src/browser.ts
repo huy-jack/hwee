@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { connect } from "node:net";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import type { Uses } from "./door.ts";
 import { HttpError } from "./http.ts";
 import { holdBrowser, openSessions, useChrome } from "./link.ts";

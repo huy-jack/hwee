@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { basename, resolve } from "node:path";
+import { basename, inText, isRooted, resolve, ROOT, slash } from "./path.ts";
 import type { Ref } from "./lines.ts";
 import { NAMES_MEDIA, spokenIn, type Spoken } from "./media.ts";
 import { HOME } from "./paths.ts";
@@ -27,13 +27,15 @@ const IMAGE = Buffer.from('"type":"image"'), PROMPT = Buffer.from('"type":"user"
 /** Most lines say nothing about pictures, and parsing all of them would take seconds. A picture makes a line of 1 MB, so that is asked first. */
 export const matters = (line: Buffer): boolean => line.includes(IMAGE) || (line.includes(PROMPT) && !line.includes(RESULT)) || line.includes(TOOL) || NAMES_MEDIA.test(line.toString("latin1"));
 
+/** On Windows a full path can also start with a drive. */
+const withRoot = (re: RegExp) => new RegExp(re.source.replaceAll("(?:~|)", ROOT), re.flags);
 /** A full path in the middle of an output or of a command. */
-const FULL = /(?<![\w.~:/-])(?:~|)\/(?:[^\s"'`<>|\\:*?()[\]{},;=]+\/)*[^\s"'`<>|\\:*?()[\]{},;=/]+\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?![\w/])/gi;
+const FULL = withRoot(/(?<![\w.~:/-])(?:~|)\/(?:[^\s"'`<>|\\:*?()[\]{},;=]+\/)*[^\s"'`<>|\\:*?()[\]{},;=/]+\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?![\w/])/gi);
 /** A full path with a space: in quotes, or with "\\ " as a shell writes it. */
-const SPACED = /(["'`])((?:~|)\/[^"'`\n]*? [^"'`\n]*\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac))\1|(?<![\w.~:/-])((?:~|)\/(?:[^\s"'`<>|\\]|\\ )*\\ (?:[^\s"'`<>|\\]|\\ )*\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac))(?![\w/])/gi;
+const SPACED = withRoot(/(["'`])((?:~|)\/[^"'`\n]*? [^"'`\n]*\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac))\1|(?<![\w.~:/-])((?:~|)\/(?:[^\s"'`<>|\\]|\\ )*\\ (?:[^\s"'`<>|\\]|\\ )*\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac))(?![\w/])/gi);
 const RELATIVE = /(?<![^\s"'`=(:,])(?![~/])[^\s"'`<>|\\:*?()[\]{},;=]+\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac)(?![\w/])/gi;
 function nearOf(seen: Seen, value: unknown, cwd: string): void {
-  if (typeof value === "string") { if (NAMES_MEDIA.test(value)) for (const [path] of value.matchAll(RELATIVE)) seen.near.add(resolve(cwd, path)); }
+  if (typeof value === "string") { if (NAMES_MEDIA.test(value)) for (const [path] of inText(value).matchAll(RELATIVE)) seen.near.add(resolve(cwd, path)); }
   else if (value && typeof value === "object") for (const v of Object.values(value)) nearOf(seen, v, cwd);
 }
 /** If you named a file with this name. "data.png" does not name "a.png". */
@@ -42,19 +44,20 @@ export function isTold(seen: Pick<Seen, "told">, path: string): boolean {
   return seen.told.some((text) => { for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) if (!/[\p{L}\p{N}_-]/u.test(text[at - 1] ?? "")) return true; return false; });
 }
 function tell(seen: Seen, text: string): void { if (NAMES_MEDIA.test(text)) seen.told.push(text.split("\n").filter((l) => NAMES_MEDIA.test(l)).join("\n").replaceAll("\\ ", " ")); }
-const home = (path: string) => path.replace(/^~(?=\/)/, HOME);
+const home = (path: string) => slash(path).replace(/^~(?=\/)/, HOME);
 function keep(seen: Seen, path: string): void {
   const full = home(path), name = basename(full), all = seen.paths.get(name) ?? new Set();
   seen.paths.set(name, all.add(full));
 }
-function pathsOf(seen: Seen, value: unknown): void {
-  if (typeof value === "string") {
-    if (!NAMES_MEDIA.test(value)) return;
-    if (/^[~/][^\n]*$/.test(value) && !/\s[~/]/.test(value) && NAMES_MEDIA.test(value.slice(-6))) return keep(seen, value); // the whole of it, also with a space in a name
+function pathsOf(seen: Seen, from: unknown): void {
+  if (typeof from === "string") {
+    if (!NAMES_MEDIA.test(from)) return;
+    const value = inText(from);
+    if ((/^[~/]/.test(value) || isRooted(value)) && !value.includes("\n") && !/\s[~/]/.test(value) && NAMES_MEDIA.test(value.slice(-6))) return keep(seen, value); // the whole of it, also with a space in a name
     for (const [path] of value.matchAll(FULL)) keep(seen, path);
     if (value.includes(" ")) for (const m of value.matchAll(SPACED)) keep(seen, m[2] ?? m[3].replaceAll("\\ ", " "));
-  } else if (Array.isArray(value)) for (const v of value) pathsOf(seen, v);
-  else if (value && typeof value === "object") for (const v of Object.values(value)) pathsOf(seen, v);
+  } else if (Array.isArray(from)) for (const v of from) pathsOf(seen, v);
+  else if (from && typeof from === "object") for (const v of Object.values(from)) pathsOf(seen, v);
 }
 const wordsOf = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? content.map((b) => (b?.type === "text" ? String(b.text) : "")).join("\n") : "");
 /** The first line of your message that says something. */
@@ -63,7 +66,7 @@ const titleOf = (text: string) => text.replace(/@"[^"]*"/g, "").replace(/^\[imag
 export function see(seen: Seen, line: any, ref: Ref): void {
   if (!line || line.isSidechain) return;
   if (typeof line.timestamp !== "string") line = { ...line, timestamp: "" }; // `toItems` reads it too
-  const at = Date.parse(line.timestamp) || 0, content = line.message?.content, cwd = typeof line.cwd === "string" ? line.cwd : HOME;
+  const at = Date.parse(line.timestamp) || 0, content = line.message?.content, cwd = typeof line.cwd === "string" ? slash(line.cwd) : HOME;
   seen.start ||= at;
   if (line.type === "assistant" && Array.isArray(content)) {
     const names: Spoken[] = [];

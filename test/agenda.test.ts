@@ -1,15 +1,15 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { delimiter, join, tmpdir } from "../src/path.ts";
 import { after, test } from "node:test";
+import { mkdtempSync, program } from "../scripts/temp.ts";
 import type { Listed } from "../src/asking.ts";
 import { keyOf, levelOf, rowsOf, type Facts, type PrFact, type SessionFact, type TicketFact } from "../src/agenda-rules.ts";
 
 // A made-up program of GitHub: it answers what the file beside it says, or fails when that file says so.
 const bin = mkdtempSync(join(tmpdir(), "agenda-gh-")), answer = join(bin, "answer.json"), calls = join(bin, "calls"), asked = () => (existsSync(calls) ? readFileSync(calls, "utf8").length : 0);
-writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf x >> "${calls}"\nif grep -q '^fail' "${answer}"; then echo "GitHub is down" >&2; exit 1; fi\ncat "${answer}"\n`); chmodSync(join(bin, "gh"), 0o755);
+program(join(bin, "gh"), `#!/bin/sh\nprintf x >> "${calls}"\nif grep -q '^fail' "${answer}"; then echo "GitHub is down" >&2; exit 1; fi\ncat "${answer}"\n`);
 process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
 // No Claude Code starts here: the made-up one is connected to nothing, so the list asks Linear and Jira nothing.
 const { endHelpers, startWith } = await import("../src/connect.ts");

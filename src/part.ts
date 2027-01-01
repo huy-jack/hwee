@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "./path.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 /** Only in the package: scripts/pack.ts writes it. There are no sources there, and no lock file. */

@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { resolve } from "node:path";
+import { resolve, slash } from "./path.ts";
 import { findProfile, HOME, type Profile } from "./profile.ts";
 
 /** What both services need to read a request and to answer it. */
@@ -36,7 +36,7 @@ export function parseText(value: unknown): string {
 /** A worktree can be removed later; then Claude Code goes on in the main checkout, and so does this. */
 export const standingFolder = (cwd: string): string => (existsSync(cwd) ? cwd : cwd.replace(/\/\.claude\/worktrees\/.*$/, ""));
 export function parseFolder(value: unknown): string {
-  const path = resolve(String(value ?? "").replace(/^~(?=\/|$)/, HOME));
+  const path = resolve(slash(String(value ?? "")).replace(/^~(?=\/|$)/, HOME));
   if (path !== HOME && !path.startsWith(`${HOME}/`)) throw new HttpError(400, "The folder must be inside your home folder.");
   if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new HttpError(400, `Folder not found: ${path}`);
   return path;

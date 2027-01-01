@@ -1,9 +1,9 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, tmpdir } from "../src/path.ts";
 import { test } from "node:test";
+import { mkdtempSync, realpathSync, program } from "../scripts/temp.ts";
 
 // Hwee's folder is behind a link, as with settings that are kept in a repository. A program names its folder without links.
 const dir = mkdtempSync(join(tmpdir(), "running-")), config = join(dir, "claude"), real = process.env.DASHBOARD_STATE_DIR!, own = join(dir, "hwee");
@@ -20,7 +20,7 @@ const list = [
 for (const s of list) writeFileSync(join(config, "sessions", `${s.pid}.json`), JSON.stringify({ sessionId: s.sessionId, entrypoint: s.entrypoint }));
 mkdirSync(join(config, "projects", "-hwee"), { recursive: true }); writeFileSync(join(config, "projects", "-hwee", `${SAVED}.jsonl`), "{}\n");
 writeFileSync(join(dir, "list.json"), JSON.stringify([...list, { sessionId: "background", cwd: own, kind: "background", startedAt: 1 }]));
-writeFileSync(join(dir, "bin"), `#!/bin/sh\ncat "${join(dir, "list.json")}"\n`); chmodSync(join(dir, "bin"), 0o755);
+program(join(dir, "bin"), `#!/bin/sh\ncat "${join(dir, "list.json")}"\n`);
 process.env.DASHBOARD_CLAUDE_BIN = join(dir, "bin");
 const { listYours } = await import("../src/yours.ts");
 

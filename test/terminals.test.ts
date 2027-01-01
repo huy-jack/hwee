@@ -1,12 +1,12 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, tmpdir } from "../src/path.ts";
 import { after, before, test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { WebSocket } from "ws";
 import { fakeTailscale } from "../scripts/fake-tailscale.ts";
 import { hashPassword } from "../src/login.ts";
@@ -24,7 +24,7 @@ test("only what belongs to you goes to a shell, and a size is always usable", ()
 const PASSWORD = "test-only-1", dir = mkdtempSync(join(tmpdir(), "hwee-terminals-")), home = mkdtempSync(join(tmpdir(), "hwee-home-")), tailscale = fakeTailscale(), HOST = "box.example.ts.net";
 let port = 0, cookie = "", page: ChildProcess, shells: ChildProcess;
 const run = (file: string, says: string) => new Promise<ChildProcess>((done, fail) => {
-  const child = spawn(process.execPath, [join(import.meta.dirname, "..", file)], { env: { ...process.env, HOME: home, DASHBOARD_STATE_DIR: dir, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_NO_GROUPS: "1", DASHBOARD_STUCK_MS: "2000", DASHBOARD_TAILSCALE: tailscale.command }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [join(import.meta.dirname, "..", file)], { env: { ...process.env, HOME: home, USERPROFILE: home, DASHBOARD_STATE_DIR: dir, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_NO_GROUPS: "1", DASHBOARD_STUCK_MS: "2000", DASHBOARD_TAILSCALE: tailscale.command }, stdio: ["ignore", "pipe", "inherit"] });
   child.stdout!.on("data", (d) => { if (String(d).includes(says)) done(child); }); child.once("exit", (code) => fail(new Error(`${file} ended: ${code}`)));
 });
 const startPage = async () => { page = await run("server.ts", "Hwee on"); }, startShells = async () => { shells = await run("terminals.ts", "Terminal service"); };

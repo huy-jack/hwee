@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join } from "./path.ts";
 import type { Profile } from "./profile.ts";
 import { DIR } from "./state.ts";
 

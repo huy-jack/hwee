@@ -1,9 +1,9 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, join, tmpdir } from "../src/path.ts";
 import { beforeEach, test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { claudeEnv, dirOf, foundDirs, ownerOf, parseProfiles, profiles, wrongFolder, findProfile, maySend } from "../src/profile.ts";
 import { details, loginCommand, removeProfile, saveProfile, shown } from "../src/profiles.ts";
 import { belonging } from "../src/sessions.ts";

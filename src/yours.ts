@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs";
 import { OTHER } from "./holder.ts";
+import { realpathSync } from "./path.ts";
 import { DIR } from "./paths.ts";
 import { profileIds, type Profile } from "./profile.ts";
 import { listRunning, type Running } from "./sessions.ts";

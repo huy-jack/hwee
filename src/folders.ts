@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isRooted, join, resolve, same, slash } from "./path.ts";
 import { parseFolder } from "./http.ts";
 import { HOME, OS } from "./paths.ts";
 import { gitTop, ownerOf, wrongFolder, type Profile } from "./profile.ts";
@@ -21,7 +21,7 @@ const MAX = 100;
 const plain = (name: string) => name.normalize("NFC").toLowerCase();
 /** macOS asks you before a program may look in these. So Hwee looks only when you open one, not for each row of your home folder. */
 const ASKS = OS === "darwin" ? new Set(["Desktop", "Documents", "Downloads"].map((n) => join(HOME, n))) : new Set<string>();
-const inHome = (path: string) => path === HOME || path.startsWith(`${HOME}/`);
+const inHome = (path: string) => same(path) === same(HOME) || same(path).startsWith(`${same(HOME)}/`);
 
 /** The names of the folders in this one, also those behind a link. Null: it cannot be read. */
 async function foldersOf(dir: string): Promise<string[] | null> {
@@ -41,7 +41,7 @@ async function asWritten(path: string): Promise<string> {
 
 /** One level only: what is before the last slash is the folder to list, what is after it is the start of a name in it. */
 export async function lookFolder(profile: Profile, text: string, max = MAX): Promise<FolderLook> {
-  const typed = text.trim(), raw = (/^(\/|~(\/|$))/.test(typed) ? typed : `~/${typed}`).replace(/^~/, HOME), asked = resolve(raw); // "dev" is a folder in your home folder
+  const typed = slash(text.trim()), raw = (isRooted(typed) || typed === "~" ? typed : `~/${typed}`).replace(/^~/, HOME), asked = resolve(raw); // "dev" is a folder in your home folder
   const cut = raw.lastIndexOf("/") + 1, around = resolve(raw.slice(0, cut)), opened = /\/(\.\.)?$/.test(raw) || !inHome(around), part = opened ? "" : raw.slice(cut);
   const none = { git: false, up: "", folders: [], more: 0 };
   if (!inHome(asked)) return { ...none, path: asked, state: "no", say: "The folder must be inside your home folder." };

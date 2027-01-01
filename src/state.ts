@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { DIR } from "./paths.ts";
 
 export { DIR } from "./paths.ts";

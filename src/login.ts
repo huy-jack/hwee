@@ -1,6 +1,6 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname } from "./path.ts";
 
 /** Written beside the old one first, so a crash never leaves half a secret. Only you can read it. */
 export function writeSecret(path: string, value: string): void {

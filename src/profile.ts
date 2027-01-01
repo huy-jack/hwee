@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, realpathSync, resolve, same } from "./path.ts";
 import { DIR, full, HOME } from "./paths.ts";
 
 export { FILES_DIR, HOME } from "./paths.ts";
@@ -62,7 +62,7 @@ export function dirOf(id: Profile): string {
   return p.dir ?? NORMAL_DIR;
 }
 
-const holds = (folder: string, path: string) => `${path}/`.startsWith(folder === "/" ? "/" : `${folder}/`);
+const holds = (folder: string, path: string) => same(`${path}/`).startsWith(folder === "/" ? "/" : same(`${folder}/`));
 /** The profile that a project folder belongs to. The longest rule wins. */
 export function ownerOf(cwd: string, all = profiles()): ProfileInfo | undefined {
   return all.flatMap((p) => p.folders.filter((f) => holds(f, cwd)).map((f) => ({ p, long: f.length }))).sort((a, b) => b.long - a.long)[0]?.p;

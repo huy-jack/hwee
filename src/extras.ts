@@ -1,8 +1,8 @@
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { basename, dirname, join, realpath, resolve, slash, WINDOWS } from "./path.ts";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -102,7 +102,7 @@ export const findDocs = async (cwd: string, q: string) => rankFiles((await listF
 export type Doc = { path: string; text: string; changed: number };
 /** Only Markdown, also behind a link: a file named "notes.md" can point to a file with keys. */
 export async function readDoc(cwd: string, path: string): Promise<Doc | "keys" | "missing" | "not-markdown" | "too-large"> {
-  const full = resolve(HOME, cwd, path.replace(/^~(?=\/)/, HOME));
+  const full = resolve(HOME, cwd, slash(path).replace(/^~(?=\/)/, HOME));
   const real = await realpath(full).catch(() => null);
   if (closed(full, real)) return "keys";
   const info = real && (await stat(real));
@@ -119,7 +119,7 @@ export const MAX_IMAGE = 30_000_000;
 export type Image = { path: string; real: string; type: string; size: number; changed: number };
 /** Like readDoc: the real file must be an image too, not only the link to it. */
 export async function findImage(cwd: string, path: string): Promise<Image | "keys" | "missing" | "not-image" | "too-large"> {
-  const full = resolve(HOME, cwd, path.replace(/^~(?=\/)/, HOME));
+  const full = resolve(HOME, cwd, slash(path).replace(/^~(?=\/)/, HOME));
   const real = await realpath(full).catch(() => null);
   if (closed(full, real)) return "keys";
   const info = real && (await stat(real));
@@ -163,13 +163,26 @@ const GREP = "/usr/bin/grep";
 const words = (q: string) => { const inJson = JSON.stringify(q).slice(1, -1); return ["-e", inJson, "-e", inJson.toLowerCase()]; };
 /** Only the lines with these words, so one file of 80 MB does not have to be read here. */
 function linesWith(path: string, q: string, signal: AbortSignal): Readable {
+  if (WINDOWS) { const all = createReadStream(path, { encoding: "utf8", signal }); all.on("error", () => {}); return all; }
   const child = spawn(GREP, ["-aiF", ...words(q), "--", path], { signal, env: { LC_ALL: "C" }, stdio: ["ignore", "pipe", "ignore"] });
   child.on("error", () => {}); // stopped, because you typed on
   return child.stdout.setEncoding("utf8");
 }
+/** Windows has no grep. This can also say yes for a file without the words, because `searchConversation` reads each one again. */
+async function hasWords(path: string, q: string, signal: AbortSignal): Promise<boolean> {
+  const low = (b: Buffer) => b.toString("latin1").toLowerCase(), wants = words(q).filter((w) => w !== "-e").map((w) => low(Buffer.from(w))), most = Math.max(...wants.map((w) => w.length));
+  let end = "";
+  for await (const part of createReadStream(path, { highWaterMark: 1_000_000, signal })) { const text = end + low(part as Buffer); if (wants.some((w) => text.includes(w))) return true; end = text.slice(-most); }
+  return false;
+}
 /** The files that hold these words, found by grep: reading gigabytes line by line here would take minutes. */
 async function filesWith(paths: string[], q: string, signal: AbortSignal): Promise<string[]> {
   const parts: string[][] = [], out: string[] = [];
+  if (WINDOWS) {
+    const all = [...paths];
+    await Promise.all(Array.from({ length: 4 }, async () => { for (let path = all.shift(); path; path = all.shift()) if (await hasWords(path, q, signal).catch((e) => { if (signal.aborted) throw e; return false; })) out.push(path); }));
+    return out;
+  }
   for (let i = 0; i < paths.length; i += 80) parts.push(paths.slice(i, i + 80));
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let part = parts.shift(); part; part = parts.shift()) {

@@ -1,17 +1,17 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { delimiter, join, tmpdir } from "../src/path.ts";
 import { after, test } from "node:test";
+import { mkdtempSync, setHome, program } from "../scripts/temp.ts";
 import type { Listed } from "../src/asking.ts";
 import type { Helper, Server } from "../src/connect.ts";
 import { claude, JQL_MINE, world, type Ask } from "../scripts/made-up-tickets.ts";
 
 // A home of its own: the conversations of the made-up sessions are files in it.
-const home = mkdtempSync(join(tmpdir(), "agenda-tickets-")); process.env.HOME = home;
+const home = mkdtempSync(join(tmpdir(), "agenda-tickets-")); setHome(home);
 // A made-up GitHub program with nothing that is yours.
-writeFileSync(join(home, "gh"), `#!/bin/sh\necho '{"data":{"viewer":{"login":"me"},"mine":{"nodes":[]},"asked":{"nodes":[]},"issues":{"nodes":[]}}}'\n`); chmodSync(join(home, "gh"), 0o755);
+program(join(home, "gh"), `#!/bin/sh\necho '{"data":{"viewer":{"login":"me"},"mine":{"nodes":[]},"asked":{"nodes":[]},"issues":{"nodes":[]}}}'\n`);
 process.env.PATH = `${home}${delimiter}${process.env.PATH}`;
 
 /** A made-up Claude Code: nothing here starts a program or leaves this computer. `say` is its next answer. */

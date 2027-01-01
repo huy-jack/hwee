@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { isIP } from "node:net";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { DIR } from "./paths.ts";
 
 /*

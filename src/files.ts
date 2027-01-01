@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { open, realpath, stat, type FileHandle } from "node:fs/promises";
+import { stat, type FileHandle } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { basename, extname, resolve } from "node:path";
+import { basename, extname, isRooted, realpath, resolve } from "./path.ts";
 import { kindOf, sendParts } from "./media.ts";
 import { hasEnding, home, isFinished, type ToldFiles } from "./named.ts";
+import { openFile } from "./open.ts";
 import { bookOf } from "./results.ts";
 import { closed, isNote } from "./secrets.ts";
 
@@ -73,7 +73,7 @@ async function find(told: ToldFiles, look: (path: string) => Promise<Look>, cwd:
   const full = resolve(cwd, home(name)), here = await look(full), keys = (path: string): Found => ({ state: "keys", path, files: [] });
   if (typeof here === "object") return here.shut === "keys" ? keys(full) : here.shut ? null : { state: "file", path: full, files: [here] };
   // "/clear" and "/api/sessions" look like a full path too. Without an ending, only what Claude wrote was surely a file.
-  if (/^~?\//.test(name)) return here === "other" ? null : closed(full, null) ? keys(full) : here === "gone" && (hasEnding(full) || told.wrote.has(full)) ? { state: "gone", path: full, files: [] } : null;
+  if (isRooted(name)) return here === "other" ? null : closed(full, null) ? keys(full) : here === "gone" && (hasEnding(full) || told.wrote.has(full)) ? { state: "gone", path: full, files: [] } : null;
   if (here === "unsure" || here === "refused") return null;
   const file = basename(name), end = `/${name.replace(/^(?:\.{1,2}\/)+/, "")}`, paths = new Set([...told.paths.get(file) ?? [], ...(isFinished(file) ? told.made.get(file) ?? [] : [])].filter((p) => p.endsWith(end)).map((p) => resolve(p)));
   const all = (await Promise.all([...paths].slice(-MOST).map(look))).filter((l) => typeof l === "object"), files = [...new Map(all.filter((f) => !f.shut).map((f) => [f.id, f])).values()].sort((a, b) => (a.path < b.path ? -1 : 1));
@@ -132,7 +132,7 @@ export async function openFileOf(transcript: string, id: string, gone?: AbortSig
   if (now.shut) return now.shut;
   await between?.();
   let handle: FileHandle, good = false;
-  try { handle = await open(now.real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch (e) { return word(e); }
+  try { handle = await openFile(now.real); } catch (e) { return word(e); }
   try {
     // The same number on the disk is not enough: when a folder above it became a link, the name and the handle both lead to the new file. BigInt, because Windows has numbers that are too long for a normal one.
     const s = await handle.stat(), mine = await handle.stat({ bigint: true });

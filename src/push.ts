@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname, join } from "./path.ts";
 import { setTimeout as pause } from "node:timers/promises";
 import { generateVAPIDKeys, sendNotification } from "web-push";
 import { alerts, health, watchNow, type Told } from "./health.ts";

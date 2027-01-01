@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PNG } from "pngjs";
 import decodeQR from "qr/decode.js";
 import { readFileSync, renameSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "../src/path.ts";
 import { test } from "node:test";
 import { fakeTailscale, serving, status } from "../scripts/fake-tailscale.ts";
 import type { Serve } from "../src/gate.ts";

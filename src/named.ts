@@ -1,4 +1,4 @@
-import { basename, resolve } from "node:path";
+import { basename, hasDrive, inText, isRooted, resolve, ROOT, slash } from "./path.ts";
 import { kindOf } from "./media.ts";
 import { HOME } from "./paths.ts";
 import { FILLER } from "./transcript.ts";
@@ -36,7 +36,7 @@ const isPath = (path: string) => hasEnding(path) || (path.includes("/") && /\p{L
 type Name = Omit<Spelled, "block">;
 function nameOf(as: string, coded: boolean): Name | null {
   const at = as.match(AT_LINE), path = at ? as.slice(0, at.index) : as;
-  if (as.length > LONGEST || kindOf(path) || !/\p{L}/u.test(path) || /[<>|*?"={};]/.test(path) || path.startsWith("@") || (path.includes(":") && !/^~?\//.test(path))) return null;
+  if (as.length > LONGEST || kindOf(path) || !/\p{L}/u.test(path) || /[<>|*?"={};]/.test(path) || path.startsWith("@") || (path.includes(":") && !isRooted(path))) return null;
   return coded || isPath(path) ? { as, path, line: Number(at?.[1] ?? at?.[2] ?? 0) } : null;
 }
 function wordsIn(text: string, add: (name: Name | null, at: number) => void, from: number): void {
@@ -55,7 +55,7 @@ function codeIn(code: string, add: (name: Name | null, at: number) => void, from
   if (!/\s/.test(whole)) return add(nameOf(whole, true), from);
   const name = /\s(?:--?\w|~?\/|\.{1,2}\/|[|&<>$])/.test(whole) ? null : nameOf(whole, false), good = name && hasEnding(name.path) ? name : null;
   add(good, from);
-  if (!good || !/^(?:~|\.{1,2})?\//.test(whole)) wordsIn(code, add, from);
+  if (!good || !(isRooted(whole) || /^\.{1,2}\//.test(whole))) wordsIn(code, add, from);
 }
 /** The address of a Markdown link, without the signs around it. */
 function addressOf(address: string): Name | null {
@@ -63,7 +63,7 @@ function addressOf(address: string): Name | null {
   if (as.length > LONGEST) return null;
   const at = as.match(AT_LINE);
   let path = at ? as.slice(0, at.index) : as;
-  if (/^[a-z][\w+.-]*:|^\/\/|^#/i.test(path)) return null; // a web address, or a place on the same page. "a.ts:5" is neither, so its line goes first.
+  if (!hasDrive(path) && /^[a-z][\w+.-]*:|^\/\/|^#/i.test(path)) return null; // a web address, or a place on the same page. "a.ts:5" is neither, so its line goes first.
   const mark = path.lastIndexOf("#");
   if (mark > 0 && hasEnding(path.slice(0, mark))) path = path.slice(0, mark);
   try { path = decodeURIComponent(path); } catch { /* a real % in the name */ }
@@ -93,8 +93,8 @@ const CONTROL = /\p{Cc}/u;
 export function namesIn(text: string): Spelled[] {
   const out = new Map<string, Spelled>(), add = (name: Name, block: boolean) => { if (CONTROL.test(name.as) || CONTROL.test(name.path)) return; const was = out.get(name.as); if (!was) out.set(name.as, { ...name, block }); else if (!block) was.block = false; };
   let fence = "", quoted = 0, body: string[] = []; // `quoted`: in how many quotes the block is
-  const close = () => { const lines = body.map((l) => l.trim()).filter(Boolean); if (lines.every((l) => /^~?\/\S*$/.test(l))) for (const l of lines) { const name = nameOf(l, true); if (name) add(name, true); } fence = ""; body = []; };
-  for (const line of text.split(/\r?\n/)) {
+  const close = () => { const lines = body.map((l) => l.trim()).filter(Boolean); if (lines.every((l) => isRooted(l) && !/\s/.test(l))) for (const l of lines) { const name = nameOf(l, true); if (name) add(name, true); } fence = ""; body = []; };
+  for (const line of inText(text).split(/\r?\n/)) {
     if (fence) {
       let from = 0, depth = 0;
       for (; depth < quoted; depth++) { const sign = line.indexOf(">", from); if (sign < 0 || line.slice(from, sign).trim()) break; from = sign + 1; }
@@ -125,20 +125,21 @@ export function namesFiles(line: Buffer, told: ToldFiles): boolean {
 }
 
 /** "~/a.ts" as a full path. */
-export const home = (path: string) => path.replace(/^~(?=\/)/, HOME);
+export const home = (path: string) => slash(path).replace(/^~(?=\/)/, HOME);
 function keep(map: Map<string, Set<string>>, full: string): void {
   const name = basename(full);
   map.set(name, (map.get(name) ?? new Set()).add(full));
 }
+const QUOTED = new RegExp(`(["'])(${ROOT}/[^"'\\n]*)\\1`, "g");
 /** Finished files with a full path in a command, also in quotes or with "\ " for a space. */
 function madeBy(made: ToldFiles["made"], command: string): void {
-  const plain = command.replaceAll("\\ ", "\0"), quoted = [...plain.matchAll(/(["'])(~?\/[^"'\n]*)\1/g)].map((m) => m[2]);
-  for (const word of [...quoted, ...plain.split(/[\s"'`<>|;&()=,]+/)]) if (/^~?\//.test(word) && isFinished(word)) keep(made, home(word.replaceAll("\0", " ")));
+  const plain = inText(command.replaceAll("\\ ", "\0")), quoted = [...plain.matchAll(QUOTED)].map((m) => m[2]);
+  for (const word of [...quoted, ...plain.split(/[\s"'`<>|;&()=,]+/)]) if (isRooted(word) && isFinished(word)) keep(made, home(word.replaceAll("\0", " ")));
 }
 export function tellFiles(told: ToldFiles, line: any): void {
   if (!line || line.isSidechain || line.parent_tool_use_id) return;
   // A line can have any shape, and one that throws here would make the whole conversation unreadable.
-  const at = typeof line.timestamp === "string" ? Date.parse(line.timestamp) || 0 : 0, content = line.message?.content, cwd = typeof line.cwd === "string" ? line.cwd : HOME, uuid = typeof line.uuid === "string" ? line.uuid : "";
+  const at = typeof line.timestamp === "string" ? Date.parse(line.timestamp) || 0 : 0, content = line.message?.content, cwd = typeof line.cwd === "string" ? slash(line.cwd) : HOME, uuid = typeof line.uuid === "string" ? line.uuid : "";
   if (line.type === "assistant") {
     if (!Array.isArray(content) || line.isMeta) return;
     // The page compares `last` with its own newest text, so it counts what the page shows, also words of the program. Those name no file.
@@ -147,7 +148,7 @@ export function tellFiles(told: ToldFiles, line: any): void {
     const names: Spelled[] = [];
     for (const b of content) {
       if (b?.type === "text" && typeof b.text === "string") {
-        for (const n of namesIn(b.text)) { names.push(n); if (/^~?\//.test(n.path)) keep(told.paths, home(n.path)); }
+        for (const n of namesIn(b.text)) { names.push(n); if (isRooted(n.path)) keep(told.paths, home(n.path)); }
       }
       if (b?.type !== "tool_use") continue;
       if (typeof b.input?.command === "string") madeBy(told.made, b.input.command);

@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { execFileSync } from "node:child_process";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "./src/path.ts";
 import { findMedia, sendMedia } from "./src/media.ts";
 import { KEYS_SAY } from "./src/secrets.ts";
 import { showScreen, touchScreen, withBrowsers } from "./src/browser.ts";

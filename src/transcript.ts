@@ -1,5 +1,5 @@
 import { open, readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { ends } from "./output.ts";
 import { dirOf, type Profile } from "./profile.ts";
 

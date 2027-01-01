@@ -20,14 +20,14 @@ export function askedIn(text: string): string {
   return said.split("\n").map((l) => l.replace(/^[\s#>*-]+/, "").replace(/\*\*|`/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim()).filter(Boolean).join(" ").slice(0, 240) || "Needs your input";
 }
 
-const TAIL = 200_000, known = new Map<string, { mtime: number; question: string }>();
+const TAIL = 200_000, known = new Map<string, { mtime: number; size: number; question: string }>();
 /** The question that waits for you in a conversation, or "". Reads its end, and again only after it changed. */
 export async function openQuestion(path: string): Promise<string> {
   const { size, mtimeMs: mtime } = await stat(path), hit = known.get(path);
-  if (hit?.mtime === mtime) return hit.question;
+  if (hit?.mtime === mtime && hit.size === size) return hit.question;
   const last = parseLines((await readFrom(path, Math.max(0, size - TAIL))).text).flatMap(toItems).findLast((i) => i.kind === "user" || (i.kind === "text" && i.text !== FILLER));
   const question = last?.kind === "text" ? askedIn(last.text) : "";
-  known.set(path, { mtime, question });
+  known.set(path, { mtime, size, question });
   return question;
 }
 /** Only for sessions that wait: one that works asks nothing, a limit stops the next answer anyway, and the question of a stopped one is old. */
