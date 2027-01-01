@@ -111,6 +111,8 @@ Trên Android và Chrome, thông báo có thể có thêm nút **Allow** và **D
 
 Nếu thích làm trên trang web, mở **Settings**, mục **Phone and devices**.
 
+Điện thoại chỉ mở được Hwee khi máy tính không ở chế độ ngủ. Mở **Settings**, mục **Keep awake**, rồi bật **Keep the computer awake**. Hãy bật trước khi rời máy, vì Hwee không đánh thức được máy đã ngủ.
+
 Nếu mất điện thoại, mở **Settings**, mục **Security**, đăng xuất điện thoại đó và xóa cả passkey của nó.
 
 > [!WARNING]
@@ -157,6 +159,7 @@ hwee doctor
 | Quên mật khẩu | Chạy `hwee password` để đặt mật khẩu mới |
 | Nhập sai mật khẩu 5 lần | Chờ 15 phút rồi thử lại |
 | Điện thoại không mở được Hwee | Bật Tailscale trên điện thoại, dùng cùng tài khoản với máy tính |
+| Sau một thời gian, điện thoại không mở được Hwee nữa | Máy tính đã vào chế độ ngủ. Hãy đánh thức máy, rồi bật **Keep the computer awake** trong **Settings**, mục **Keep awake** |
 | Mã QR hết hạn | Chạy lại `hwee phone` để tạo mã mới |
 | Claude hết giới hạn sử dụng | Hwee cho biết khi nào giới hạn được đặt lại |
 

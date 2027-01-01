@@ -62,6 +62,8 @@ On Android and in Chrome, a notification can also have the buttons **Allow** and
 
 Do you like a page more than a terminal? Open **Settings**, **Phone and devices**.
 
+Your phone can open Hwee only while the computer is awake. Open **Settings**, **Keep awake**, and turn on **Keep the computer awake**. Do it before you leave: Hwee cannot wake a computer that sleeps already.
+
 Is the phone lost? Open **Settings**, **Security**, log it out and remove its passkey too.
 
 > [!WARNING]
@@ -108,6 +110,7 @@ hwee doctor
 | You forgot the password | Run `hwee password` to set a new one |
 | 5 wrong passwords | Wait 15 minutes, then try again |
 | The phone cannot open Hwee | Turn on Tailscale on the phone, with the same account as on the computer |
+| The phone cannot open Hwee after some time | The computer went to sleep. Wake it, then turn on **Keep the computer awake** in **Settings**, **Keep awake** |
 | The QR code is too old | Run `hwee phone` again for a new one |
 | Claude is out of its limit | Hwee says when the limit resets |
 

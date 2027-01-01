@@ -20,10 +20,11 @@ export type Settings = {
   /** GB for each session. 0 is no limit. */ sessionMemory: number;
   /** Ask, or refuse, before a session starts while the server is short of memory or disk. */ guard: boolean;
   /** The model that writes what you say. */ voice: Voice;
+  /** The computer does not go to sleep by itself while Hwee runs, see awake.ts. */ awake: boolean;
   /** New versions of Hwee: do not look, say it, or install it by itself. */ updates: "off" | "tell" | "auto";
 };
 export const PLAIN: StartWith = { folder: "", model: "", effort: "", mode: "", worktree: false };
-export const FIRST: Settings = { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", updates: "tell" };
+export const FIRST: Settings = { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", awake: false, updates: "tell" };
 
 const one = (...all: unknown[]) => (v: unknown) => all.includes(v), yesNo = one(true, false);
 const isTime = (v: unknown) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
@@ -34,7 +35,7 @@ const START: Record<keyof StartWith, (v: unknown) => boolean> = {
   effort: one("", ...EFFORTS), mode: one("", ...MODES), worktree: yesNo,
 };
 const RULES: Record<Exclude<keyof Settings, "start">, (v: any) => boolean> = {
-  run: one("risky", "always"), steps: one("folded", "open"), warnAt: one(0, 70, 80, 90), reopen: yesNo, idleHours: one(0, 2, 6, 12, 24), days: one(3, 7, 14, 30), sessionMemory: one(...SESSION_MEMORY), guard: yesNo, voice: one(...VOICE_KEYS), updates: one("off", "tell", "auto"),
+  run: one("risky", "always"), steps: one("folded", "open"), warnAt: one(0, 70, 80, 90), reopen: yesNo, idleHours: one(0, 2, 6, 12, 24), days: one(3, 7, 14, 30), sessionMemory: one(...SESSION_MEMORY), guard: yesNo, voice: one(...VOICE_KEYS), awake: yesNo, updates: one("off", "tell", "auto"),
   quiet: (v) => v === null || (typeof v === "object" && isTime(v.from) && isTime(v.to) && v.from !== v.to && isZone(v.zone)),
 };
 

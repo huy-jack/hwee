@@ -2533,6 +2533,24 @@ export const scenarios: Record<string, (t: Test) => Promise<void>> = {
     await t.go(session(ID.idle)); const link = t.page.locator(".earlier a"); t.check(await link.count() === 1, "the new part has a link to it"); await link.scrollIntoViewIfNeeded(); await t.snap("link"); await link.click(); await t.settle(300); t.check(t.page.url().includes(ID.stopped), "it opens the part before");
     t.fx.sessions = t.fx.sessions.filter((x) => x.id !== ID.idle); await t.go("#/"); await t.settle(5100); await unfold(t); t.check(await t.page.locator(row(ID.stopped)).count() === 1, "without the new part, the last one is a normal row");
   },
+  /** Keep awake: one switch, and under it what is true now. */
+  async awake(t) {
+    const box = t.page.locator(".setbody .awake"), flip = '.setbody [role="switch"]', says = async (what: string) => t.check((await box.innerText()).includes(what), `"${what}": ${await box.innerText()}`), now = (state: string, more: object = {}) => ({ state, why: "", system: "windows", partly: false, ...more });
+    const posts = () => t.fx.log.filter((l) => l.startsWith("POST /api/settings")), come = async (awake: object) => { t.fx.awake = awake; await t.page.reload(); await t.settle(600); };
+    await t.go("#/settings"); await t.snap("in-the-list"); await t.go("#/settings/awake"); await t.settle(300); await says("Off"); t.check(await t.page.locator(flip).getAttribute("aria-checked") === "false", "off at first"); await t.snap("off");
+    t.check((await t.page.locator(flip).boundingBox())!.height >= 44 || !t.phone, "a finger can hit the switch"); t.check(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing is wider than the screen");
+    await t.click(flip); await t.settle(300); t.check(posts().length === 1 && posts()[0].endsWith('{"key":"awake","value":true}'), `one tap saves it: ${posts()}`); await says("Awake"); t.check(await t.page.locator(flip).getAttribute("aria-checked") === "true", "on"); await t.snap("on");
+    await come(now("starting")); await says("Turning on"); await t.snap("starting"); await come(now("battery")); await says("Plug the computer in"); await t.snap("battery");
+    await come(now("failed", { why: "Windows did not answer." })); await says("Windows did not answer. The computer can go to sleep."); await t.snap("failed");
+    await come(now("on", { system: "linux", partly: true })); await says("Awake, but check one thing"); t.check(!(await t.page.locator(".facts").innerText()).includes("WSL"), "only what is about this system"); await t.snap("partly");
+    // The page about the phone says it too, with the way to the switch.
+    const row = t.page.locator(".health li").filter({ has: t.page.locator("b", { hasText: /computer/ }) }); await come(now("on")); await t.go("#/settings/phone"); await t.settle(300); t.check((await row.innerText()).includes("The computer stays awake") && !await row.locator("a").count(), "the phone page says that it stays awake");
+    t.fx.settings.awake = false; t.fx.awake = undefined; await t.page.reload(); await t.settle(600); t.check((await row.innerText()).includes("The computer can go to sleep"), "or that it can sleep"); await t.snap("phone-page"); await row.locator('a:text-is("Keep awake")').click(); await t.settle(200); t.check(await t.page.evaluate(() => location.hash) === "#/settings/awake", "one tap to the switch");
+    await t.click(flip); await t.settle(200); await t.click(flip); await t.settle(200); await says("Off"); t.check(posts().at(-1)!.endsWith('{"key":"awake","value":false}'), "and off again");
+    // What is new leads here too.
+    t.fx.news = { ...data.news(), items: [{ id: "keep-awake", title: "Keep your computer awake", text: "One switch in the settings.", target: "awake" }] }; await t.go(); await t.page.reload(); await t.settle(600); await t.click('#whatsnew button:text-is("Show me")'); await t.settle(300);
+    t.check(await t.page.evaluate(() => location.hash) === "#/settings/awake" && t.fx.log.some((l) => l.startsWith("POST /api/news/seen") && l.endsWith('{"ids":["keep-awake"]}')), "the card of what is new opens the switch, and does not come again");
+  },
   /** What is new after an update: one card on the start page, which you see once. */
   async news(t) {
     const card = t.page.locator("#whatsnew"), list = t.page.locator("#agenda"), posts = () => t.fx.log.filter((l) => l.startsWith("POST /api/news/seen")), again = async () => { await t.page.reload(); await t.settle(600); };

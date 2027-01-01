@@ -55,7 +55,8 @@ export class Fixture {
     tried: { ok: true, at: data.NOW - 120_000 }, open: false, now: data.NOW, keys: 2, newer: "", link: null, came: null,
     devices: [{ id: "l1", name: "Linux, Chrome", here: true, passkey: false, hears: false, seen: data.NOW }, { id: "l2", name: "iPhone, app", here: false, passkey: true, hears: true, seen: data.NOW - 7_200_000 }, { id: "l3", name: "iPhone, Safari", here: false, passkey: true, hears: false, seen: data.NOW - 3 * 86_400_000 }] };
   /** What the server keeps from the settings page. */
-  settings: any = { start: { acme: { folder: "", model: "", effort: "", mode: "", worktree: false }, "private": { folder: "", model: "", effort: "", mode: "", worktree: false } }, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, voice: "v3", updates: "tell" };
+  settings: any = { start: { acme: { folder: "", model: "", effort: "", mode: "", worktree: false }, "private": { folder: "", model: "", effort: "", mode: "", worktree: false } }, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, voice: "v3", awake: false, updates: "tell" };
+  /** If the computer really stays awake. Undefined: the server follows the switch at once. */ awake: any = undefined;
   /** The to-do list of Acme. Undefined: a server from before there was one. */ agenda: any = undefined; /** The row that Undo brings back. */ gone: any = null;
   /** What is new since the last update. Undefined: nothing, or a server from before it said that. */ news: any = undefined;
   prompts: Record<string, string[]> = { acme: ["Run the tests and fix what fails", "merge", "Explain this in simple words, with one example for each part"], "private": [] };
@@ -188,7 +189,7 @@ export class Fixture {
     switch (what) {
       case "GET /api/sessions": { // a new device has no profile yet, and one can be removed: then it is the first one
         const at = this.profiles.some((p) => p.id === profile) ? profile : this.profiles[0].id, own = at === "acme";
-        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], cleared: this.cleared, labels: this.labels, moves: this.moves, carries: this.carries, tells: this.tells, settings: this.settings, health: this.health, update: this.update, measures: this.measures, limits: this.limits, waiting: this.waiting, ...(own && this.agenda && { agenda: this.agenda }), ...(this.news && { news: this.news }) };
+        return { profile: at, profiles: this.profiles, sessions: own ? this.sessions : at === "private" ? this.others : [], errors: this.errors, pins: own ? this.pins : [], cleared: this.cleared, labels: this.labels, moves: this.moves, carries: this.carries, tells: this.tells, settings: this.settings, awake: this.awake ?? { state: this.settings.awake ? "on" : "off", why: "", system: "windows", partly: false }, health: this.health, update: this.update, measures: this.measures, limits: this.limits, waiting: this.waiting, ...(own && this.agenda && { agenda: this.agenda }), ...(this.news && { news: this.news }) };
       }
       case "GET /api/login": return this.ways;
       case "GET /api/logins": return this.access;

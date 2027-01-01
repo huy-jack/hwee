@@ -1,6 +1,7 @@
 import { browserSupportsWebAuthn, startRegistration } from "@simplewebauthn/browser";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { attempt, call, copyText, message } from "./api.ts";
+import { awakeOf } from "./awake.tsx";
 import { isNew } from "./first.tsx";
 import { Icon } from "./icons.tsx";
 import { Code } from "./invite.tsx";
@@ -127,7 +128,7 @@ function Trouble({ now }: { now: Phone }) {
   return null;
 }
 export function PhoneSettings() {
-  const [adds, setAdds] = useState(false), [quick, setQuick] = useState(true), [now, error, load] = usePhone(quick ? 2_500 : 20_000), mode = useApp((s) => s.settings.updates);
+  const [adds, setAdds] = useState(false), [quick, setQuick] = useState(true), [now, error, load] = usePhone(quick ? 2_500 : 20_000), mode = useApp((s) => s.settings.updates), stays = useApp((s) => s.settings.awake), awake = useApp((s) => s.awake), sleeps = awakeOf({ settings: useApp((s) => s.settings), awake });
   // Nothing is set up: the steps begin by themselves, and then stay until the end.
   const bare = now !== null && !now.open && now.tailscale.way === "off" && now.devices.length < 2, guided = adds || bare;
   useEffect(() => { if (bare) setAdds(true); }, [bare]);
@@ -142,6 +143,7 @@ export function PhoneSettings() {
     <ul className="health">
       {way === "raw" ? <Row good={false} name="Tailscale Funnel, as plain TCP" note="Everybody on the internet can reach Hwee, so the password is off" /> : address ? <Row good={now.tailscale.state === "on"} name={address.replace("https://", "")} note={way === "public" ? "Everybody on the internet can open the login page. Only a passkey logs in there" : "Only your own devices with Tailscale can open it"} /> : <Row good={null} name="No address yet" note="Only this computer, or a device with SSH, can open Hwee" />}
       {address && now.tried.ok !== null && <Row good={now.tried.ok} name={now.tried.ok ? "The address answers" : "The address does not answer"} note={`The computer looked ${ago(now.tried.at) === "now" ? "just now" : `${ago(now.tried.at)} ago`}`} />}
+      <Row good={stays && awake?.state === "on" && !awake.partly ? true : stays && sleeps.level ? false : null} name={!stays ? "The computer can go to sleep" : awake?.state === "on" ? "The computer stays awake" : sleeps.title} note={stays ? sleeps.text : "Then no device can open Hwee"}>{(!stays || sleeps.level) && <a className="btn" href="#/settings/awake">{stays ? "Look" : "Keep awake"}</a>}</Row>
     </ul>
     {way === "public" && mode === "tell" && !now.newer && <div className="set"><small>With a public address, a new version should not wait for you. In <a href="#/settings/updates">Updates</a>, with Automatic Hwee updates by itself when the version is 3 days old, no session works, and no open session has to restart. Else it tells you here.</small></div>}
     {address && !now.open && <details className="set"><summary>{way === "public" ? "Make it private" : "Open it without an app on the phone"}</summary><small>{way === "public" ? "Then only devices with the Tailscale app can open Hwee. Run this in a terminal on the computer. It asks first." : "Then everybody on the internet can open the login page, and only a passkey logs in there. A mistake in Hwee is then open to everybody, so keep Hwee up to date. Run this in a terminal on the computer. It asks first."}</small><Command text={way === "public" ? "hwee phone --private" : "hwee phone --public"} /></details>}

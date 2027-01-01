@@ -6,7 +6,7 @@ import { fileName, store } from "./lib.ts";
 import type { Log } from "./log.ts";
 import type { Remark } from "./remarks.tsx";
 import type { Speaking } from "./speak.tsx";
-import type { Agenda, Cleared, News, Gallery, Halted, Health, Item, Label, Meter, Moves, Pending, Platform, Pr, Profile, Results, Session, SessionFiles, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
+import type { Agenda, Awake, Cleared, News, Gallery, Halted, Health, Item, Label, Meter, Moves, Pending, Platform, Pr, Profile, Results, Session, SessionFiles, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
 
 /** A file you added to a message. `data` is a photo inside the message, `path` is a file that was sent before it. */
 export type Attached = { id: number; name: string; busy: boolean; photo: boolean; data?: string; thumb?: string; path?: string };
@@ -58,6 +58,7 @@ export type State = {
   /** By profile. Undefined: not asked yet. */ saved: Partial<Record<Profile, string[]>>;
   installed: boolean;
   /** The hint for somebody new that comes next. "": none. */ steps: "start" | "ask" | ""; /** Of the guide and the hints. */ lang: "vi" | "en";
+  /** If the computer really stays awake now. Null: not known yet. */ awake: Awake | null;
   /** Memory and disk of the server. Null: nothing measures them. */ health: Health | null; /** New versions of Hwee. Null: not known. */ update: UpdateNow | null; /** False on a Linux without python3: there are no numbers, so the page shows nothing about them. */ measures: boolean; /** False on a Mac, and on a Linux without systemd: a session has no memory limit. */ limits: boolean;
 };
 
@@ -72,8 +73,8 @@ const kept = store.get("helplang", "");
 try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
   profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], labels: {}, recall: "", cleared: {}, moves: {}, waiting: {}, carries: false, tells: [], listErrors: [], listLoaded: false,
-  settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", updates: "tell" },
-  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, drives: "", viewer: null, toast: { text: "", shown: false }, agenda: null, begin: null, news: undefined, tab: store.get("hometab", "sessions") === "agenda" ? "agenda" : "sessions", speaking: null, saved: {}, installed: true, steps: nextHint(), lang: kept === "vi" || kept === "en" ? kept : /^vi\b/i.test(navigator.language) ? "vi" : "en", health: null, update: null, measures: true, limits: true,
+  settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", awake: false, updates: "tell" },
+  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, drives: "", viewer: null, toast: { text: "", shown: false }, agenda: null, begin: null, news: undefined, tab: store.get("hometab", "sessions") === "agenda" ? "agenda" : "sessions", speaking: null, saved: {}, installed: true, steps: nextHint(), awake: null, lang: kept === "vi" || kept === "en" ? kept : /^vi\b/i.test(navigator.language) ? "vi" : "en", health: null, update: null, measures: true, limits: true,
 };
 const listeners = new Set<() => void>();
 export const get = () => state;

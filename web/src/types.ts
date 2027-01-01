@@ -42,6 +42,7 @@ export type { Detail, LoginCheck, ShownProfile } from "../../src/profiles.ts";
 export type { Settings, StartWith } from "../../src/settings.ts";
 export type { Agenda, Source } from "../../src/agenda.ts";
 export type { News, NewsItem } from "../../src/news.ts";
+export type { Awake } from "../../src/awake.ts";
 export type { Group as AgendaGroup, Row as AgendaRow } from "../../src/agenda-rules.ts";
 
 /** The first message of a stream: all there is until now. The last six are there only when the session is open in the dashboard. */

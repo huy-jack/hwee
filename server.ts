@@ -49,6 +49,7 @@ import { severalOf, startSeveral, stopSeveral } from "./src/several.ts";
 import { onceFor, targetsOf } from "./src/targets.ts";
 import { addDevice, deviceOf, ENDS_SOON, findDevice, hearing, keepDevicesOf, parseDevice, publicKey, removeDevice, removeDevicesOf, send, tellAdded, tellEnds, tellInvited, waitingNow, watch } from "./src/push.ts";
 import { describe } from "./src/sessions.ts";
+import { awakeNow, beginAwake, keepAwake, stopAwake } from "./src/awake.ts";
 import { change, settings } from "./src/settings.ts";
 import { BUILD, terminalPart } from "./src/part.ts";
 import { readOutput, readResults, readShot } from "./src/results.ts";
@@ -227,7 +228,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, carries: o.carries === true, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, carries: false, problem: e.message }));
     const all = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem), { errors } = all, { sessions, moves } = withMoves(all.sessions);
     const listed = await withPulls(await withAsking(await withBrowsers(sessions)));
-    return json(res, 200, { profile, profiles: shown(), sessions: listed, errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), agenda: agendaOf(profile, listed), news: newsNow(), waiting: waitingNow(), ...can });
+    return json(res, 200, { profile, profiles: shown(), sessions: listed, errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), awake: awakeNow(), health: withWaits(health(), open.waits), update: updateNow(), agenda: agendaOf(profile, listed), news: newsNow(), waiting: waitingNow(), ...can });
   }
   if (url.pathname.startsWith("/api/terminals")) await admitTerminal(req);
   if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: (await openTerminals()).terminals });
@@ -421,6 +422,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       const next = change(body.key, body.value, profile);
       if (!next) throw new HttpError(400, "This value is not allowed.");
       if (body.key === "warnAt") for (const p of profileIds()) setWarned(p, 0); // a new level gets its own warning
+      if (body.key === "awake") await keepAwake(next.awake); // the page then shows at once if it works
       return json(res, 200, { settings: next });
     }
     case "/api/update/check": await look(); return json(res, 200, await shownUpdate());
@@ -763,12 +765,13 @@ setInterval(() => void closeQuiet().catch(() => {}), 60_000);
 await startHealth(); // before the first message can ask for a new session
 void watch();
 watchUpdates();
+beginAwake(settings().awake);
 /** Only when a device comes in that way. */
 const lookEnds = () => void askTailscale(PORT).then((t) => (t.address ? tellEnds(t.ends) : undefined)).catch((e: Error) => console.error(`Tailscale: ${e.message}`));
 lookEnds(); setInterval(lookEnds, 3_600_000);
 setInterval(() => { if (settings().idleHours) closeUnused(settings().idleHours).catch((e: Error) => console.error(`Unused sessions: ${e.message}`)); }, Number(process.env.DASHBOARD_IDLE_POLL_MS ?? 60_000));
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
-  endHelpers();
+  endHelpers(); stopAwake();
   if (host) { host.stop(); shells?.stop(); process.exit(0); }
   // What was asked already still gets its answer. An open page connects again by itself.
   server.close(() => process.exit(0));

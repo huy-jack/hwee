@@ -7,6 +7,7 @@ import type { NewsItem } from "./types.ts";
 /* What is new after an update: one card on the start page, in the row of the other offers. It blocks nothing, and it is there from the start of the page or not at all. */
 /** Where "Show me" goes. `can`: this profile has it. An item whose place is off here does not show. */
 const TARGETS: Record<string, { can: (s: State) => boolean; go: () => void }> = {
+  awake: { can: () => true, go: () => { location.hash = "#/settings/awake"; } },
   todo: { can: (s) => s.agenda?.on === true, go: () => {
     // Where both lists show, the field to add gets the cursor. Behind the switch the list takes the place of the sessions, and no keyboard opens over it.
     const both = matchMedia("(min-width: 1100px)").matches;

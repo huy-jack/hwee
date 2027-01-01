@@ -128,7 +128,7 @@ Install Node.js with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating
   systemd=true
   ```
 
-- WSL stops by itself some time after you close its last window, and Hwee stops with it. Keep one WSL window open.
+- WSL stops by itself some time after you close its last window, and Hwee stops with it. Keep one WSL window open. **Settings, Keep awake** stops Windows from sleeping, but not this.
 </details>
 
 ## Update
@@ -175,6 +175,18 @@ Do you like a page more than a terminal? **Settings, Phone and devices** shows t
 | **With SSH** | For a laptop only | Only who can log in with `ssh` |
 
 You can change it at any time: `hwee phone --public` and `hwee phone --private`.
+
+**Settings, Keep awake** stops the computer from going to sleep by itself, so your phone can open Hwee while you are away. It is one switch, and the line under it says if it really works now.
+
+<details>
+<summary><b>What Keep awake does</b></summary>
+
+- It is off at first. While it is on, a small program of Hwee asks the system not to sleep: `caffeinate` on a Mac, `systemd-inhibit` on Linux, and a request to Windows in WSL (about 70 MB of memory). Your power settings do not change, and the request ends when Hwee ends.
+- It works while the computer is plugged in. On its battery the computer can sleep as before. The screen can still turn off.
+- Closing the lid, or choosing Sleep, still puts the computer to sleep. On Linux with the full right, Suspend can be refused while the switch is on.
+- Linux does not always give Hwee the full right. Then Hwee stops only the sleep timer of Linux itself, and the page says so.
+- Hwee cannot wake a computer that sleeps already.
+</details>
 
 <details>
 <summary><b>What the public address means</b></summary>
@@ -249,7 +261,7 @@ They need no Tailscale and not your password.
 <summary><b>WSL 2, a Mac, and Tailscale by hand</b></summary>
 
 - **WSL 2**: Tailscale in Windows and Tailscale in WSL both work. With the one in Windows, `hwee phone` shows the command that you run in PowerShell.
-- **Mac**: `hwee phone` uses the Tailscale app. Hwee must run while you use the phone, so keep the window of `hwee start` open and the Mac awake.
+- **Mac**: `hwee phone` uses the Tailscale app. Hwee must run while you use the phone, so keep the window of `hwee start` open and turn on **Settings, Keep awake**.
 - **By hand**: `tailscale serve --bg 5197` makes the private address, and `tailscale funnel --bg 5197` the public one. On Linux, put `sudo` before it. Did you set Hwee up with `--host`? Put `http://<address>:5197` in the place of `5197`.
 - Never use `tailscale funnel --tcp` or `--tls-terminated-tcp` for Hwee. It cannot see then who comes from the internet. While such a Funnel is on, Hwee takes no password at all.
 </details>

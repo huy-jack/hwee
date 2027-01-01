@@ -16,6 +16,7 @@ export type News = { version: string; items: NewsItem[]; /** The changes of ever
 /** The newest last, each with a name that no other item had before. Only the last three can show: an older one is in the list of all changes. */
 export const ITEMS: NewsItem[] = [
   { id: "to-do", title: "A to-do list on your start page", text: "What you type, your pull requests and issues on GitHub, and your tickets in Linear and Jira. Hwee sorts them by who has to act.", target: "todo" },
+  { id: "keep-awake", title: "Keep your computer awake", text: "One switch in the settings. Claude goes on working, and your phone can open Hwee while you are away.", target: "awake" },
 ];
 const FILE = "news.json", MAX = 3;
 

@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { attempt, call, loadSaved, saveSetting, showAgenda } from "./api.ts";
+import { KeepAwake } from "./awake.tsx";
 import { useModels } from "./compose.tsx";
 import { GitDiff } from "./files.tsx";
 import { folderDialog } from "./folder.tsx";
@@ -25,7 +26,7 @@ import { Updates } from "./update.tsx";
 
 /* The settings page. A choice counts at once: there is no Save button. The look and the Enter key belong to this device, the rest to the server. */
 export const SECTIONS: Record<string, [name: string, sign: string, note: string, part: () => ReactNode]> = {
-  look: ["Look", "eye", "Theme, fonts and sizes", Look], phone: ["Phone and devices", "phone", "Use Hwee on your phone", PhoneSettings], profiles: ["Profiles", "plug", "Claude logins and their folders", Profiles], start: ["New sessions", "plus", "Folder, model and mode", Start], messages: ["Messages", "reply", "Enter key, speech and Run", Messages],
+  look: ["Look", "eye", "Theme, fonts and sizes", Look], phone: ["Phone and devices", "phone", "Use Hwee on your phone", PhoneSettings], awake: ["Keep awake", "awake", "Stop the computer from sleeping", KeepAwake], profiles: ["Profiles", "plug", "Claude logins and their folders", Profiles], start: ["New sessions", "plus", "Folder, model and mode", Start], messages: ["Messages", "reply", "Enter key, speech and Run", Messages],
   notifications: ["Notifications", "bell", "What you hear, and when", Notices], sessions: ["Sessions", "side", "Restart, idle time and more", Sessions], tickets: ["Connections", "web", "Linear, Jira and Bitbucket", Links], usage: ["Usage", "tokens", "Tokens for each session", Usage], updates: ["Updates", "install", "New versions of Hwee", () => <Updates />], security: ["Security", "default", "Passkeys, password and devices", Security], help: ["Help", "ask", "A short guide, in two languages", Help],
 };
 /** `at` is "" on the list of the sections, which only a phone shows alone. */
