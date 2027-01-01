@@ -9,10 +9,9 @@ import type { NewsItem } from "./types.ts";
 const TARGETS: Record<string, { can: (s: State) => boolean; go: () => void }> = {
   awake: { can: () => true, go: () => { location.hash = "#/settings/awake"; } },
   todo: { can: (s) => s.agenda?.on === true, go: () => {
-    // Where both lists show, the field to add gets the cursor. Behind the switch the list takes the place of the sessions, and no keyboard opens over it.
-    const both = matchMedia("(min-width: 1100px)").matches;
-    if (!both) { store.set("hometab", "agenda"); set({ tab: "agenda" }); }
-    requestAnimationFrame(() => { const list = document.getElementById("agenda"); list?.scrollIntoView({ block: "nearest" }); if (both) list?.querySelector<HTMLInputElement>(".addrow input")?.focus(); });
+    // The Tasks view has the list. On a wide screen the field to add gets the cursor; on a phone no keyboard opens over the list.
+    store.set("homeview", "tasks"); set({ tab: "tasks" });
+    requestAnimationFrame(() => { const list = document.getElementById("list"); list?.scrollTo({ top: 0 }); if (matchMedia("(min-width: 801px)").matches) list?.querySelector<HTMLInputElement>(".addrow input")?.focus(); });
   } },
 };
 const shownIn = (s: State): NewsItem[] => (s.news?.items ?? []).filter((i) => !Object.hasOwn(TARGETS, i.target) || TARGETS[i.target].can(s));

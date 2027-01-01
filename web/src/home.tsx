@@ -8,6 +8,7 @@ import { Icon } from "./icons.tsx";
 import { filesOf } from "./kept.ts";
 import { KEY, shortPath, store } from "./lib.ts";
 import { sendOnce, wentOut } from "./send.ts";
+import { chooseTask, TaskSelectOptions } from "./tasks.tsx";
 import { get, set, useApp, type State } from "./state.ts";
 import type { Session } from "./types.ts";
 import { QuietSelect, useMedia } from "./ui.tsx";
@@ -20,7 +21,7 @@ export function Home() {
   return <div id="compose" className={open ? "open" : undefined}>{home && <NewSession key={home.id} home={home} />}</div>;
 }
 function NewSession({ home: { profile: p, start, known: first } }: { home: NonNullable<State["home"]> }) {
-  const visit = useApp((s) => s.homeVisit), picked = useApp((s) => s.picked), slim = useMedia("(max-width: 800px)"), begin = useApp((s) => s.begin);
+  const visit = useApp((s) => s.homeVisit), picked = useApp((s) => s.picked), slim = useMedia("(max-width: 800px)"), begin = useApp((s) => s.begin), rows = useApp((s) => (s.agenda?.on ? s.agenda.rows : null));
   const [known, setKnown] = useState(first), [cwd, setCwd] = useState(first[0]);
   const [model, setModel] = useState(start.model || "default"), [mode, setMode] = useState(() => start.mode || store.get("mode", "default")), [effort, setEffort] = useState(start.effort);
   const [git, setGit] = useState(false), [apart, setApart] = useState(false); // the folder is the top of a Git project; the session gets its own worktree
@@ -60,6 +61,7 @@ function NewSession({ home: { profile: p, start, known: first } }: { home: NonNu
       <QuietSelect aria-label="Folder" sign="folder" value={cwd} pick={pickFolder} text={apart && slim ? `${cwd} › new worktree` : cwd}>
         {known.map((f) => <option key={f} value={f}>{f}</option>)}<option value="+">Another folder…</option>{git && slim && <option value="wt">{apart ? "Do not use an own worktree" : "Work in an own worktree"}</option>}
       </QuietSelect>
+      {rows && rows.length > 0 && <QuietSelect aria-label="Task" sign="tasks" value={begin?.key ?? ""} pick={chooseTask} text={begin ? `Task: ${begin.title}` : "Task: none"}><TaskSelectOptions rows={rows} /></QuietSelect>}
       <button className="alone" type="button" hidden={!git} aria-pressed={apart} title="Claude works in a new copy of the project, on its own branch. The files in your folder stay as they are." onClick={() => setApart(!apart)}><Icon name="branch" />Own worktree</button>
       <div className="keys">{HINTS.map(([k, what]) => <span key={k}><kbd>{k}</kbd>{what}</span>)}</div>
     </div>} />;

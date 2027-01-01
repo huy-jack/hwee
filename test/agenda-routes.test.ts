@@ -10,7 +10,7 @@ import type { Agenda } from "../src/agenda.ts";
 import { hashPassword } from "../src/login.ts";
 
 /* The to-do list through the real page service: its routes, what it keeps, and the list in the answer that the page reads every 5 seconds. */
-const PASSWORD = "test-only-1", dir = mkdtempSync(join(tmpdir(), "hwee-agenda-")), bin = mkdtempSync(join(tmpdir(), "hwee-agenda-gh-")), calls = join(bin, "calls");
+const PASSWORD = "test-only-1", S = "00000000-0000-4000-8000-000000000001", dir = mkdtempSync(join(tmpdir(), "hwee-agenda-")), bin = mkdtempSync(join(tmpdir(), "hwee-agenda-gh-")), calls = join(bin, "calls");
 const pull = { number: 7, title: "Search page", url: "https://github.com/acme/shop/pull/7", isDraft: false, updatedAt: "2026-12-23T09:00:00Z", reviewDecision: "APPROVED", mergeable: "MERGEABLE", author: { login: "me" }, repository: { nameWithOwner: "acme/shop" }, latestReviews: { nodes: [] }, commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] } };
 writeFileSync(join(bin, "answer.json"), JSON.stringify({ data: { viewer: { login: "me" }, mine: { nodes: [pull] }, asked: { nodes: [] }, issues: { nodes: [] } } }));
 program(join(bin, "gh"), `#!/bin/sh\nprintf x >> "${calls}"\ncat "${join(bin, "answer.json")}"\n`);
@@ -46,9 +46,17 @@ test("the list is in the answer of the sessions, and the routes change it", asyn
   assert.ok(JSON.parse(readFileSync(join(dir, "agenda.json"), "utf8")).of.acme.items.length === 2, "it is kept in the state folder");
 });
 test("a wrong request changes nothing", async () => {
-  for (const [what, body] of [["add", { profile: "nobody", text: "x" }], ["add", { profile: "acme", text: "" }], ["first", { profile: "acme", key: "../etc", on: true }], ["link", { profile: "acme", key: "own:1", session: "../x" }]] as const) { const r = await api(`/api/agenda/${what}`, body); assert.ok(r.status >= 400 && r.status < 500, `${what} ${JSON.stringify(body)}: ${r.status}`); }
+  for (const [what, body] of [["add", { profile: "nobody", text: "x" }], ["add", { profile: "acme", text: "" }], ["first", { profile: "acme", key: "../etc", on: true }], ["link", { profile: "acme", key: "own:1", session: "../x" }], ["attach", { profile: "acme", key: "own:1", session: "x" }], ["attach", { profile: "acme", key: "../etc", session: S }], ["add", { profile: "acme", text: "x", session: 7 }]] as const) { const r = await api(`/api/agenda/${what}`, body); assert.ok(r.status >= 400 && r.status < 500, `${what} ${JSON.stringify(body)}: ${r.status}`); }
   cookie = ""; const r = await api("/api/agenda/add", { profile: "acme", text: "No login" }); assert.equal(r.status, 401, "not without a login"); cookie = (await api("/api/login", { password: PASSWORD })).cookie;
   assert.ok(!(await own()).includes("No login"));
+});
+test("a session by hand: a new row for it, then under another row, then under none", async () => {
+  const made = await api("/api/agenda/add", { profile: "acme", text: "From a session", session: S }); assert.equal(made.status, 200); assert.match(made.data.key, /^own:/, "Add names the new row");
+  const hand = () => JSON.parse(readFileSync(join(dir, "agenda.json"), "utf8")).of.acme.hand;
+  assert.deepEqual(hand(), { [S]: made.data.key });
+  await post("attach", { session: S, key: "ticket:ENG-12" }); assert.deepEqual(hand(), { [S]: "ticket:ENG-12" }, "a row that is not here now is kept");
+  await post("attach", { session: S, key: "" }); assert.deepEqual(hand(), { [S]: "" });
+  await post("remove", { id: made.data.key.slice(4) });
 });
 test("GitHub rows come from the real route, and off means no request to GitHub", async () => {
   await post("look", {}); const rows = (await list()).rows, pr = rows.find((r) => r.kind === "pr");

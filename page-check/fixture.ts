@@ -119,6 +119,8 @@ export class Fixture {
   }
   async start(port = 0) { await new Promise<void>((r) => this.#server.listen(port, "127.0.0.1", r)); return `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}`; }
   stop() { this.drop(); this.cut(); this.#server.close(); this.#server.closeAllConnections(); }
+  /** As the server does: the session leaves every row, and goes under the row of `key`. "": under none. */
+  attach(session: string, key: string, profile: string) { for (const r of this.agenda.rows) { r.sessions = (r.sessions ?? []).filter((x: any) => x.id !== session); if (r.key === key) r.sessions.unshift({ id: session, profile, closed: false }); } }
   send(id: string, ...events: object[]) { for (const s of this.#streams.get(id) ?? []) for (const e of events) s.write(`data: ${JSON.stringify(e)}\n\n`); }
   /** The connection of each open session breaks. */
   drop() { for (const set of this.#streams.values()) for (const s of set) s.destroy(); this.#streams.clear(); }
@@ -243,11 +245,12 @@ export class Fixture {
       case "GET /api/folders": return data.look(profile, q.get("path")!);
       case "GET /api/tickets/links": return { links: this.links[profile] ?? (q.has("fresh") ? data.links : null) };
       case "POST /api/tickets/connect": return { links: (this.links[profile] = (this.links[profile] ?? data.links).map((l) => (l.service !== body.service ? l : body.on ? data.linked[l.service] : { ...l, state: "off", where: [] }))) };
-      case "POST /api/agenda/add": this.agenda.rows.push(data.todoRow(`own:n${this.agenda.rows.length}`, body.text)); return {};
+      case "POST /api/agenda/add": { const key = `own:n${this.agenda.rows.length}`; if (body.session) this.attach(body.session, "", profile); this.agenda.rows.push(data.todoRow(key, body.text, body.session ? { sessions: [{ id: body.session, profile, closed: false }] } : {})); return { key }; }
+      case "POST /api/agenda/attach": this.attach(body.session, body.key, profile); return {};
       case "POST /api/agenda/remove": this.gone = this.agenda.rows.find((r: any) => r.key === `own:${body.id}`); this.agenda.rows = this.agenda.rows.filter((r: any) => r !== this.gone); this.agenda.undo = true; return {};
       case "POST /api/agenda/undo": if (this.gone) this.agenda.rows.push(this.gone); this.gone = null; this.agenda.undo = false; return {};
       case "POST /api/agenda/first": { const row = this.agenda.rows.find((r: any) => r.key === body.key); if (body.on && !row.first) row.was = row.group; row.first = body.on; row.group = body.on ? "move" : row.was ?? row.group; return {}; }
-      case "POST /api/agenda/link": this.agenda.rows.find((r: any) => r.key === body.key).session = { id: body.session, profile, closed: false, more: 0 }; return {};
+      case "POST /api/agenda/link": { const row = this.agenda.rows.find((r: any) => r.key === body.key); row.session = { id: body.session, profile, closed: false, more: 0 }; if (row.sessions) this.attach(body.session, body.key, profile); return {}; }
       case "POST /api/agenda/show": this.agenda.on = body.on; return {};
       case "POST /api/news/seen": { const items = this.news.items.filter((i: any) => !body.ids.includes(i.id)); this.news = items.length ? { ...this.news, items } : undefined; return {}; }
       case "POST /api/agenda/look": this.agenda.sources = this.agenda.sources.map((x: any) => ({ ...x, at: data.NOW })); return {};

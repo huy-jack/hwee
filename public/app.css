@@ -120,13 +120,15 @@ body:not(.detail) #side { background: var(--panel); } body:not(.detail) :is(.bar
 }
 .empty { padding: 24px 8px; color: var(--soft); }
 /* ---------- the to-do list (web/src/agenda.tsx) ---------- */
-/* Both lists are in one box. It is there for the layout only when they stand side by side: from 1100px. Below that, two tabs choose one. */
-#both { display: contents; } #agenda, #hometabs { display: none; }
-body:not(.detail) #hometabs { display: flex; gap: 6px; width: 100%; max-width: var(--home); margin: 0 auto 6px; padding-inline: 16px; }
-#hometabs button { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 6px; min-height: 34px; border: 1px solid var(--line2); border-radius: 8px; background: none; color: var(--soft); font: inherit; font-size: var(--f14); cursor: pointer; } #hometabs [aria-selected="true"] { background: var(--on); color: var(--text); font-weight: 600; } #hometabs small { font-size: var(--f12); font-weight: 600; font-variant-numeric: tabular-nums; } #hometabs .need { color: var(--warn); }
-body:not(.detail) .two.agenda > #list { display: none; } body:not(.detail) .two.agenda > #agenda { display: flex; flex: 1; width: 100%; max-width: var(--home); margin-inline: auto; padding-inline: 16px; }
+/* In the view of sessions both lists are in one box. It is there for the layout only when they stand side by side: from 1100px. Below that, the view of sessions shows the sessions alone. */
+#both { display: contents; } #agenda { display: none; }
+/* Tasks or Sessions: in the bar on a wide screen, under the search on a phone. Beside a session the list is the one of sessions. */
+.homeview { display: none; gap: 2px; padding: 2px; border-radius: 8px; background: var(--sunk); }
+.homeview button { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 0 12px; border: 0; border-radius: 5px; background: none; color: var(--soft); font: inherit; font-size: var(--f13); cursor: pointer; } .homeview button:hover { color: var(--text); }
+.homeview [aria-selected="true"] { background: var(--on); color: var(--text); font-weight: 500; } .homeview small { font-size: var(--f12); font-weight: 600; font-variant-numeric: tabular-nums; } .homeview .need { color: var(--warn); }
+@media (min-width: 801px) { body:not(.detail) .homeview.head { display: inline-flex; flex: none; margin-right: 6px; } .homeview.head button { flex: none; } }
+@media (max-width: 800px) { body:not(.detail) .homeview.below { display: flex; width: calc(100% - 32px); margin: 0 16px 6px; } }
 @media (min-width: 1100px) {
-  body:not(.detail) #hometabs { display: none; }
   body:not(.detail) #both.two { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); grid-template-rows: minmax(0, 1fr); gap: 0 24px; flex: 1; min-height: 0; width: 100%; max-width: var(--home); margin-inline: auto; padding-inline: 16px; }
   /* With the name of the box, so that the tab of a narrower window does not hide a list here. */
   body:not(.detail) #both.two > #list { display: block; width: auto; max-width: none; margin: 0; padding-inline: 0; } body:not(.detail) #both.two > #agenda { display: flex; width: auto; max-width: none; margin: 0; padding-inline: 0; }
@@ -407,7 +409,7 @@ dialog::backdrop { background: var(--shade, rgb(0 0 0 / .4)); /* an older browse
   /* Also where a mouse gets less. */
   .siderow, .sidetools button, .side .work > div > button { min-height: 44px; } .side .where, .siderow, .side .work { font-size: var(--f15); }
   .panelhead .ico, .do .mini, .do .more { width: 44px; height: 44px; } .panelhead { padding-right: 6px; } .btn:is(.btn, .work .btn, .detail .card .btn, .enter .btn, .remark .btn, .remarkbar .btn, .earlier .btn), .choices button:has(> svg), .choices button, .menu button, .prtabs button, .server .line .chips label, .turn { min-height: 44px; }
-  .tact .fine { display: none; } .tact .more, #agenda > header .ico, .addrow .ico { width: 44px; height: 44px; } .tact .more svg { width: 20px; height: 20px; } .tact .mini, #hometabs button, .lowfold { min-height: 44px; } .tact .mini { padding: 0 14px; } .todo .open { padding-block: 10px; } .todo .why { white-space: normal; } .tact { padding-right: 0; }
+  .tact .fine { display: none; } .tact .more, #agenda > header .ico, .addrow .ico { width: 44px; height: 44px; } .tact .more svg { width: 20px; height: 20px; } .tact .mini, .homeview button, .lowfold, #list .in.closed { min-height: 44px; } .tact .mini { padding: 0 14px; } .todo .open { padding-block: 10px; } .todo .why { white-space: normal; } .tact { padding-right: 0; }
   .ico { width: 44px; height: 44px; } .btn, .mini { min-height: 44px; } .row > a { min-height: max(48px, calc(48px * var(--sp))); } .p, time { font-size: var(--f13); } #list h2 { font-size: var(--f13); } #list h2 button { min-height: 44px; } #list h2:has(button) { margin-top: 4px; }
   .bar h1, .picks .quiet, .stats button, #strip button, #strip .onward { min-height: 44px; } .picks .quiet { padding: 0 4px; } .picks .quiet:has([name="mode"]) { flex: none; /* what Claude may do is never cut off */ } .voice:not([data-step="off"]) { margin-left: auto; } .picks:has(+ .voice:not([data-step="off"])) { display: none; } .send { min-width: 40px; height: 40px; } .steps > summary { min-height: 40px; }
 }
@@ -622,6 +624,31 @@ body:is(.reviewing, .sided) #review:not([hidden], [data-still]) { animation: rig
 .made .dochead { padding-right: 20px; } .made .dochead input { flex: 1; min-width: 0; margin: 4px 0; } .made .req h4 b { flex: none; } .made .req h4 small { flex-basis: auto; /* also on a phone: one number fits beside the name */ padding-left: 0; } .made ul { margin: 0; padding: 0; list-style: none; } .made li { display: flex; align-items: center; gap: 8px; }
 .made li > button { flex: 1; display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center; column-gap: 10px; min-width: 0; min-height: 44px; margin-left: -8px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; } .made li > button:hover { background: var(--hover); } .made li > button > svg { color: var(--soft); } .made li b { font-size: var(--f14); font-weight: 500; overflow-wrap: anywhere; } .made li small { grid-column: 2; font-size: var(--f13); color: var(--soft); overflow-wrap: anywhere; } .made li code { padding: 0; background: none; font: var(--c12)/1.5 var(--mono); }
 .getit { margin-top: 14px; } .getit summary { font-weight: 600; cursor: pointer; } .getit .how { margin: 8px 0; } .getit .how li + li { margin-top: 10px; } .getit .how .btn { display: inline-flex; margin: 4px 0; }
+
+/* ---------- the Tasks view (web/src/list.tsx, web/src/tasks.tsx) ---------- */
+/* Each row of the to-do list is a heading, and its sessions are under it, one step in. */
+.taskstop { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; } .taskstop .addrow { flex: 1; min-width: 0; margin: 0; }
+.taskstop .tools { display: flex; flex: none; align-items: center; gap: 2px; min-width: 0; max-width: 50%; } .taskstop .from { min-width: 0; margin-right: 4px; font-size: var(--f12); color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .taskstop .from.error { color: var(--bad); }
+.taskstop .ico { flex: none; width: 30px; height: 30px; } .taskstop .ico svg { width: 16px; height: 16px; }
+#list .task { margin-top: 4px; } #list .task .at { font-weight: 500; }
+#list .in { padding-left: 26px; } #list.tasks .cards { display: block; } #list.tasks .cards > .card + .card { margin-top: 8px; } #list .in .card { margin: 2px 0 8px; }
+#list .in.closed { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding-right: 8px; border: 0; border-radius: 8px; background: none; color: var(--soft); font: inherit; font-size: var(--f13); text-align: left; cursor: pointer; } #list .in.closed:hover { color: var(--text); } #list .in.closed svg { width: 14px; height: 14px; }
+@media (min-width: 801px) {
+  /* On a wide screen a heading is one line: the name on the left, what is true now on the right. */
+  #list .task .open { grid-template-columns: 18px minmax(0, max-content) auto minmax(0, 1fr); grid-template-areas: "sign at ref why"; gap: 0 10px; }
+  #list .task .why { text-align: right; }
+  /* With a mouse the buttons of a task come over the right end of its line, so the line keeps its width. */
+  @media (pointer: fine) { #list .task .tact { position: absolute; top: 50%; right: 0; translate: 0 -50%; padding-left: 12px; border-radius: 8px; background: var(--hover); opacity: 0; } #list .task:is(:hover, :focus-within) .tact { opacity: 1; } #list .task .tact .mini { opacity: 1; } #list .task .open { padding-right: 60px; } }
+  /* A question under a task is one block: what it asks on the left, the answer on the right. */
+  #list.tasks .card { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; padding: 10px 14px; } #list.tasks .card > * { grid-column: 1; }
+  #list.tasks .card > .actions { grid-column: 2; grid-row: 1 / span 3; align-self: center; margin: 0; padding: 0; } #list.tasks .card > :is(code, span) { margin-top: 6px; }
+}
+@media (max-width: 800px) {
+  /* On a phone the name of a task wraps, and a second session starts from its menu. A problem of a source still shows. */
+  #list .task .at { white-space: normal; } #list .task .tact .mini.add { display: none; } .taskstop .from:not(.error) { display: none; } #list .in { padding-left: 18px; }
+}
+/* The choice of a task for a session. */
+.taskfind { width: 100%; margin: 0 0 8px; } .tasklist b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tasklist > button:has(> svg) { grid-template-columns: 16px minmax(0, 1fr); } .tasklist > button small { grid-column: 2; }
 
 /* ---------- a calmer start page ---------- */
 /* One thing that is new is one line. The numbers of the computer hide behind their sign while they are fine. The second buttons are quiet until the mouse is on them. */

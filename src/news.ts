@@ -17,6 +17,7 @@ export type News = { version: string; items: NewsItem[]; /** The changes of ever
 export const ITEMS: NewsItem[] = [
   { id: "to-do", title: "A to-do list on your start page", text: "What you type, your pull requests and issues on GitHub, and your tickets in Linear and Jira. Hwee sorts them by who has to act.", target: "todo" },
   { id: "keep-awake", title: "Keep your computer awake", text: "One switch in the settings. Claude goes on working, and your phone can open Hwee while you are away.", target: "awake" },
+  { id: "tasks", title: "Your tasks, with their sessions", text: "The start page shows each task with the sessions that work on it. Put a session under a task from its menu. The switch at the top goes back to the list of sessions.", target: "todo" },
 ];
 const FILE = "news.json", MAX = 3;
 

@@ -89,7 +89,13 @@ async function changeAgenda(path: string, body: object, now?: (rows: AgendaRow[]
   changing++;
   try { await call(`/api/agenda/${path}`, { profile, ...body }); return true; } catch (e) { if (now && get().profile === profile) set({ agenda: was }); toast(message(e)); return false; } finally { changing--; void refreshList(); }
 }
-export const addRow = (text: string) => changeAgenda("add", { text });
+/** With `session`: a new row for that session, and the session goes under it. */
+export const addRow = (text: string, session?: string) => changeAgenda("add", session ? { text, session } : { text });
+/** You put the session under this row. "": under no row. The page shows it there at once. */
+export const attachSession = (session: string, key: string) => changeAgenda("attach", { session, key }, (rows) => rows.map((r) => {
+  const others = (r.sessions ?? []).filter((x) => x.id !== session), s = get().sessions.find((x) => x.id === session);
+  return { ...r, sessions: r.key === key && s ? [{ id: s.id, profile: s.profile, closed: s.status === "stopped" }, ...others] : others };
+}));
 /** Only your own rows. The notice has Undo for 5 seconds. */
 export async function removeRow(row: AgendaRow) { if (await changeAgenda("remove", { id: row.key.slice(4) }, (rows) => rows.filter((r) => r.key !== row.key))) toast("Removed from the list.", { label: "Undo", fn: () => void changeAgenda("undo", {}) }); }
 export const putFirst = (row: AgendaRow, on: boolean) => changeAgenda("first", { key: row.key, on }, (rows) => rows.map((r) => (r.key === row.key ? { ...r, first: on } : r)));

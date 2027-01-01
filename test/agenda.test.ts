@@ -15,9 +15,9 @@ process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
 const { endHelpers, startWith } = await import("../src/connect.ts");
 startWith(async () => ({ over: new Promise(() => {}), close: () => {}, servers: async () => [{ name: "claude.ai Mail", host: "mail.example.com", status: "connected" as const, account: true, tools: null }], call: async () => { throw new Error("nothing to ask"); } }));
 after(() => endHelpers());
-const { addOwn, agendaOf, carryAgenda, forgetAgenda, isKey, isOn, linkRow, lookAgenda, moveAgenda, removeOwn, setFirst, showAgenda, undoOwn } = await import("../src/agenda.ts"), { toYours } = await import("../src/work.ts");
+const { addOwn, agendaOf, attach, carryAgenda, forgetAgenda, isKey, isOn, linkRow, lookAgenda, moveAgenda, removeOwn, setFirst, showAgenda, undoOwn } = await import("../src/agenda.ts"), { toYours } = await import("../src/work.ts");
 
-const NOW = Date.parse("2026-12-23T10:00:00Z"), DAY = 86_400_000, S1 = "00000000-0000-4000-8000-000000000001", S2 = "00000000-0000-4000-8000-000000000002";
+const NOW = Date.parse("2026-12-23T10:00:00Z"), DAY = 86_400_000, S1 = "00000000-0000-4000-8000-000000000001", S2 = "00000000-0000-4000-8000-000000000002", S3 = "00000000-0000-4000-8000-000000000003";
 const link = (number: number, repo = "acme/shop") => ({ on: "github" as const, repo, number });
 const pr = (number: number, more: Partial<PrFact> = {}): PrFact => ({ link: link(number), title: `Pull ${number}`, url: `https://github.com/acme/shop/pull/${number}`, author: "me", mine: true, asked: false, state: "open", review: "none", conflict: false, checks: "good", at: NOW - number, ...more });
 const session = (id: string, more: Partial<SessionFact> = {}): SessionFact => ({ id, profile: "acme", title: "A session", cwd: "/home/me/dev/shop", status: "idle", asks: false, question: "", pulls: [], ticket: "", at: NOW, ...more });
@@ -104,6 +104,35 @@ test("the order: the group, then what you put first, then the priority, then wha
   ]);
   assert.deepEqual(rows.filter((r) => r.first).map((r) => [r.step, r.group]), [["new", "move"], ["new", "move"]], "a row you put first is your move, and keeps its reason");
 });
+test("each session is under one row: yours by hand, then Start, then what it names", () => {
+  const own = [{ id: "a", text: "Fix the total", at: NOW }, { id: "b", text: "Call the bank", at: NOW }];
+  const under = (more: Partial<Facts>) => Object.fromEntries(rowsOf(facts({ own, ...more })).map((r) => [r.key, (r.sessions ?? []).map((s) => s.id)]));
+  // The ticket row shows the pull request of its session. A second session that names only that pull request is under the ticket too, and the pull request has no row.
+  const work = { tickets: [ticket("ENG-1", { group: "doing" })], prs: [pr(7)], sessions: [session(S1, { ticket: "ENG-1", pulls: [link(7)] }), session(S2, { pulls: [link(7)], at: NOW - 5 })] };
+  assert.deepEqual(under(work), { "own:a": [], "own:b": [], "ticket:ENG-1": [S1, S2] });
+  assert.deepEqual(under({ ...work, links: { "own:a": S2 } }), { "own:a": [S2], "own:b": [], "ticket:ENG-1": [S1] }, "Start counts before what a session names");
+  assert.deepEqual(under({ ...work, links: { "own:a": S2 }, hand: { [S2]: "own:b" } }), { "own:a": [], "own:b": [S2], "ticket:ENG-1": [S1] }, "your hand counts before Start");
+  assert.equal(rowsOf(facts({ own, ...work, links: { "own:a": S2 }, hand: { [S2]: "own:b" } })).find((r) => r.key === "own:a")!.session, undefined, "the row that Start made it for does not lead to it any more");
+  assert.deepEqual(under({ ...work, hand: { [S1]: "" } }), { "own:a": [], "own:b": [], "ticket:ENG-1": [], "pr:github:acme/shop#7": [S2] }, "under no row, by your choice: then nothing ties the pull request to the ticket");
+  assert.deepEqual(under({ ...work, hand: { [S1]: "own:gone", [S2]: "ticket:ENG-9" } }), { "own:a": [], "own:b": [], "ticket:ENG-1": [S1, S2] }, "a place whose row is not here now is passed over");
+  assert.deepEqual(under({ prs: [pr(7)], sessions: [session(S1, { pulls: [link(7)] })], hand: { [S1]: "pr:github:acme/shop#7" } })["pr:github:acme/shop#7"], [S1]);
+  assert.deepEqual(under({ ...work, hand: { [S3]: "pr:github:acme/shop#7" }, sessions: [...work.sessions, session(S3)] })["ticket:ENG-1"], [S1, S3, S2], "put under a pull request that a ticket shows, it is under that ticket");
+});
+test("the session that asks says what the row is, and the open ones come first", () => {
+  const row = one({ own: [{ id: "a", text: "Fix the total", at: NOW }], links: { "own:a": S1 }, sessions: [session(S1, { status: "stopped" }), session(S2, { at: NOW - 9 }), session(S3, { asks: true, question: "Which total?", at: NOW - 5 })], hand: { [S2]: "own:a", [S3]: "own:a" } });
+  assert.deepEqual([row.step, row.why], ["asks", "Which total?"], "not the one that Start made, which is closed");
+  assert.deepEqual(row.sessions, [{ id: S3, profile: "acme", closed: false }, { id: S2, profile: "acme", closed: false }, { id: S1, profile: "acme", closed: true }]);
+  assert.deepEqual(row.session, { id: S3, profile: "acme", closed: false, more: 2 }, "a page from before 1.41 opens the one that asks");
+});
+test("a row whose work ended stays while a session of it is open", () => {
+  const done = ticket("ENG-1", { group: "done", status: "" });
+  assert.deepEqual(said({ tickets: [done], sessions: [session(S1, { ticket: "ENG-1" })] }), ["move", "ended", "ENG-1 left your list", "A session of it is still open"]);
+  assert.deepEqual(said({ tickets: [{ ...done, status: "Done" }], sessions: [session(S1, { ticket: "ENG-1", asks: true })] }).slice(1, 3), ["asks", "Claude asks you"], "a question still comes first");
+  assert.deepEqual(rowsOf(facts({ tickets: [done], sessions: [session(S1, { ticket: "ENG-1", status: "stopped" })] })), [], "with its sessions closed it leaves");
+  const merged = { prs: [pr(7, { state: "merged" })], sessions: [session(S1, { pulls: [link(7)] })] };
+  assert.deepEqual(rowsOf(facts(merged)), [], "a merged pull request has no row for what its session names");
+  assert.deepEqual(said({ ...merged, hand: { [S1]: "pr:github:acme/shop#7" } }), ["move", "ended", "Merged", "#7 is merged, and a session of it is still open"], "one you put there yourself stays");
+});
 
 /* ---------- what is kept ---------- */
 const listed = (id: string, more: Partial<Listed> = {}): Listed => ({ id, profile: "acme", title: "A session", cwd: "/home/me/dev/shop", control: "full", status: "idle", updatedAt: NOW, answeredAt: NOW, line: "", prs: [], ...more });
@@ -123,7 +152,7 @@ test("your own rows: add, remove, undo, first", () => {
   undoOwn("acme"); assert.equal(keys().length, 2, "a second Undo brings nothing twice"); assert.equal(agendaOf("acme", [], NOW).undo, false);
   removeOwn("acme", "toString"); removeOwn("acme", "__proto__"); assert.equal(keys().length, 2);
   setFirst("acme", b, false); assert.equal(agendaOf("acme", [], NOW).rows.some((r) => r.first), false);
-  for (let i = 0; i < 98; i++) assert.ok(addOwn("acme", `Row ${i}`)); assert.equal(addOwn("acme", "One too many"), false, "100 rows"); assert.equal(keys().length, 100);
+  for (let i = 0; i < 98; i++) assert.ok(addOwn("acme", `Row ${i}`)); assert.equal(addOwn("acme", "One too many"), "", "100 rows"); assert.equal(keys().length, 100);
   assert.equal(agendaOf("acme", [], NOW).rows.find((r) => r.key === a)!.say.length <= 2_000, true); assert.ok(addOwn("private", "x".repeat(5_000))); assert.equal(agendaOf("private", [], NOW).rows.at(-1)!.say.length <= 2_000, true);
 });
 test("a key from the page is checked", () => {
@@ -137,6 +166,18 @@ test("the session of a row follows /clear and another profile, and a removed pro
   carryAgenda({ id: S2 }, { id: S1 }); assert.equal(agendaOf("private", [], NOW).rows[0].session?.id, S1);
   assert.equal(agendaOf("private", [listed(S1, { profile: "private", status: "busy" })], NOW).rows[0].step, "works");
   forgetAgenda("private"); assert.deepEqual(shown("private"), { on: true, rows: [], undo: false });
+});
+test("by hand: attach, a second Start, a new row for a session, /clear", () => {
+  forgetAgenda("private"); const p = "private", row = (k: string, sessions: Listed[]) => agendaOf(p, sessions, NOW).rows.find((r) => r.key === k)!;
+  const a = addOwn(p, "Write the report")!, b = addOwn(p, "Send the report")!, open = [S1, S2, S3].map((id) => listed(id, { profile: p }));
+  linkRow(p, a, S1); linkRow(p, a, S2);
+  assert.deepEqual(row(a, open).sessions?.map((s) => s.id), [S1, S2], "the session that Start made before stays under the row");
+  attach(p, S1, b); assert.deepEqual([row(a, open).sessions?.map((s) => s.id), row(b, open).sessions?.map((s) => s.id)], [[S2], [S1]]);
+  attach(p, S2, ""); assert.deepEqual([row(a, open).sessions, row(a, open).session], [undefined, undefined], "under no row, and Start offers a new session again");
+  assert.equal(addOwn(p, "A new task", S3), addOwn(p, "A new task"), "the same text is the same row");
+  assert.deepEqual(row(addOwn(p, "A new task")!, open).sessions?.map((s) => s.id), [S3]);
+  moveAgenda(S1, S2); assert.deepEqual(row(b, open).sessions?.map((s) => s.id), [S2], "after /clear the new id is where you put the old one");
+  forgetAgenda(p);
 });
 test("off: no rows and no question to GitHub, and your own rows are kept", async () => {
   forgetAgenda("private"); addOwn("private", "Keep me"); showAgenda("private", false);

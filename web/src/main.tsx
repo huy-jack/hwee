@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { Agenda, HomeTabs, movesIn } from "./agenda.tsx";
+import { Agenda, movesIn } from "./agenda.tsx";
 import { refreshList, switchProfile } from "./api.ts";
 import { Home } from "./home.tsx";
 import { Icon } from "./icons.tsx";
@@ -17,6 +17,7 @@ import { RecallCard } from "./recall.tsx";
 import { go, openNew, route, start } from "./route.ts";
 import { Meter, MeterButton } from "./server.tsx";
 import { NewsCard } from "./news.tsx";
+import { ViewSwitch } from "./tasks.tsx";
 import { UpdateRow } from "./update.tsx";
 import { SessionView } from "./session.tsx";
 import { SettingsPage } from "./settings.tsx";
@@ -53,12 +54,13 @@ function Toast() {
 
 /* ---------- the list and its header ---------- */
 function Side() {
-  // Both lists are in one box, so that they can stand side by side. Without the to-do list the box is not there for the layout.
+  // In the view of sessions, both lists are in one box, so that they can stand side by side. Without it, the box is not there for the layout.
   const agenda = useApp((s) => s.agenda), tab = useApp((s) => s.tab), moves = agenda?.on ? movesIn(agenda.rows) : 0;
   return <aside id="side" aria-label="Sessions">
     <header className="bar">
       <ProfilePick />
       <a id="home" className="ico" href="#/" aria-label={moves ? `All sessions. ${moves} on your to-do list are your move` : "All sessions"} title={moves ? `All sessions. To do: ${moves} are your move` : "All sessions"}><Icon name="home" />{moves > 0 && <small>{moves}</small>}</a>
+      <ViewSwitch where="head" />
       <MeterButton />
       <FindButton />
       <InstallButton />
@@ -74,8 +76,8 @@ function Side() {
     <PhoneOffer />
     <Meter />
     <SearchBox />
-    <HomeTabs />
-    <div id="both" className={agenda?.on ? `two ${tab}` : undefined}><List /><Agenda /></div>
+    <ViewSwitch where="below" />
+    <div id="both" className={agenda?.on && tab === "sessions" ? "two" : undefined}><List /><Agenda /></div>
     <Home />
     <Splitter label="Session list width" controls="side" range={() => [270, Math.max(270, innerWidth * .35)]} now={() => $("#side")!.offsetWidth} set={(px) => setSize("list", px)} reset={() => setSize("list", null)} hide={() => showList(false)} />
   </aside>;

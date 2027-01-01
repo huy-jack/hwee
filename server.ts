@@ -26,7 +26,7 @@ import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, h
 import { closeTerminal, closeUnused, forward, joinTerminal, leaves, newTerminal, openSessions, openTerminals, refuseLine, relay, renewTerminals, wholeBody } from "./src/link.ts";
 import { askInvite, cancelInvite, newInvite, shownInvite, useInvite } from "./src/invites.ts";
 import { isKey, once } from "./src/once.ts";
-import { addOwn, agendaOf, forgetAgenda, isKey as isRowKey, linkRow, lookAgenda, removeOwn, setFirst, showAgenda, undoOwn } from "./src/agenda.ts";
+import { addOwn, agendaOf, attach, forgetAgenda, isKey as isRowKey, isSessionId, linkRow, lookAgenda, removeOwn, setFirst, showAgenda, undoOwn } from "./src/agenda.ts";
 import { withAsking } from "./src/asking.ts";
 import { listAll, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
@@ -531,9 +531,18 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       addDevice({ ...device, login: me.id });
       return json(res, 200, {});
     }
-    // The to-do list. Each answer is empty: the page shows the change at once, and the next list of sessions has the rows.
+    // The to-do list. Each answer is empty, but Add names its row: the page shows the change at once, and the next list of sessions has the rows.
     case "/api/agenda/add": {
-      if (!addOwn(parseProfile(body.profile), parseText(body.text))) throw new HttpError(409, "The list has 100 rows of your own. Remove one first.");
+      // With a session: the new row is for it, and the session goes under it.
+      if (body.session !== undefined && !isSessionId(body.session)) throw new HttpError(400, "This session is not known.");
+      const key = addOwn(parseProfile(body.profile), parseText(body.text), body.session ?? "");
+      if (key === "") throw new HttpError(409, "The list has 100 rows of your own. Remove one first.");
+      return json(res, 200, key ? { key } : {});
+    }
+    case "/api/agenda/attach": {
+      if (!isSessionId(body.session)) throw new HttpError(400, "This session is not known.");
+      if (body.key !== "" && !isRowKey(body.key)) throw new HttpError(400, "This row is not known.");
+      attach(parseProfile(body.profile), body.session, body.key);
       return json(res, 200, {});
     }
     case "/api/agenda/remove": removeOwn(parseProfile(body.profile), String(body.id)); return json(res, 200, {});
@@ -542,7 +551,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       const p = parseProfile(body.profile);
       if (!isRowKey(body.key)) throw new HttpError(400, "This row is not known.");
       if (url.pathname.endsWith("/first")) setFirst(p, body.key, body.on === true);
-      else if (typeof body.session === "string" && /^[0-9a-f-]{36}$/.test(body.session)) linkRow(p, body.key, body.session);
+      else if (isSessionId(body.session)) linkRow(p, body.key, body.session);
       else throw new HttpError(400, "This session is not known.");
       return json(res, 200, {});
     }
