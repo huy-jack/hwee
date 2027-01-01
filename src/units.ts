@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { dirname } from "./path.ts";
 
 /** The systemd files of an installed copy. `app` is a link to the version that runs, so an update changes the link and not these files. */
 export type Install = { app: string; node: string; path: string; dir: string; host: string; port: number };

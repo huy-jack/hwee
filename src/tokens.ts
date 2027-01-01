@@ -1,5 +1,5 @@
 import { open, readdir, stat } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join } from "./path.ts";
 import { allMoves } from "./moved.ts";
 import { dirOf, type Profile } from "./profile.ts";
 import { describe } from "./sessions.ts";
@@ -100,7 +100,7 @@ export async function tokenUse(profile: Profile, from: number, root = join(dirOf
   /** A session that came from another profile has the answers from before in its file: that account paid for them. */
   const came = new Map(allMoves().filter((m) => m.kind === "whole" && m.to.profile === profile).map((m) => [m.to.id, m.at]));
   for (const [path, k] of Object.entries(files).sort(([a, x], [b, y]) => x.born - y.born || a.length - b.length)) {
-    const [dir, name] = path.slice(root.length + 1).split(sep), id = dir.includes(NOTES) ? "" : name.replace(/\.jsonl$/, ""), helper = !path.endsWith(`${sep}${dir}${sep}${name}`);
+    const [dir, name] = path.slice(root.length + 1).split("/"), id = dir.includes(NOTES) ? "" : name.replace(/\.jsonl$/, ""), helper = !path.endsWith(`/${dir}/${name}`);
     for (const [answer, last, fresh, output, cached] of k.answers) {
       if (last <= (came.get(id) ?? 0) || seen.has(answer)) continue;
       seen.add(answer);

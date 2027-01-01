@@ -24,8 +24,10 @@ export const viewer = () => $<HTMLDialogElement>("#viewer")!;
 /** A window is open, so keys, files and focus are not for the page below it. */
 export const isCovered = () => dialog().open || viewer().open;
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-export const shortPath = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, "~").replace("/.claude/worktrees/", " › ");
-export const fileName = (p: string) => p.split("/").pop()!;
+/** Claude can write a path of Windows with "\\". */
+const slashes = (p: string) => (/^[A-Za-z]:\\/.test(p) ? p.replaceAll("\\", "/") : p);
+export const shortPath = (p: string) => slashes(p).replace(/^(?:\/home|(?:[A-Za-z]:)?\/Users)\/[^/]+/, "~").replace("/.claude/worktrees/", " › ");
+export const fileName = (p: string) => slashes(p).split("/").pop()!;
 export const ago = (t: number) => {
   const m = Math.round((Date.now() - t) / 60000);
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;

@@ -1,12 +1,12 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, tmpdir, WINDOWS } from "../src/path.ts";
 import { after, test } from "node:test";
+import { mkdtempSync, setHome } from "../scripts/temp.ts";
 
 // A home folder of its own. It must be set before the first import that reads it.
-const home = (process.env.HOME = mkdtempSync(join(tmpdir(), "folders-")));
+const home = setHome(mkdtempSync(join(tmpdir(), "folders-")));
 const { lookFolder } = await import("../src/folders.ts");
 for (const d of ["dev/acme/web", "dev/shop/.git", "dev/Shop-old", "dev/my-shop", "dev/page 2", "dev/page 10", ".config/x", "empty"]) mkdirSync(join(home, d), { recursive: true });
 writeFileSync(join(home, "dev/shopping.txt"), ""); writeFileSync(join(home, "dev/shop/.git/HEAD"), "");
@@ -42,7 +42,7 @@ test("finds a name with accents in both forms, and a big letter for a small one"
   const stored = "Tài liệu".normalize("NFD"); mkdirSync(join(home, "accents", stored), { recursive: true });
   for (const part of ["tà", "TÀI", "Tài liệu", stored]) assert.deepEqual(await names(`~/accents/${part.normalize("NFC")}`), [stored], part);
 });
-test("a folder that cannot be read is refused", { skip: process.getuid?.() === 0 }, async () => {
+test("a folder that cannot be read is refused", { skip: WINDOWS || process.getuid?.() === 0 }, async () => {
   mkdirSync(join(home, "accents/closed"), { recursive: true }); chmodSync(join(home, "accents/closed"), 0);
   for (const text of ["~/accents/closed", "~/accents/closed/"]) { const r = await lookFolder("private", text); assert.equal(r.state, "no"); assert.match(r.say, /may not read/); }
   chmodSync(join(home, "accents/closed"), 0o700);

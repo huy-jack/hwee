@@ -1,7 +1,7 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "../src/path.ts";
 import { test } from "node:test";
 import { home, madeUpApi, readBy, until } from "../scripts/made-up-api.ts";
 

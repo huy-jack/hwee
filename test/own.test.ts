@@ -1,11 +1,12 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { existsSync, lutimesSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lutimesSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { hostname } from "node:os";
+import { join, tmpdir, WINDOWS } from "../src/path.ts";
 import { test } from "node:test";
+import { mkdtempSync, DISK } from "../scripts/temp.ts";
 import { chromium } from "playwright-core";
 import { Hold, SHUT } from "../src/hold.ts";
 import { readBody } from "../src/http.ts";
@@ -27,10 +28,10 @@ test("only the Playwright servers that share a profile get their own", () => {
     s("plugin:playwright:playwright", npx(["@playwright/mcp@latest"], { TOKEN: "x" })), s("two", npx(["-y", "@playwright/mcp", "--browser", "firefox"]), "pending"),
     s("qa", npx(["@playwright/mcp@latest", "--isolated"])), s("mac", npx(["@playwright/mcp@latest", "--cdp-endpoint", "http://localhost:9222"])), s("mine", npx(["@playwright/mcp@latest", "--user-data-dir=/x"])),
     s("env", npx(["@playwright/mcp@latest"], { PLAYWRIGHT_MCP_ISOLATED: "1" })), s("off", npx(["@playwright/mcp@latest"]), "disabled"), s("other", npx(["@playwright/mcp-tools"])), s("web", { type: "http", url: "https://a.b" }), s("none", undefined),
-  ], "/p/dashboard-1");
+  ], `${DISK}/p/dashboard-1`);
   assert.deepEqual(own, {
-    "plugin:playwright:playwright": { type: "stdio", command: "npx", args: ["@playwright/mcp@latest", "--user-data-dir", "/p/dashboard-1/plugin_playwright_playwright"], env: { TOKEN: "x" } },
-    two: { type: "stdio", command: "npx", args: ["-y", "@playwright/mcp", "--browser", "firefox", "--user-data-dir", "/p/dashboard-1/two"] },
+    "plugin:playwright:playwright": { type: "stdio", command: "npx", args: ["@playwright/mcp@latest", "--user-data-dir", `${DISK}/p/dashboard-1/plugin_playwright_playwright`], env: { TOKEN: "x" } },
+    two: { type: "stdio", command: "npx", args: ["-y", "@playwright/mcp", "--browser", "firefox", "--user-data-dir", `${DISK}/p/dashboard-1/two`] },
   });
 });
 
@@ -41,16 +42,18 @@ test("a session keeps its browser, and old notes go", () => {
   assert.equal(knownBrowser("a")!.name, name); assert.equal(knownBrowser("a")!.open, true); assert.equal(knownBrowser("old"), undefined);
 });
 
+const DEAD = "4194303";
 /** A profile whose newest file is `days` old. */
 function profile(root: string, name: string, days: number, { lock = "", deep = days } = {}) {
   const dir = OWN_NAME.test(name) ? join(root, name, "plugin_playwright_playwright") : join(root, name), at = (d: number) => new Date(Date.now() - d * 86_400_000);
   mkdirSync(join(dir, "Default", "Network"), { recursive: true }); writeFileSync(join(dir, "Default", "Network", "Cookies"), "x");
-  if (lock) { symlinkSync(`${hostname()}-${lock}`, join(dir, "SingletonLock")); lutimesSync(join(dir, "SingletonLock"), at(days), at(days)); }
+  if (WINDOWS) { if (lock && lock !== DEAD) writeFileSync(join(dir, "lockfile"), ""); } // Windows deletes it when Chrome ends
+  else if (lock) { symlinkSync(`${hostname()}-${lock}`, join(dir, "SingletonLock")); lutimesSync(join(dir, "SingletonLock"), at(days), at(days)); }
   utimesSync(join(dir, "Default", "Network", "Cookies"), at(deep), at(deep));
   for (const p of [join(dir, "Default", "Network"), join(dir, "Default"), dir, join(root, name)]) utimesSync(p, at(days), at(days));
 }
 test("only profiles that nobody used for 30 days are deleted, and nothing else", async () => {
-  const root = mkdtempSync(join(tmpdir(), "profiles-")), outside = mkdtempSync(join(tmpdir(), "outside-")), DEAD = "4194303";
+  const root = mkdtempSync(join(tmpdir(), "profiles-")), outside = mkdtempSync(join(tmpdir(), "outside-"));
   const [old, open, young, locked] = [1, 2, 3, 4].map((n) => `dashboard-${String(n).repeat(18)}`);
   profile(root, old, 31, { lock: DEAD }); profile(root, open, 90); profile(root, young, 29); profile(root, locked, 90, { lock: String(process.pid) });
   profile(root, "mcp-chrome-aaaaaaa", 31); profile(root, "mcp-chrome-bbbbbbb", 90, { deep: 2 }); profile(root, "mcp-chrome-for-testing-ccccccc", 31); profile(root, "mcp-chrome-ddddddd", 90, { lock: "nonsense" });

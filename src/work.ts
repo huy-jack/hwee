@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
-import { constants, createReadStream, existsSync, type Stats } from "node:fs";
+import { createReadStream, existsSync, type Stats } from "node:fs";
 import { createHash } from "node:crypto";
-import { lstat, open, readFile, readlink, realpath, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { lstat, readFile, readlink, stat } from "node:fs/promises";
+import { dirname, isAbsolute, isNetwork, join, realpath, slash, WINDOWS } from "./path.ts";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import type { IssueFact, PrFact } from "./agenda-rules.ts";
 import { Keep } from "./keep.ts";
 import { viewedIn } from "./marks.ts";
+import { openFile } from "./open.ts";
 import { addressOf, nameOf, prLink, type PrLink } from "./prlinks.ts";
 import { gitTop, HOME } from "./profile.ts";
 import { isSecret } from "./secrets.ts";
@@ -24,9 +25,9 @@ export function foldersIn(command: string): string[] {
   const names = new Map([["HOME", HOME]]), out: string[] = [];
   const full = (x: string) => x.replace(/^"|"$/g, "").replace(/^~(?=\/|$)/, HOME).replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => names.get(a ?? b) ?? all);
   for (const m of command.matchAll(/(?:^|[;&|({\n])\s*(?:cd\s+|(?:export\s+)?([A-Za-z_]\w*)=)("[^"\n]*"|[^\s;&|)"'`]+)/g)) {
-    const value = full(m[2]);
+    const value = full(m[2]), to = slash(value);
     if (m[1]) { if (/[$`]/.test(value)) names.delete(m[1]); else names.set(m[1], value); }
-    else if (value.startsWith("/") && !/[$`]/.test(value)) out.push(value);
+    else if (isAbsolute(to) && !isNetwork(to) && !/[$`]/.test(to)) out.push(to);
   }
   return out;
 }
@@ -42,9 +43,9 @@ export async function trace(path: string): Promise<Trace> {
   const edited = new Set<string>(), visited = new Set<string>(), prs = new Map<string, PrLink>(), commits: CommitCall[] = [], asked = new Map<string, CommitCall>();
   const add = <T>(set: Set<T>, x: T) => { set.delete(x); set.add(x); }; // the latest goes last
   for await (const l of createInterface({ input: createReadStream(path, "utf8"), crlfDelay: Infinity })) {
-    const cwd = l.match(/"cwd":"([^"\\]+)"/)?.[1];
-    if (cwd) add(visited, cwd);
-    if (!/"type":"pr-link"|"name":"(?:Edit|MultiEdit|Write|NotebookEdit|Bash)"/.test(l) && !(asked.size && l.includes('"tool_result"'))) continue;
+    const cwd = l.match(/"cwd":"((?:[^"\\]|\\.)+)"/)?.[1];
+    if (cwd) try { add(visited, slash(JSON.parse(`"${cwd}"`))); } catch { /* half-written */ }
+    if (!/"type":"pr-link"|"name":"(?:Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)"/.test(l) && !(asked.size && l.includes('"tool_result"'))) continue;
     let line: any;
     try { line = JSON.parse(l); } catch { continue; } // half-written last line
     const at = Date.parse(line.timestamp) / 1000; // some lines are copies of earlier ones, and those have no time
@@ -55,11 +56,11 @@ export async function trace(path: string): Promise<Trace> {
       if (call) { asked.delete(b.tool_use_id); commits.push({ ...call, to: at, said: `${call.said}\n${JSON.stringify(b.content ?? "").slice(0, 50_000)}` }); }
       if (b?.type !== "tool_use") continue;
       const file = b.input?.file_path ?? b.input?.notebook_path;
-      if (b.name === "Bash") {
+      if (b.name === "Bash" || b.name === "PowerShell") {
         const command = String(b.input?.command ?? "");
         for (const dir of foldersIn(command)) add(visited, dir);
         if (at && /\bgit\b[^\n;&|]*\bcommit\b/.test(command)) asked.set(b.id, { from: at, to: 0, said: command });
-      } else if (typeof file === "string" && file.startsWith("/")) add(edited, dirname(file));
+      } else if (typeof file === "string" && isAbsolute(file) && !isNetwork(file)) add(edited, dirname(file));
     }
   }
   const value = { edited: [...edited].reverse(), visited: [...visited].reverse(), prs: [...prs.values()].reverse(), commits };
@@ -124,8 +125,8 @@ async function lookAt(cwd: string, path: string): Promise<Stats | null> {
 /** The content as Git keeps it: of a link its address. Null when it cannot be read, or is not what `lookAt` saw any more. */
 async function contentOf(cwd: string, path: string, info: Stats): Promise<Buffer | null> {
   const full = join(cwd, path);
-  if (info.isSymbolicLink()) return readlink(full, { encoding: "buffer" }).catch(() => null);
-  const handle = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
+  if (info.isSymbolicLink()) return WINDOWS ? readlink(full).then((to) => Buffer.from(to.replaceAll("\\", "/")), () => null) : readlink(full, { encoding: "buffer" }).catch(() => null);
+  const handle = await openFile(full).catch(() => null);
   try {
     // A folder above it can be a link since the look, also only for the moment of the opening. Then the name leads to another file than the handle.
     const mine = await handle?.stat({ bigint: true });

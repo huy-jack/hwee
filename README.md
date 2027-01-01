@@ -12,7 +12,7 @@
 See what each one does, answer its questions, read its changes and start new ones.<br>On your computer, and on your phone.
 
 [![Release](https://img.shields.io/github/v/release/huy-jack/hwee?label=release&color=1f6b4a)](https://github.com/huy-jack/hwee/releases/latest)
-![Works on macOS, Linux and WSL 2](https://img.shields.io/badge/macOS%20·%20Linux%20·%20WSL%202-1f6b4a)
+![Works on macOS, Linux and Windows](https://img.shields.io/badge/macOS%20·%20Linux%20·%20Windows-1f6b4a)
 ![Node.js 24 or newer](https://img.shields.io/badge/Node.js-24%2B-1f6b4a)
 
 [Install](#install) · [What it does](#what-it-does) · [On your phone](#on-your-phone-or-another-computer) · [Help](#help)
@@ -96,6 +96,7 @@ hwee init
 | Your computer | What to do |
 |---|---|
 | **Mac** | Run `hwee start`. Hwee runs as long as that terminal window is open |
+| **Windows (beta)** | The same as on a Mac: run `hwee start`, and keep that window open |
 | **Linux, WSL 2** | Nothing more. Hwee runs as a service, and starts with the computer |
 
 Open **http://127.0.0.1:5197** and log in with your password.
@@ -117,6 +118,20 @@ Install Node.js with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating
 </details>
 
 <details>
+<summary><b>More about Windows (beta)</b></summary>
+
+Hwee runs in Windows itself, without WSL. Use it when your projects are on a Windows disk. Are they inside WSL? Then install Hwee there.
+
+- It works like on a Mac: Ctrl+C stops Hwee with every session that is open in it, and they open again at the next start. It does not start with the computer, and a session has no memory limit. Memory and disk are on the page.
+- Install [Git for Windows](https://git-scm.com/download/win). Then the **Run** button uses its Bash, as Claude Code does. Without it, commands run in PowerShell.
+- PowerShell says that running scripts is disabled? Write `hwee.cmd` in the place of `hwee`, and `npm.cmd` in the place of `npm`.
+- To talk and to hear summaries, use Node.js 26 or newer. Windows 11 has an older copy of a library that speech needs, and Node.js 24 takes that one.
+- A terminal on the page is PowerShell. Its tab does not show which program runs in it.
+- A session that is open in another terminal cannot be closed from the page. Close it there first.
+- Your settings are in `.config\hwee` in your user folder.
+</details>
+
+<details>
 <summary><b>More about Linux and WSL 2</b></summary>
 
 - Only to try it, without a service: `hwee start`.
@@ -133,11 +148,11 @@ Install Node.js with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating
 
 ## Update
 
-A line above the list says when a new version is out. **Settings, Updates** shows what is new and has the button **Update now**. It works on a Mac, on Linux and in WSL 2. After an update, the start page says once what is new, with a button that takes you there.
+A line above the list says when a new version is out. **Settings, Updates** shows what is new and has the button **Update now**. It works on a Mac, on Linux and on Windows. After an update, the start page says once what is new, with a button that takes you there.
 
 To know about a new version, Hwee asks GitHub once a day. Nothing about you goes with it, and **Off** stops it.
 
-- Before the click you see if your open sessions go on or restart. After a restart they open again by themselves; one that works waits for your Continue. With `hwee start`, so always on a Mac, they restart.
+- Before the click you see if your open sessions go on or restart. After a restart they open again by themselves; one that works waits for your Continue. With `hwee start`, so always on a Mac and in Windows itself, they restart.
 - On Linux your open terminals go on. With `hwee start` they close, and Hwee asks you first.
 - Every version is signed. Hwee refuses a file without the right signature.
 - When the new version does not answer, the old one comes back, and the page says why.
@@ -150,10 +165,10 @@ Take the install command from the [newest release](https://github.com/huy-jack/h
 
 | Your computer | What to do |
 |---|---|
-| **Mac** | Press Ctrl+C where Hwee runs, install the new version, then run `hwee start` |
+| **Mac, Windows** | Press Ctrl+C where Hwee runs, install the new version, then run `hwee start` |
 | **Linux, WSL 2** | Install the new version, then run `hwee update` |
 
-When open sessions have to stop for it, `hwee update` says so and changes nothing. `hwee update --sessions` goes on. It also refuses a version that is older than the one that runs: `hwee update --older` goes back to it. On a Mac, `hwee start --older` does the same after an update from the page. Run `hwee update` also after you changed your version of Node.js.
+When open sessions have to stop for it, `hwee update` says so and changes nothing. `hwee update --sessions` goes on. It also refuses a version that is older than the one that runs: `hwee update --older` goes back to it. On a Mac and on Windows, `hwee start --older` does the same after an update from the page. Run `hwee update` also after you changed your version of Node.js.
 </details>
 
 ## On your phone or another computer
@@ -181,7 +196,7 @@ You can change it at any time: `hwee phone --public` and `hwee phone --private`.
 <details>
 <summary><b>What Keep awake does</b></summary>
 
-- It is off at first. While it is on, a small program of Hwee asks the system not to sleep: `caffeinate` on a Mac, `systemd-inhibit` on Linux, and a request to Windows in WSL (about 70 MB of memory). Your power settings do not change, and the request ends when Hwee ends.
+- It is off at first. While it is on, a small program of Hwee asks the system not to sleep: `caffeinate` on a Mac, `systemd-inhibit` on Linux, and a request to Windows from PowerShell, also in WSL (about 70 MB of memory). Your power settings do not change, and the request ends when Hwee ends.
 - It works while the computer is plugged in. On its battery the computer can sleep as before. The screen can still turn off.
 - Closing the lid, or choosing Sleep, still puts the computer to sleep. On Linux with the full right, Suspend can be refused while the switch is on.
 - Linux does not always give Hwee the full right. Then Hwee stops only the sleep timer of Linux itself, and the page says so.
@@ -258,9 +273,10 @@ They need no Tailscale and not your password.
 </details>
 
 <details>
-<summary><b>WSL 2, a Mac, and Tailscale by hand</b></summary>
+<summary><b>Windows, WSL 2, a Mac, and Tailscale by hand</b></summary>
 
 - **WSL 2**: Tailscale in Windows and Tailscale in WSL both work. With the one in Windows, `hwee phone` shows the command that you run in PowerShell.
+- **Windows**: `hwee phone` shows the command that you run yourself. Keep the window of `hwee start` open, as on a Mac.
 - **Mac**: `hwee phone` uses the Tailscale app. Hwee must run while you use the phone, so keep the window of `hwee start` open and turn on **Settings, Keep awake**.
 - **By hand**: `tailscale serve --bg 5197` makes the private address, and `tailscale funnel --bg 5197` the public one. On Linux, put `sudo` before it. Did you set Hwee up with `--host`? Put `http://<address>:5197` in the place of `5197`.
 - Never use `tailscale funnel --tcp` or `--tls-terminated-tcp` for Hwee. It cannot see then who comes from the internet. While such a Funnel is on, Hwee takes no password at all.
@@ -336,7 +352,7 @@ A profile is one Claude Code login with its own folder, for example one for work
 - The first profile uses the normal folder, `~/.claude`.
 - A new one gets its own folder, for example `~/.claude-work`. Hwee shows the command that logs you in. Run it in a terminal.
 - **Project folders**: sessions in these folders start in that profile only, so work never runs on your private account by mistake.
-- **API key or cloud provider**: put the variables in `~/.config/hwee/env`, one `NAME=value` on each line, and turn the switch on for that profile. Then restart Hwee: on a Mac, stop `hwee start` and run it again; on Linux, `systemctl --user restart hwee-sessions hwee`. This stops the open sessions for a moment.
+- **API key or cloud provider**: put the variables in `~/.config/hwee/env`, one `NAME=value` on each line, and turn the switch on for that profile. Then restart Hwee: on a Mac and on Windows, stop `hwee start` and run it again; on Linux, `systemctl --user restart hwee-sessions hwee`. This stops the open sessions for a moment.
 - Remove only takes a profile off the page. The folder, the login and the conversations stay.
 
 **Continue a session in another profile**, for example when an account is out of its limit:

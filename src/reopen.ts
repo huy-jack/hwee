@@ -15,12 +15,13 @@ const LOOP_MS = 120_000;
 /** Three starts in two minutes, with no normal stop between them, mean that something here crashes the app, so then nothing opens by itself. */
 export const isLoop = (starts: number[], now: number) => starts.filter((t) => now - t < LOOP_MS).length >= 3;
 
-let waiting: Open[] = [], starts: number[] = [], last = "";
+let waiting: Open[] = [], starts: number[] = [], last = "", stopped = false;
 /** How many sessions do not open yet, because almost no memory is free. */
 export const waits = () => (isWaiting() ? waiting.length : 0);
-/** A normal stop is not a crash, so it clears the count. */
+/** A normal stop is not a crash, so it clears the count. It is the last one: after it the sessions close, and they must open again at the next start. */
 export function saveOpen(stopping = false): void {
-  if (stopping) starts = [];
+  if (stopped) return;
+  if (stopping) { starts = []; stopped = true; }
   const sessions = [...waiting.filter((o) => !live.has(o.id)), ...[...live.values()].map((s) => s.saved())], now = JSON.stringify({ starts, sessions });
   if (now === last) return;
   writeState(FILE, { starts, sessions } satisfies Saved);

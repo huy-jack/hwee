@@ -2,13 +2,14 @@ import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, truncateSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readlinkSync, renameSync, symlinkSync, truncateSync, unlinkSync } from "node:fs";
 import fsp, { open } from "node:fs/promises";
 import { createServer, get, type IncomingMessage } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { join, WINDOWS } from "../src/path.ts";
 import { after, before, mock, test } from "node:test";
+import { realpathSync, DISK } from "../scripts/temp.ts";
 import { dir, talk } from "../scripts/made-up-talk.ts";
 import { filesOf, openFileOf, sendDownload, type NamedFile, type Opened } from "../src/files.ts";
 
@@ -43,21 +44,21 @@ test("the text of a command says where a finished file is, and nothing about oth
 
 test("a full path that is gone says so, and a short name that leads nowhere stays plain", async () => {
   const t = talk(), other = talk(), was = other.file("was.ts", "x"); t.file("folder/in.ts", "x"); t.call("Read", { file_path: was }, "x"); unlinkSync(was);
-  symlinkSync("/x/nowhere.ts", join(t.cwd, "broken.ts"));
-  const n = await namesOf(t, t.says(`/x/gone.ts gone.ts was.ts Node.js client/server ${t.cwd}/folder folder/ ${t.cwd}/broken.ts`));
-  assert.deepEqual(Object.values(n).map((x) => [x.as, x.state, x.path, x.ids]), [["/x/gone.ts", "gone", "/x/gone.ts", []], [`${t.cwd}/broken.ts`, "gone", `${t.cwd}/broken.ts`, []]]);
+  symlinkSync(`${DISK}/x/nowhere.ts`, join(t.cwd, "broken.ts"));
+  const n = await namesOf(t, t.says(`${DISK}/x/gone.ts gone.ts was.ts Node.js client/server ${t.cwd}/folder folder/ ${t.cwd}/broken.ts`));
+  assert.deepEqual(Object.values(n).map((x) => [x.as, x.state, x.path, x.ids]), [[`${DISK}/x/gone.ts`, "gone", `${DISK}/x/gone.ts`, []], [`${t.cwd}/broken.ts`, "gone", `${t.cwd}/broken.ts`, []]]);
   assert.deepEqual(await listed(t), []);
   // A command and an address start with a slash too. Without an ending only a file that Claude wrote is surely one.
   const made = t.file("Dockerfile", "x"); t.call("Write", { file_path: made }, "done"); unlinkSync(made);
-  assert.deepEqual(Object.values(await namesOf(t, t.says(`/clear \`/api/sessions/x\` /x/Makefile ${made}`))).map((x) => [x.as, x.state]), [[made, "gone"]]);
+  assert.deepEqual(Object.values(await namesOf(t, t.says(`/clear \`/api/sessions/x\` ${DISK}/x/Makefile ${made}`))).map((x) => [x.as, x.state]), [[made, "gone"]]);
 });
 
 test("a name that can hold keys is closed: by its name, by the real file, and when only a call knows the path", async () => {
   const t = talk(), other = talk(), key = t.file(".ssh/my.txt", "made up"), far = other.file(".npmrc", "made up"), fine = t.file("fine.txt", "x");
   symlinkSync(key, join(t.cwd, "notes.txt")); symlinkSync(fine, join(t.cwd, ".ssh/out.txt"));
   t.call("Write", { file_path: t.file("server.pem", "made up") }, "done"); t.call("Read", { file_path: far }, "x");
-  const n = await namesOf(t, t.says("`.ssh/my.txt` notes.txt .ssh/out.txt `.npmrc` /x/.ssh/gone.txt `.netrc` fine.txt"));
-  assert.deepEqual(Object.values(n).map((x) => [x.as, x.state, x.ids]), [[".ssh/my.txt", "keys", []], ["notes.txt", "keys", []], [".ssh/out.txt", "keys", []], [".npmrc", "keys", []], ["/x/.ssh/gone.txt", "keys", []], ["fine.txt", "file", [idOf(fine)]]]);
+  const n = await namesOf(t, t.says(`\`.ssh/my.txt\` notes.txt .ssh/out.txt \`.npmrc\` ${DISK}/x/.ssh/gone.txt \`.netrc\` fine.txt`));
+  assert.deepEqual(Object.values(n).map((x) => [x.as, x.state, x.ids]), [[".ssh/my.txt", "keys", []], ["notes.txt", "keys", []], [".ssh/out.txt", "keys", []], [".npmrc", "keys", []], [`${DISK}/x/.ssh/gone.txt`, "keys", []], ["fine.txt", "file", [idOf(fine)]]]);
   assert.deepEqual(await listed(t), [fine]);
 });
 
@@ -65,7 +66,7 @@ test("a finished file gets a card, once in a text that ends a turn, and says whe
   const t = talk(); t.you("Go"); const pdf = t.file("r.pdf", "p"); t.file("t.csv", "c", Date.now()); t.file("a.ts", "a");
   for (const p of ["x/z.zip", "y/z.zip"]) t.call("Read", { file_path: t.file(p, p) }, "x");
   const which = async (uuid: string, is: "card" | "later") => Object.values(await namesOf(t, uuid)).filter((n) => n[is]).map((n) => n.as);
-  const mid = t.says("I make r.pdf", "tool_use"), end = t.says(`Done: r.pdf ${pdf} t.csv a.ts z.zip /x/gone.pdf`);
+  const mid = t.says("I make r.pdf", "tool_use"), end = t.says(`Done: r.pdf ${pdf} t.csv a.ts z.zip ${DISK}/x/gone.pdf`);
   assert.deepEqual([await which(mid, "card"), await which(end, "card"), await which(end, "later")], [[], ["r.pdf", "t.csv"], []], "before your next message nothing is later");
   t.you("And now?"); const next = t.says("t.csv");
   assert.deepEqual([await which(end, "later"), await which(next, "later"), await which(next, "card")], [["t.csv"], [], ["t.csv"]]);
@@ -91,8 +92,8 @@ test("the notes that Claude keeps for itself are in the list only when an answer
 
 test("a name of any shape stops nothing", async () => {
   const t = talk(), good = t.file("tên “tốt” 1%.pdf", "x"), long = "a".repeat(300), text = (uuid: string, words: string, more = {}) => t.add({ type: "assistant", uuid, message: { stop_reason: "end_turn", content: [{ type: "text", text: words }] }, ...more });
-  text("odd", `/x/${long}.pdf ${long}.ts /x/a\u0000b.pdf \`\ud800.ts\` /x/${"d/".repeat(2_000)}e.ts [it](<${good}>)`); text("__proto__", `[it](<${good}>) a.ts`, { cwd: "/x/\u0000" });
-  t.call("Write", { file_path: `/x/${long}.md` }, "done");
+  text("odd", `${DISK}/x/${long}.pdf ${long}.ts ${DISK}/x/a\u0000b.pdf \`\ud800.ts\` ${DISK}/x/${"d/".repeat(2_000)}e.ts [it](<${good}>)`); text("__proto__", `[it](<${good}>) a.ts`, { cwd: `${DISK}/x/\u0000` });
+  t.call("Write", { file_path: `${DISK}/x/${long}.md` }, "done");
   assert.deepEqual([await listed(t), await opens(t, idOf(good)), (await filesOf(t.path)).whole], [[good], good, true]);
 });
 
@@ -105,21 +106,21 @@ async function withDisk(answer: (path: string) => Promise<string> | undefined, r
 }
 const fail = (code: string) => Object.assign(new Error(code), { code });
 test("a disk that fails does not mean that a file is gone, and one that never answers holds up nothing", { timeout: 30_000 }, async () => {
-  const t = talk(), good = t.file("good.ts", "x"), says = t.says(`${good} /bad/a.ts ${[1, 2, 3, 4, 5, 6].map((n) => `/hung/${n}.ts`).join(" ")}`);
+  const t = talk(), good = t.file("good.ts", "x"), says = t.says(`${good} ${DISK}/bad/a.ts ${[1, 2, 3, 4, 5, 6].map((n) => `${DISK}/hung/${n}.ts`).join(" ")}`);
   const free: (() => void)[] = [];
-  await withDisk((path) => (path.startsWith("/bad/") ? Promise.reject(fail("EIO")) : path.startsWith("/hung/") ? new Promise((_, no) => { free.push(() => no(fail("ENOENT"))); }) : undefined), async () => {
+  await withDisk((path) => (path.startsWith(`${DISK}/bad/`) ? Promise.reject(fail("EIO")) : path.startsWith(`${DISK}/hung/`) ? new Promise((_, no) => { free.push(() => no(fail("ENOENT"))); }) : undefined), async () => {
     const answer = namesOf(t, says), first = await Promise.race([answer, new Promise<null>((done) => setTimeout(done, 10_000, null).unref())]), asked = free.length;
     for (const f of free) f();
     assert.deepEqual(first && Object.values(first).map((x) => [x.as, x.state]), [[good, "file"]]);
     assert.ok(asked > 0 && asked < 4, `Node has four threads for the disk, and one is left for the rest of Hwee: ${asked}`);
   });
-  assert.equal((await namesOf(t, says))["/hung/1.ts"].state, "gone", "the next look is a new one");
+  assert.equal((await namesOf(t, says))[`${DISK}/hung/1.ts`].state, "gone", "the next look is a new one");
 });
 
 /** Paths in /dead/ have no answer until `free`. `asked`: each look of the disk, in its order. */
 function deadDisk() {
   const asked: string[] = [], ends: (() => void)[] = [];
-  return { asked, free: () => { for (const end of ends.splice(0)) end(); }, answer: (path: string) => { asked.push(path); return path.startsWith("/dead/") ? new Promise<string>((_, no) => { ends.push(() => no(fail("ENOENT"))); }) : undefined; } };
+  return { asked, free: () => { for (const end of ends.splice(0)) end(); }, answer: (path: string) => { asked.push(path); return path.startsWith(`${DISK}/dead/`) ? new Promise<string>((_, no) => { ends.push(() => no(fail("ENOENT"))); }) : undefined; } };
 }
 type Clock = {
   /** An answer that has to come without the clock. */ come: <T>(answer: Promise<T>) => Promise<T | "nothing came">;
@@ -141,7 +142,7 @@ async function withClock(run: (clock: Clock) => Promise<void>): Promise<void> {
 const NONE = "0123456789abcdef";
 
 test("one path without an answer holds up no other session, however many requests ask for it", async () => {
-  const ill = talk(), well = talk(), here = ill.file("here.ts", "x"), good = well.file("good.ts", "x"), disk = deadDisk(), dead = () => disk.asked.filter((p) => p.startsWith("/dead/")).length; ill.says(`${here} /dead/1.ts`); well.says("good.ts");
+  const ill = talk(), well = talk(), here = ill.file("here.ts", "x"), good = well.file("good.ts", "x"), disk = deadDisk(), dead = () => disk.asked.filter((p) => p.startsWith(`${DISK}/dead/`)).length; ill.says(`${here} ${DISK}/dead/1.ts`); well.says("good.ts");
   await withDisk(disk.answer, () => withClock(async ({ come, begun }) => {
     const lists = [1, 2, 3, 4, 5].map(() => filesOf(ill.path)), opened = [idOf(here), idOf(here), NONE].map((id) => opens(ill, id)); await begun(8);
     const other = await come(filesOf(well.path)); assert.ok(typeof other === "object", "the list of the other session comes"); assert.deepEqual([other.files.map((f) => f.path), other.whole], [[good], true]);
@@ -156,7 +157,7 @@ test("one path without an answer holds up no other session, however many request
 });
 
 test("while three paths have no answer, a list says that it is not whole and a download says busy, and nothing stays in the queue", async () => {
-  const ill = talk(), well = talk(), good = well.file("good.ts", "x"), disk = deadDisk(), looks = () => disk.asked.filter((p) => p === good).length; ill.says("/dead/1.ts /dead/2.ts /dead/3.ts"); well.says("good.ts");
+  const ill = talk(), well = talk(), good = well.file("good.ts", "x"), disk = deadDisk(), looks = () => disk.asked.filter((p) => p === good).length; ill.says(`${DISK}/dead/1.ts ${DISK}/dead/2.ts ${DISK}/dead/3.ts`); well.says("good.ts");
   await withDisk(disk.answer, () => withClock(async ({ begun, moment }) => {
     const first = filesOf(ill.path); await begun(1);
     const list = filesOf(well.path), file = opens(well, idOf(good)); await begun(3); mock.timers.tick(5_000); await first;
@@ -173,8 +174,8 @@ test("while three paths have no answer, a list says that it is not whole and a d
 
 test("one file opens as soon as it is found: a path without an answer holds up only the list", async () => {
   const other = talk(), ways: Record<string, (t: Talk) => string> = {
-    "by its short name": (t) => { const good = other.file("deep/plan.pdf", "x"); t.call("Read", { file_path: good }, "x"); t.call("Read", { file_path: "/dead/plan.pdf" }, "x"); t.says("plan.pdf /dead/1.ts"); return good; },
-    "because Claude wrote it": (t) => { const good = t.file("made.pdf", "x"); t.call("Write", { file_path: "/dead/1.ts" }, "done"); t.call("Write", { file_path: good }, "done"); t.says("/dead/2.ts"); return good; },
+    "by its short name": (t) => { const good = other.file("deep/plan.pdf", "x"); t.call("Read", { file_path: good }, "x"); t.call("Read", { file_path: `${DISK}/dead/plan.pdf` }, "x"); t.says(`plan.pdf ${DISK}/dead/1.ts`); return good; },
+    "because Claude wrote it": (t) => { const good = t.file("made.pdf", "x"); t.call("Write", { file_path: `${DISK}/dead/1.ts` }, "done"); t.call("Write", { file_path: good }, "done"); t.says(`${DISK}/dead/2.ts`); return good; },
   };
   for (const [how, make] of Object.entries(ways)) {
     const t = talk(), good = make(t), disk = deadDisk();
@@ -187,7 +188,7 @@ test("one file opens as soon as it is found: a path without an answer holds up o
 
 test("each request for a file checks it again, also when the list is not made to its end", async () => {
   const t = talk(), other = talk(), key = t.file(".ssh/my.pdf", "secret"), table = t.file("table.csv", "x"), path = t.file("sub/plan.pdf", "x"), id = idOf(path), theirs = other.file("theirs.pdf", "x"), disk = deadDisk(), put = (to: string) => { unlinkSync(path); symlinkSync(to, path); };
-  t.says("sub/plan.pdf /dead/1.ts"); other.says("theirs.pdf");
+  t.says(`sub/plan.pdf ${DISK}/dead/1.ts`); other.says("theirs.pdf");
   await withDisk(disk.answer, () => withClock(async ({ begun }) => {
     let n = 0; const asks = async (id: string) => { const word = opens(t, id); await begun(++n); mock.timers.tick(5_000); return word; };
     assert.deepEqual([await asks(id), await asks(idOf(theirs))], [path, "busy"], "a file of another session is never found here");
@@ -200,7 +201,7 @@ test("each request for a file checks it again, also when the list is not made to
 });
 
 test("a request that went away leaves the queue of the disk at once", async () => {
-  const ill = talk(), t = talk(), good = t.file("good.pdf", "x"), disk = deadDisk(), looks = () => disk.asked.filter((p) => p === good).length; ill.says("/dead/1.ts /dead/2.ts /dead/3.ts"); t.says("good.pdf");
+  const ill = talk(), t = talk(), good = t.file("good.pdf", "x"), disk = deadDisk(), looks = () => disk.asked.filter((p) => p === good).length; ill.says(`${DISK}/dead/1.ts ${DISK}/dead/2.ts ${DISK}/dead/3.ts`); t.says("good.pdf");
   await withDisk(disk.answer, () => withClock(async ({ come, begun, moment }) => {
     void filesOf(ill.path); await begun(1);
     const page = new AbortController(), file = openFileOf(t.path, idOf(good), page.signal); await begun(2); page.abort();
@@ -212,13 +213,13 @@ test("a request that went away leaves the queue of the disk at once", async () =
 });
 
 test("a slow disk with many names and many requests at once still finds the file", async () => {
-  const t = talk(), good = t.file("good.ts", "x"); t.says(`good.ts ${Array.from({ length: 400 }, (_, i) => `/slow/${i}.ts`).join(" ")}`);
-  await withDisk((path) => (path.startsWith("/slow/") ? new Promise((_, no) => setTimeout(no, 10, fail("ENOENT"))) : undefined), async () => assert.deepEqual(await Promise.all([1, 2, 3, 4, 5, 6].map(() => opens(t, idOf(good)))), Array(6).fill(good)));
+  const t = talk(), good = t.file("good.ts", "x"); t.says(`good.ts ${Array.from({ length: 400 }, (_, i) => `${DISK}/slow/${i}.ts`).join(" ")}`);
+  await withDisk((path) => (path.startsWith(`${DISK}/slow/`) ? new Promise((_, no) => setTimeout(no, 10, fail("ENOENT"))) : undefined), async () => assert.deepEqual(await Promise.all([1, 2, 3, 4, 5, 6].map(() => opens(t, idOf(good)))), Array(6).fill(good)));
 });
 
 test("an error of one path is an answer about that path, and an error of the disk is none", async () => {
-  const t = talk(), good = t.file("good.ts", "x"); t.says("good.ts /odd/a.ts");
-  for (const [code, whole, word] of [["EACCES", true, "missing"], ["EPERM", true, "missing"], ["ELOOP", true, "missing"], ["EIO", false, "busy"], ["ETIMEDOUT", false, "busy"], ["ESTALE", false, "busy"], ["EMFILE", false, "busy"]] as const) await withDisk((path) => (path.startsWith("/odd/") ? Promise.reject(fail(code)) : undefined), async () => {
+  const t = talk(), good = t.file("good.ts", "x"); t.says(`good.ts ${DISK}/odd/a.ts`);
+  for (const [code, whole, word] of [["EACCES", true, "missing"], ["EPERM", true, "missing"], ["ELOOP", true, "missing"], ["EIO", false, "busy"], ["ETIMEDOUT", false, "busy"], ["ESTALE", false, "busy"], ["EMFILE", false, "busy"]] as const) await withDisk((path) => (path.startsWith(`${DISK}/odd/`) ? Promise.reject(fail(code)) : undefined), async () => {
     const l = await filesOf(t.path); assert.deepEqual([l.files.length, Object.values(l.named).flat().length, l.whole, await opens(t, NONE), await opens(t, idOf(good))], [1, 1, whole, word, good], code);
   });
   // The disk goes away between the list and the check, and between the check and the opening.
@@ -239,7 +240,7 @@ test("only a file of this session opens, and only by its ID", async () => {
   unlinkSync(mine); assert.equal(await opens(t, id), "missing", "it is gone");
 });
 
-test("a folder and a pipe do not open, and nothing waits for the pipe", async () => {
+test("a folder and a pipe do not open, and nothing waits for the pipe", { skip: WINDOWS && "Windows has no pipe with a name in a folder" }, async () => {
   const t = talk(), pipe = join(t.cwd, "pipe.log"), folder = join(t.cwd, "folder.d"); mkdirSync(folder); execFileSync("mkfifo", [pipe]);
   const uuid = t.says("pipe.log folder.d"), from = Date.now();
   assert.deepEqual([await opens(t, idOf(pipe)), await opens(t, idOf(folder)), await namesOf(t, uuid)], ["missing", "missing", {}]);
@@ -260,7 +261,7 @@ test("a file that is swapped after the check does not open, and nothing stays op
     ["a link to another file", (t, path) => { unlinkSync(path); symlinkSync(t.file("other.txt", "secret"), path); }],
     ["a link to keys", (t, path) => { unlinkSync(path); symlinkSync(t.file(".ssh/my.txt", "secret"), path); }],
     ["its folder is a link", (t, path) => { t.file(".ssh/notes.txt", "secret"); renameSync(join(path, ".."), join(t.cwd, "old")); symlinkSync(join(t.cwd, ".ssh"), join(path, "..")); }],
-    ["a pipe", (_, path) => { unlinkSync(path); execFileSync("mkfifo", [path]); }],
+    ...(WINDOWS ? [] : [["a pipe", (_, path) => { unlinkSync(path); execFileSync("mkfifo", [path]); }] as [string, (t: Talk, path: string) => void]]),
     ["a folder", (_, path) => { unlinkSync(path); mkdirSync(path); }],
     ["it is gone", (_, path) => unlinkSync(path)],
   ];
@@ -298,7 +299,7 @@ test("a download is never a page: its type, its policy and its name", async () =
     assert.deepEqual([r.status, r.text, r.of("content-type"), r.of("x-content-type-options"), r.of("content-security-policy"), r.of("cache-control")], [200, "<script>1</script>", type, "nosniff", "sandbox; default-src 'none'", "private, no-cache"], name);
     assert.match(r.of("content-disposition") ?? "", /^attachment; /);
   }
-  for (const name of ['giá "tốt" (1)%.pdf', "a\nb.csv", "a\r\nset-cookie: x=1;b.csv", "it's *.txt"]) {
+  for (const name of WINDOWS ? ["giá tốt (1)%.pdf", "it's.txt"] : ['giá "tốt" (1)%.pdf', "a\nb.csv", "a\r\nset-cookie: x=1;b.csv", "it's *.txt"]) {
     next = opened(t.file(name, "x")); const res = await new Promise<IncomingMessage>((done) => get({ port, host: "127.0.0.1" }, done)); res.resume();
     assert.equal(decodeURIComponent(res.headers["content-disposition"]?.match(/^attachment; filename\*=UTF-8''([\w.%!~-]+)$/)?.[1] ?? ""), name);
     assert.ok(!res.rawHeaders.some((h) => /[\r\n]/.test(h)) && !res.headers["set-cookie"]);

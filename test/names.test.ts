@@ -1,16 +1,16 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, tmpdir } from "../src/path.ts";
 import { after, test } from "node:test";
+import { mkdtempSync, program } from "../scripts/temp.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "names-")), config = join(dir, "claude"), ID = "22222222-2222-4222-8222-222222222222", BACK = "33333333-3333-4333-8333-333333333333";
 writeFileSync(join(process.env.DASHBOARD_STATE_DIR!, "profiles.json"), JSON.stringify({ profiles: [{ id: "test", name: "Test", dir: config }] }));
 mkdirSync(join(config, "projects", "-work"), { recursive: true });
 const save = (id: string, ...lines: object[]) => writeFileSync(join(config, "projects", "-work", `${id}.jsonl`), lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
 // A made-up Claude Code: it only waits, as before your first message.
-writeFileSync(join(dir, "bin"), "#!/bin/sh\nexec sleep 30\n"); chmodSync(join(dir, "bin"), 0o755);
+program(join(dir, "bin"), "#!/bin/sh\nexec sleep 30\n");
 process.env.DASHBOARD_CLAUDE_BIN = join(dir, "bin");
 const { runningToSession, savedNames, savedOf } = await import("../src/sessions.ts"), { LiveSession } = await import("../src/live.ts");
 const open: InstanceType<typeof LiveSession>[] = [], start = (more: object = {}) => { const s = new LiveSession({ profile: "test", cwd: dir, title: "please look at the", mode: "default", ...more }); open.push(s); return s; };

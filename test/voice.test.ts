@@ -2,7 +2,7 @@ import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
-import { join } from "node:path";
+import { join } from "../src/path.ts";
 import { Readable } from "node:stream";
 import { test } from "node:test";
 import { spoken } from "../web/src/text.ts";

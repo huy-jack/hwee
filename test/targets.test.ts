@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, slash, tmpdir, WINDOWS } from "../src/path.ts";
 import { after, beforeEach, test } from "node:test";
+import { mkdtempSync, realpathSync, setHome, program } from "../scripts/temp.ts";
 
 // Its own home folder with two profiles, before anything reads where home is.
 const root = realpathSync(mkdtempSync(join(tmpdir(), "targets-"))), state = join(root, "state"), work = join(root, "work"), A = join(root, "a"), B = join(root, "b"), ID = "11111111-1111-4111-8111-111111111111", NEW = "22222222-2222-4222-8222-222222222222";
-process.env.HOME = root; process.env.DASHBOARD_STATE_DIR = state; process.env.DASHBOARD_PORT = "1";
+setHome(root); process.env.DASHBOARD_STATE_DIR = state; process.env.DASHBOARD_PORT = "1";
 const enc = work.replace(/[^a-zA-Z0-9]/g, "-"), at = (dir: string, ...p: string[]) => join(dir, "projects", enc, ...p), LIST = join(root, "agents.json");
 for (const d of [state, work, at(A), B]) mkdirSync(d, { recursive: true });
-writeFileSync(join(root, "claude"), `#!/bin/sh\n[ "$CLAUDE_CONFIG_DIR" = "${B}" ] && cat ${LIST} || echo '[]'\n`, { mode: 0o755 }); process.env.DASHBOARD_CLAUDE_BIN = join(root, "claude");
+program(join(root, "claude"), `#!/bin/sh\n[ "$CLAUDE_CONFIG_DIR" = "${B}" ] && cat ${LIST} || echo '[]'\n`); process.env.DASHBOARD_CLAUDE_BIN = join(root, "claude");
 const profiles = (sends: string[] = ["b"], folders: string[] = []) => writeFileSync(join(state, "profiles.json"), JSON.stringify({ profiles: [{ id: "a", name: "Aurora", dir: A, folders, sendsTo: sends }, { id: "b", name: "Boreal", dir: B, folders: [] }, { id: "c", name: "Cirrus", dir: join(root, "c"), folders: [] }] }));
 const line = (o: object) => `${JSON.stringify(o)}\n`, said = (role: string, text: string, more: object = {}, time = "2026-12-20T10:00:00Z") => line({ type: role, uuid: `${role}-${text}`, timestamp: time, cwd: work, message: { role, content: role === "user" ? text : [{ type: "text", text }], ...more } });
 profiles(); after(() => rmSync(root, { recursive: true, force: true }));
@@ -51,9 +51,9 @@ test("separate folders: only the memory stays shared, nothing changes in the oth
   const path = at(B); rmSync(path, { recursive: true, force: true }); mkdirSync(join(B, "projects"), { recursive: true }); mkdirSync(at(A, "memory"), { recursive: true }); writeFileSync(at(A, "memory", "MEMORY.md"), "notes"); symlinkSync(at(A), path);
   writeFileSync(LIST, JSON.stringify([{ sessionId: ID, kind: "interactive", cwd: work, startedAt: 1, status: "idle" }])); await new Promise((r) => setTimeout(r, 5));
   const before = readdirSync(at(A)).sort(); await assert.rejects(separate("b", work), /runs in this project/); assert.ok(lstatSync(path).isSymbolicLink());
-  writeFileSync(LIST, "[]"); const { back } = await separate("b", work); assert.ok(!lstatSync(path).isSymbolicLink()); assert.deepEqual(readdirSync(path), ["memory"]); assert.equal(readlinkSync(join(path, "memory")), at(A, "memory")); assert.equal(readFileSync(join(path, "memory", "MEMORY.md"), "utf8"), "notes");
-  assert.deepEqual(readdirSync(at(A)).sort(), before); assert.deepEqual(readdirSync(join(B, "projects")), [enc], "nothing else is left there"); assert.match(back, /^rm .*memory.* && rmdir .* && ln -s /); await assert.rejects(separate("b", work), /own folder already/);
-  execFileSync("sh", ["-c", back]); assert.equal(readlinkSync(path), at(A), "the command goes back"); assert.ok(existsSync(at(A, "memory", "MEMORY.md")));
+  writeFileSync(LIST, "[]"); const { back } = await separate("b", work); assert.ok(!lstatSync(path).isSymbolicLink()); assert.deepEqual(readdirSync(path), ["memory"]); assert.equal(slash(readlinkSync(join(path, "memory"))).replace(/\/$/, ""), at(A, "memory")); assert.equal(readFileSync(join(path, "memory", "MEMORY.md"), "utf8"), "notes");
+  assert.deepEqual(readdirSync(at(A)).sort(), before); assert.deepEqual(readdirSync(join(B, "projects")), [enc], "nothing else is left there"); assert.match(back, WINDOWS ? /^cmd \/c 'rmdir .*memory.* && rmdir .* && mklink \/J / : /^rm .*memory.* && rmdir .* && ln -s /); await assert.rejects(separate("b", work), /own folder already/);
+  if (WINDOWS) execFileSync("powershell.exe", ["-NoProfile", "-Command", back], { stdio: "pipe" }); else execFileSync("sh", ["-c", back]); assert.equal(slash(readlinkSync(path)).replace(/\/$/, ""), at(A), "the command goes back"); assert.ok(existsSync(at(A, "memory", "MEMORY.md")));
 });
 test("the short text has the work in it, names the one file, and keeps its limit", async () => {
   const task = join(A, "tasks", ID); mkdirSync(task, { recursive: true }); writeFileSync(join(task, "1.json"), JSON.stringify({ id: 1, subject: "Write the test", status: "pending" })); writeFileSync(join(task, "2.json"), JSON.stringify({ id: 2, subject: "Old step", status: "completed" }));

@@ -1,10 +1,10 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, request, type RequestListener, type Server } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, tmpdir } from "../src/path.ts";
 import { test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { forward, openSessions } from "../src/link.ts";
 import { pins, setPin } from "../src/marks.ts";
 import { loads, sessionPart, terminalPart } from "../src/part.ts";

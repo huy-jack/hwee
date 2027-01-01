@@ -1,11 +1,11 @@
 import "../scripts/fresh-state.ts";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, join, tmpdir, WINDOWS } from "../src/path.ts";
 import { after, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
+import { mkdtempSync, program } from "../scripts/temp.ts";
 import type { Helper, Server } from "../src/connect.ts";
 import { claude, issue, PLACES, refOf, stateId, world, WRITES, type Ask } from "../scripts/made-up-tickets.ts";
 
@@ -30,7 +30,7 @@ const down = () => new Error("fetch failed"), no = (message: string, statusCode?
 const connect = async (p = "acme", ...list: Server[]) => { servers[p] = list.length ? list : [LINEAR]; await lookAgain(p); };
 // A made-up GitHub program: it fails while the file "down" is there.
 const dir = mkdtempSync(join(tmpdir(), "tickets-")), off = join(dir, "down");
-writeFileSync(join(dir, "gh"), `#!/bin/sh\nif [ -e "${off}" ]; then echo "no network" >&2; exit 1; fi\necho '{"title":"Search page","url":"https://github.com/me/shop/pull/7","state":"OPEN"}'\n`); chmodSync(join(dir, "gh"), 0o755);
+program(join(dir, "gh"), `#!/bin/sh\nif [ -e "${off}" ]; then echo "no network" >&2; exit 1; fi\necho '{"title":"Search page","url":"https://github.com/me/shop/pull/7","state":"OPEN"}'\n`);
 process.env.PATH = `${dir}${delimiter}${process.env.PATH}`;
 
 const { addComment, chooseTicket, connectTickets, findMain, forgetTickets, linksIn, linksOf, listTickets, lookAgain, lookTicket, setStatus } = await import("../src/tickets.ts");
@@ -111,7 +111,7 @@ test("the connection: what is saved, and what the settings show", async () => {
   const states = async (...list: Server[]) => (servers.private = list, (await lookAgain("private")).map((l) => l.state));
   assert.deepEqual(await states(server("linear", "example.com"), server("x", "mcp.atlassian.com", { status: "needs-auth" })), ["none", "login", "login"], "the address counts, not the name");
   assert.deepEqual(await states(server("a", "mcp.linear.app", { tools: ["get_issue"] }), server("b", "mcp.atlassian.com", { status: "failed" })), ["odd", "down", "down"]);
-  assert.match(linksOf("private")![0].how, /^claude$/); await states(); assert.match(linksOf("private")![1].how, /^claude mcp add .*atlassian/); assert.match((servers.acme = [], (await lookAgain("acme"))[0]).how, /^CLAUDE_CONFIG_DIR=~\/\.claude-acme claude mcp add/); await connect("acme", LINEAR, JIRA);
+  assert.match(linksOf("private")![0].how, /^claude$/); await states(); assert.match(linksOf("private")![1].how, /^claude mcp add .*atlassian/); assert.match((servers.acme = [], (await lookAgain("acme"))[0]).how, WINDOWS ? /^\$env:CLAUDE_CONFIG_DIR = '[^']*\/\.claude-acme'; claude mcp add/ : /^CLAUDE_CONFIG_DIR=~\/\.claude-acme claude mcp add/); await connect("acme", LINEAR, JIRA);
 });
 
 test("the connection: one of this computer goes first, and the one from last time before that", async () => {
@@ -130,7 +130,7 @@ test("the connection: only what is on the list goes out", async () => {
 test("the connection: the SDK still has the request that Hwee uses", async () => {
   const types = readFileSync(join(import.meta.dirname, "../node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts"), "utf8"); assert.match(types, /subtype: 'mcp_call';/); assert.match(types, /result_not_for_model\?: boolean;/);
   // A program that only waits, in the place of Claude Code: nothing goes out.
-  const still = join(dir, "still"); writeFileSync(still, "#!/bin/sh\nexec cat >/dev/null\n"); chmodSync(still, 0o755);
+  const still = join(dir, "still.mjs"); writeFileSync(still, "process.stdin.resume();\n");
   const q = query({ prompt: "x", options: { pathToClaudeCodeExecutable: still } }); try { assert.equal(typeof (q as any).request, "function"); } finally { q.close(); }
 });
 

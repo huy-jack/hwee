@@ -1,7 +1,8 @@
-import { constants } from "node:fs";
+import { inText, slash, WINDOWS } from "./path.ts";
 import { open, stat } from "node:fs/promises";
 import { readAt, reader, type Ref } from "./lines.ts";
 import { emptyTold, namesFiles, tellFiles, type ToldFiles } from "./named.ts";
+import { openFile } from "./open.ts";
 import { isNote } from "./secrets.ts";
 import { emptySeen, matters, pictures, see, type Seen } from "./seen.ts";
 
@@ -34,7 +35,8 @@ const tag = (text: string, name: string) => text.match(new RegExp(`<${name}>([\\
 /** The words between the first and the last quote. */
 const quoted = (text: string) => text.match(/"([\s\S]*)"/)?.[1] ?? "";
 /** Only a file that Claude Code itself keeps for this piece of work. */
-const isOutput = (path: string, id: string) => /^[\w-]+$/.test(id) && !path.includes("/../") && new RegExp(`^/.*/[0-9a-f-]{36}/tasks/${id}\\.output$`).test(path);
+const DRIVE = WINDOWS ? "[A-Za-z]:" : "";
+const isOutput = (path: string, id: string) => /^[\w-]+$/.test(id) && !path.includes("/../") && new RegExp(`^${DRIVE}/.*/[0-9a-f-]{36}/tasks/${id}\\.output$`).test(path);
 
 /** Web pages that Claude names in its answer. Not those in a code block: they are part of a command or of a file. */
 export function linksIn(text: string): { url: string; text: string }[] {
@@ -46,7 +48,7 @@ export function linksIn(text: string): { url: string; text: string }[] {
 }
 
 function notice(book: Book, text: string, at: number, ref: Ref): void {
-  const head = text.split("<result>")[0], status = tag(head, "status"), says = tag(head, "summary"), file = tag(head, "output-file");
+  const head = text.split("<result>")[0], status = tag(head, "status"), says = tag(head, "summary"), file = slash(tag(head, "output-file"));
   if (!status || /is waiting on its own background work/.test(says)) return; // an event of a monitor, or an agent that goes on later
   const kind: DoneKind = /^Agent /.test(says) ? "agent" : /workflow/i.test(says) ? "workflow" : /^Monitor/.test(says) ? "monitor" : "command", code = says.match(/exit code (-?\d+)/)?.[1];
   const state = status === "failed" ? "bad" : status === "completed" && (!code || code === "0") ? "good" : "end";
@@ -80,7 +82,7 @@ function readLine(book: Book, line: any, ref: Ref): void {
   const id = String(line.toolUseResult?.backgroundTaskId ?? "");
   for (const b of content) {
     if (b?.type !== "tool_result") continue;
-    if (id) { const file = textOf(b.content).match(new RegExp(`(/[^\\n"\\]]*/tasks/${id.replace(/[^\w-]/g, "")}\\.output)`))?.[1] ?? ""; put(book.begun, id, { title: book.calls.get(b.tool_use_id) ?? "", file: isOutput(file, id) ? file : "" }); }
+    if (id) { const file = inText(textOf(b.content)).match(new RegExp(`(${DRIVE}/[^\\n"\\]]*/tasks/${id.replace(/[^\w-]/g, "")}\\.output)`))?.[1] ?? ""; put(book.begun, id, { title: book.calls.get(b.tool_use_id) ?? "", file: isOutput(file, id) ? file : "" }); }
     book.calls.delete(b.tool_use_id);
   }
 }
@@ -123,7 +125,7 @@ export async function readShot(path: string, key: string): Promise<{ type: strin
 export const plainText = (text: string) => text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g, "").replace(/\r+\n/g, "\n").replace(/[^\n]*\r(?=[^\n])/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 /** The end of a file with output. Never behind a link: the link of a subagent goes to its whole conversation. */
 async function readEnd(path: string): Promise<{ text: string; cut: boolean } | null> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
+  const file = await openFile(path).catch(() => null);
   if (!file) return null;
   try {
     const info = await file.stat(), from = Math.max(0, info.size - MAX_OUTPUT);

@@ -40,7 +40,7 @@ export const blankOf = (command: string) => command.match(/(?<![<\w])<([A-Za-z][
 export function handOnly(command: string): string {
   if (runs("brew|open|pbcopy|pbpaste|scp|osascript|defaults").test(command)) return "For your Mac";
   if (new RegExp(`${START.replace("sudo|", "")}sudo\\b(?!\\s+-n\\b)`, "im").test(command)) return "Asks for a password";
-  if (runs("vi|vim|nvim|nano|emacs|less|more|top|htop|man|watch|tmux|screen|ssh|passwd|su").test(command) || runs("git", `${LINE}\\s(?:rebase${LINE}\\s-i|add${LINE}\\s-[ip])\\b`).test(command) || runs("docker|kubectl", `${LINE}\\s-(?:it|ti)\\b`).test(command) || /^\s*(?:claude|python3?|node|psql|redis-cli|bash|zsh|sh)\s*$/.test(command)) return "Needs a terminal";
+  if (runs("vi|vim|nvim|nano|emacs|less|more|top|htop|man|watch|tmux|screen|ssh|passwd|su").test(command) || runs("git", `${LINE}\\s(?:rebase${LINE}\\s-i|add${LINE}\\s-[ip])\\b`).test(command) || runs("docker|kubectl", `${LINE}\\s-(?:it|ti)\\b`).test(command) || /^\s*(?:claude|python3?|node|psql|redis-cli|bash|zsh|sh|cmd|powershell|pwsh)\s*$/.test(command)) return "Needs a terminal";
   return "";
 }
 /** Something is left when the comments are gone. */
@@ -84,8 +84,11 @@ export function leadsAway(to: string, here: string): boolean {
   if (!/^[a-z][\w+.-]*:|^\/\//i.test(to.replace(/^([^:]*[./][^:]*)(?::\d+(?:[-–:]\d+)?)$/, "$1"))) return false;
   try { return new URL(to, here).origin !== new URL(here).origin || /^[a-z][\w+.-]*:\/\//i.test(to); } catch { return false; }
 }
+/** An address, or another word with ":" such as "mailto:". "C:/a.png" is a file of Windows, and "%5C" is its "\\" in a link. */
+export const isAddress = (path: string): boolean => /^[a-z][\w+.-]*:|^\/\//i.test(path) && !/^[a-z]:(?:[\\/]|%5C)/i.test(path);
 /** What makes a name a part of a longer one. A dot behind it is the end of a sentence, unless an ending follows. */
-const BEFORE = /[\p{L}\p{M}\p{N}_/.~-]$/u, AFTER = /^(?:[\p{L}\p{M}\p{N}_/-]|\.[\p{L}\p{N}_])/u;
+// Not one set for all of them: at the end of a text, the engine of Node.js 26 and Chrome 146 misses a letter with a number over 65,535 there.
+const BEFORE = /(?:[\p{M}_/.~-]|\p{L}|\p{N})$/u, AFTER = /^(?:[\p{L}\p{M}\p{N}_/-]|\.[\p{L}\p{N}_])/u;
 type Wanted<T> = { words: string; of: T };
 /** Where these words stand in a text, in its order. The longest go first, and no letter belongs to two of them. `may`: if this place counts. */
 export function placesOf<T>(text: string, all: Wanted<T>[], may: (of: T, from: number, to: number) => boolean = () => true): { from: number; to: number; of: T }[] {

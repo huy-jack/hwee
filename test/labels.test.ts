@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { join, tmpdir } from "../src/path.ts";
 import { test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 
 process.env.DASHBOARD_STATE_DIR = mkdtempSync(join(tmpdir(), "labels-"));
 // A file from before there were labels.

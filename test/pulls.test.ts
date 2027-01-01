@@ -1,9 +1,9 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, tmpdir } from "../src/path.ts";
 import { after, beforeEach, test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { bucket, claude, type Ask } from "../scripts/made-up-tickets.ts";
 import type { Listed } from "../src/asking.ts";
 import type { Helper, Server } from "../src/connect.ts";

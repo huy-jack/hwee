@@ -1,7 +1,7 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "../src/path.ts";
 import { test } from "node:test";
 import { HttpError } from "../src/http.ts";
 import { firstSeen, ITEMS, loadSeen, marked, newsNow, newsOf, sawNews, unseen, type NewsItem } from "../src/news.ts";

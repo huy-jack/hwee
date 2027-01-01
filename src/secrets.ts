@@ -1,4 +1,4 @@
-import { join, resolve } from "node:path";
+import { isOdd, join, resolve, slash } from "./path.ts";
 import { PROFILES } from "./own.ts";
 import { DIR } from "./paths.ts";
 import { NORMAL_DIR, profiles, real } from "./profile.ts";
@@ -6,7 +6,7 @@ import { NORMAL_DIR, profiles, real } from "./profile.ts";
 /* Which files can hold keys, by their path. Nothing looks into a file, and no such list is complete. When in doubt, a name is on it. */
 
 /** Files that hold keys by their name. Their text never goes to the page. This short list is the one of the Changes view and of pull requests. */
-export const isSecret = (path: string) => /(^|\/)(\.env(\.(?!example$|sample$|template$)[^/]*)?|id_(rsa|ed25519|ecdsa)|[^/]*\.(pem|key|p12|pfx|keystore))$/i.test(path);
+export const isSecret = (path: string) => isOdd(path) || /(^|\/)(\.env(\.(?!example$|sample$|template$)[^/]*)?|id_(rsa|ed25519|ecdsa)|[^/]*\.(pem|key|p12|pfx|keystore))$/i.test(slash(path));
 
 export const KEYS_SAY = "This file can hold keys, so Hwee does not show it.";
 /** Written to be copied, with no real key in it. */
@@ -31,6 +31,8 @@ const FOLDERS = [
   /(^|\/)(\.mozilla|\.librewolf|\.waterfox|\.zen|ms-playwright-mcp|ms-playwright\/mcp-[^/]*|\.config\/(mozilla|google-chrome|chromium|bravesoftware|microsoft-edge|vivaldi|opera)[^/]*|snap\/(chromium|brave)|\.var\/app\/(org\.mozilla\.firefox|org\.chromium\.chromium|com\.google\.chrome|com\.brave\.browser|com\.microsoft\.edge|com\.google\.chromedev|com\.vivaldi\.vivaldi|com\.opera\.opera))\//,
   /(^|\/)library\/(application support\/(google\/chrome|chromium|bravesoftware|microsoft edge|vivaldi|com\.operasoftware\.opera|firefox|librewolf|zen|arc)[^/]*|safari|cookies|containers\/com\.apple\.safari)\//,
   /(^|\/)appdata\/(local|roaming)\/(google\/chrome|microsoft\/edge|bravesoftware|chromium|vivaldi|mozilla|opera software)[^/]*\//,
+  // Where Windows and its programs keep logins, and what you typed in PowerShell.
+  /(^|\/)appdata\/(local|roaming)\/(gcloud|github cli|gnupg|docker|microsoft\/(credentials|protect|crypto|vault|windows\/powershell\/psreadline))\//, /(^|\/)\.azure\//, /(^|\/)ntuser\.dat[^/]*$/,
 ].map((r) => new RegExp(r.source, "i")); // a Mac does not tell ".SSH" from ".ssh"
 
 /** What is left of the path inside this folder, or null. A folder can be a link, and the real path of a file then starts elsewhere. */
@@ -49,7 +51,9 @@ const NOTES = "projects/[^/]+/memory/", IN_NOTES = new RegExp(`^${NOTES}`, "i"),
 /** The notes that Claude keeps for itself. A project can have a folder "projects/app/memory" too, and that one is yours. */
 export const isNote = (full: string): boolean => SOME_NOTES.test(full) || claudeFolders().some((f) => fitsIn(full, f, IN_NOTES));
 /** For a full path. Ask with the path as it was named, and again with the real path behind its links. */
-export function canHoldKeys(full: string): boolean {
+export function canHoldKeys(path: string): boolean {
+  const full = slash(path);
+  if (isOdd(full)) return true;
   if (SAMPLE.test(full)) return false;
   if (isSecret(full) || NAMES.test(full.slice(full.lastIndexOf("/") + 1)) || FOLDERS.some((r) => r.test(full))) return true;
   // Hwee's own folders hold its password, the login keys and the browsers for Claude.

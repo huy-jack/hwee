@@ -1,5 +1,5 @@
 import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { HttpError } from "./http.ts";
 import { BUILD, type Build } from "./part.ts";
 import { CHANGES } from "./release.ts";

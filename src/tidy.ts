@@ -1,6 +1,6 @@
 import { fork } from "node:child_process";
-import { lstat, readdir, readlink, realpath, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readdir, readlink, rename, rm } from "node:fs/promises";
+import { join, realpath, WINDOWS } from "./path.ts";
 import { endControl, isShown, sharedBrowsers, VIEW_ENV, type Shared, type ToView } from "./browser.ts";
 import { HttpError } from "./http.ts";
 import { openSessions, shutBrowser, unshutBrowser } from "./link.ts";
@@ -24,6 +24,7 @@ const isAlive = (pid: number) => { try { process.kill(pid, 0); return true; } ca
 const parts = async (dir: string, name: string): Promise<string[]> => (OWN_NAME.test(name) ? (await readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => join(dir, e.name)) : [dir]);
 /** Chrome keeps a link here while it runs: the name of the computer and its process. A link that cannot be read counts as in use. */
 async function inUse(dir: string): Promise<boolean> {
+  if (WINDOWS) return lstat(join(dir, "lockfile")).then(() => true, (e: NodeJS.ErrnoException) => e.code !== "ENOENT"); // there Windows itself deletes this file when Chrome ends, also after a crash
   const to = await readlink(join(dir, "SingletonLock")).catch((e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? null : "?"));
   if (to === null) return false;
   const pid = Number(to.match(/-(\d+)$/)?.[1]);

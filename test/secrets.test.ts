@@ -1,9 +1,9 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, tmpdir } from "../src/path.ts";
 import { test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 
 // The browser profiles go outside the settings folder here, else the rule for the settings folder would hide theirs.
 process.env.DASHBOARD_BROWSERS_DIR = mkdtempSync(join(tmpdir(), "browsers-"));
@@ -17,6 +17,7 @@ const open = ["a/.env.example", "a/.env.sample", "a/credentials.json.example", "
 const alsoRefused = ["a/.ENV", "a/PROD.ENV", ".SSH/config", "a/.ssh/known_hosts", "a/id_ecdsa.bak", "a/x.tfstate.backup", ".claude/backups/.claude.json.backup.1", ".claude/history.jsonl", ".claude/projects/p/0a/tool-results/x.txt", ".claude/projects/p/0a/subagents/b.jsonl",
   "Library/Application Support/Google/Chrome/Default/Cookies", "Library/Application Support/Firefox/x", "Library/Cookies/x", ".config/chromium/x", ".config/BraveSoftware/x", "snap/chromium/common/x", ".var/app/org.mozilla.firefox/x", ".cache/ms-playwright-mcp/x/Cookies", ".config/hwee/profiles.json", ".config/claude-dashboard/profiles.json",
   ".cache/ms-playwright/mcp-chrome-profile/x", "AppData/Local/Google/Chrome/User Data/x", "AppData/Local/Microsoft/Edge/User Data/x", "AppData/Roaming/Mozilla/Firefox/x",
+  "AppData/Roaming/GitHub CLI/hosts.yml", "AppData/Roaming/gcloud/x.db", "AppData/Local/Microsoft/Credentials/x", "AppData/Roaming/Microsoft/Protect/x", "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt", ".azure/x.json", "NTUSER.DAT",
   ".config/mozilla/firefox/x.default/cookies.sqlite", ".var/app/com.google.ChromeDev/x", ".var/app/com.vivaldi.Vivaldi/x", ".var/app/com.opera.Opera/x"];
 const alsoOpen = ["a/sys/x.md", "a/proc/x.md", "a/.env.template", ".ssh/x.PUB", ".claude/plans/x.md", ".claude/worktrees/w/a.jsonl", "a/projects/p/0a.jsonl", "a/.config/x.md", "a/ssh/config", "a/my-service.json"];
 

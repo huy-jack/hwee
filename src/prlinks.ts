@@ -23,7 +23,7 @@ export const unique = (links: PrLink[]): PrLink[] => [...new Map(links.map((l) =
  */
 type Book = { next: number; /** Commands that wait for their answer. "push": all of its addresses count. "one": it can also be a list, so it counts only when it names one. */ calls: Map<string, "push" | "one">; links: Map<string, PrLink>; pushed: Map<string, Pushed> };
 export type Found = { links: PrLink[]; pushed: Pushed[] };
-const BASH = Buffer.from('"name":"Bash"'), TOOL = Buffer.from("BitbucketRepoPullRequest"), ANSWER = Buffer.from('"tool_result"'), HOST = Buffer.from("bitbucket.org/"), SAVED = Buffer.from('"type":"pr-link"'), CALL = Buffer.from('"tool_use"');
+const BASH = Buffer.from('"name":"Bash"'), POWER = Buffer.from('"name":"PowerShell"'), TOOL = Buffer.from("BitbucketRepoPullRequest"), ANSWER = Buffer.from('"tool_result"'), HOST = Buffer.from("bitbucket.org/"), SAVED = Buffer.from('"type":"pr-link"'), CALL = Buffer.from('"tool_use"');
 const ADDRESS = new RegExp(`https://bitbucket\\.org/(${PART}/${PART})/pull-requests/(?:(\\d{1,9})(?!\\w)|new\\?([^\\s"'<>\\\\]+))`, "gi");
 
 /** What the output of a command says. */
@@ -39,7 +39,7 @@ export function addressesIn(text: string): Found {
 /** A program or a script that makes a pull request: "create-pr.sh", "bkt pr create". */
 const MAKES = /(?:^|[^a-z])(?:create|open|make|new)[-_ ]?(?:pr|pull[-_ ]?request)(?![a-z])|(?:^|[^a-z])(?:pr|pull[-_ ]?request)[-_ ]?create(?![a-z])/i;
 function kindOf(name: string, input: any): "push" | "one" | null {
-  const command = name === "Bash" ? String(input?.command ?? "") : "";
+  const command = name === "Bash" || name === "PowerShell" ? String(input?.command ?? "") : "";
   if (/\bgit\b[^\n;&|]*\bpush\b/.test(command)) return "push";
   return command.includes("api.bitbucket.org") || MAKES.test(command) || (name.startsWith("mcp__") && /BitbucketRepoPullRequest/.test(`${name} ${input?.name ?? ""}`)) ? "one" : null;
 }
@@ -47,7 +47,7 @@ const textOf = (content: unknown): string => (typeof content === "string" ? cont
 /** The latest goes last. */
 const put = <T>(map: Map<string, T>, key: string, value: T) => { map.delete(key); map.set(key, value); };
 const bookOf = reader((): Book => ({ next: 0, calls: new Map(), links: new Map(), pushed: new Map() }), (book, line) => {
-  const calls = line.includes(CALL) && (line.includes(BASH) || line.includes(TOOL)), saved = line.includes(SAVED);
+  const calls = line.includes(CALL) && (line.includes(BASH) || line.includes(POWER) || line.includes(TOOL)), saved = line.includes(SAVED);
   const answers = book.calls.size > 0 && line.includes(ANSWER) ? [...book.calls.keys()].filter((id) => line.includes(id)) : [];
   if (!calls && !saved && !answers.length) return;
   if (!calls && !saved && !line.includes(HOST)) { for (const id of answers) book.calls.delete(id); return; }

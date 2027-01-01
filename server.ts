@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { execFileSync } from "node:child_process";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "./src/path.ts";
 import { findMedia, sendMedia } from "./src/media.ts";
 import { KEYS_SAY } from "./src/secrets.ts";
 import { showScreen, touchScreen, withBrowsers } from "./src/browser.ts";
@@ -55,6 +55,7 @@ import { BUILD, terminalPart } from "./src/part.ts";
 import { readOutput, readResults, readShot } from "./src/results.ts";
 import { DIR } from "./src/state.ts";
 import { readPage, rulesOf, sendFile } from "./src/static.ts";
+import { shellName, whenTold } from "./src/windows.ts";
 import { addComment, chooseTicket, connectTickets, forgetTickets, linksOf, listTickets, lookAgain, lookTicket, setStatus } from "./src/tickets.ts";
 import { findTranscript } from "./src/transcript.ts";
 import { tokenUse } from "./src/tokens.ts";
@@ -228,7 +229,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, carries: o.carries === true, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, carries: false, problem: e.message }));
     const all = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem), { errors } = all, { sessions, moves } = withMoves(all.sessions);
     const listed = await withPulls(await withAsking(await withBrowsers(sessions)));
-    return json(res, 200, { profile, profiles: shown(), sessions: listed, errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), awake: awakeNow(), health: withWaits(health(), open.waits), update: updateNow(), agenda: agendaOf(profile, listed), news: newsNow(), waiting: waitingNow(), ...can });
+    return json(res, 200, { profile, profiles: shown(), sessions: listed, errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), awake: awakeNow(), health: withWaits(health(), open.waits), update: updateNow(), agenda: agendaOf(profile, listed), news: newsNow(), waiting: waitingNow(), ...can, windows: shellName() });
   }
   if (url.pathname.startsWith("/api/terminals")) await admitTerminal(req);
   if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: (await openTerminals()).terminals });
@@ -770,9 +771,9 @@ beginAwake(settings().awake);
 const lookEnds = () => void askTailscale(PORT).then((t) => (t.address ? tellEnds(t.ends) : undefined)).catch((e: Error) => console.error(`Tailscale: ${e.message}`));
 lookEnds(); setInterval(lookEnds, 3_600_000);
 setInterval(() => { if (settings().idleHours) closeUnused(settings().idleHours).catch((e: Error) => console.error(`Unused sessions: ${e.message}`)); }, Number(process.env.DASHBOARD_IDLE_POLL_MS ?? 60_000));
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => {
+whenTold(() => {
   endHelpers(); stopAwake();
-  if (host) { host.stop(); shells?.stop(); process.exit(0); }
+  if (host) { shells?.stop(); return void host.stop().finally(() => process.exit(0)); }
   // What was asked already still gets its answer. An open page connects again by itself.
   server.close(() => process.exit(0));
   for (const page of pages) page.destroy();

@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { Worker } from "node:worker_threads";
 import { gunzipSync } from "node:zlib";
 import { EXT } from "./paths.ts";

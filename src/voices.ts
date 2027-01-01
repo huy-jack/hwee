@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { VOICE_DIR } from "./paths.ts";
 
 /** One download with everything in it, or some single files. Each has a known sum. */

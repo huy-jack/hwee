@@ -59,7 +59,7 @@ export type State = {
   installed: boolean;
   /** The hint for somebody new that comes next. "": none. */ steps: "start" | "ask" | ""; /** Of the guide and the hints. */ lang: "vi" | "en";
   /** If the computer really stays awake now. Null: not known yet. */ awake: Awake | null;
-  /** Memory and disk of the server. Null: nothing measures them. */ health: Health | null; /** New versions of Hwee. Null: not known. */ update: UpdateNow | null; /** False on a Linux without python3: there are no numbers, so the page shows nothing about them. */ measures: boolean; /** False on a Mac, and on a Linux without systemd: a session has no memory limit. */ limits: boolean;
+  /** Memory and disk of the server. Null: nothing measures them. */ health: Health | null; /** New versions of Hwee. Null: not known. */ update: UpdateNow | null; /** False on a Linux without python3: there are no numbers, so the page shows nothing about them. */ measures: boolean; /** False on a Mac, and on a Linux without systemd: a session has no memory limit. */ limits: boolean; /** What runs a command of yours on Windows. Empty: the computer has another system. */ windows: "" | "bash" | "powershell";
 };
 
 const NO_START: StartWith = { folder: "", model: "", effort: "", mode: "", worktree: false };
@@ -74,7 +74,7 @@ try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
   profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], labels: {}, recall: "", cleared: {}, moves: {}, waiting: {}, carries: false, tells: [], listErrors: [], listLoaded: false,
   settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", awake: false, updates: "tell" },
-  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, drives: "", viewer: null, toast: { text: "", shown: false }, agenda: null, begin: null, news: undefined, tab: store.get("hometab", "sessions") === "agenda" ? "agenda" : "sessions", speaking: null, saved: {}, installed: true, steps: nextHint(), awake: null, lang: kept === "vi" || kept === "en" ? kept : /^vi\b/i.test(navigator.language) ? "vi" : "en", health: null, update: null, measures: true, limits: true,
+  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, drives: "", viewer: null, toast: { text: "", shown: false }, agenda: null, begin: null, news: undefined, tab: store.get("hometab", "sessions") === "agenda" ? "agenda" : "sessions", speaking: null, saved: {}, installed: true, steps: nextHint(), awake: null, lang: kept === "vi" || kept === "en" ? kept : /^vi\b/i.test(navigator.language) ? "vi" : "en", health: null, update: null, measures: true, limits: true, windows: "",
 };
 const listeners = new Set<() => void>();
 export const get = () => state;

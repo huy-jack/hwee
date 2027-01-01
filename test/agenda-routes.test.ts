@@ -1,11 +1,11 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join, tmpdir } from "../src/path.ts";
 import { after, before, test } from "node:test";
+import { mkdtempSync, program } from "../scripts/temp.ts";
 import type { Agenda } from "../src/agenda.ts";
 import { hashPassword } from "../src/login.ts";
 
@@ -13,7 +13,7 @@ import { hashPassword } from "../src/login.ts";
 const PASSWORD = "test-only-1", dir = mkdtempSync(join(tmpdir(), "hwee-agenda-")), bin = mkdtempSync(join(tmpdir(), "hwee-agenda-gh-")), calls = join(bin, "calls");
 const pull = { number: 7, title: "Search page", url: "https://github.com/acme/shop/pull/7", isDraft: false, updatedAt: "2026-12-23T09:00:00Z", reviewDecision: "APPROVED", mergeable: "MERGEABLE", author: { login: "me" }, repository: { nameWithOwner: "acme/shop" }, latestReviews: { nodes: [] }, commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] } };
 writeFileSync(join(bin, "answer.json"), JSON.stringify({ data: { viewer: { login: "me" }, mine: { nodes: [pull] }, asked: { nodes: [] }, issues: { nodes: [] } } }));
-writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf x >> "${calls}"\ncat "${join(bin, "answer.json")}"\n`); chmodSync(join(bin, "gh"), 0o755);
+program(join(bin, "gh"), `#!/bin/sh\nprintf x >> "${calls}"\ncat "${join(bin, "answer.json")}"\n`);
 const asked = () => { try { return readFileSync(calls, "utf8").length; } catch { return 0; } };
 let port = 0, cookie = "", server: ChildProcess;
 const api = async (path: string, body?: object) => { const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: body ? "POST" : "GET", headers: { "content-type": "application/json", cookie }, body: body && JSON.stringify(body) }); return { status: r.status, data: await r.json() as any, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "" }; };
@@ -28,7 +28,7 @@ before(async () => {
   writeFileSync(join(dir, "tickets-off.json"), JSON.stringify({ acme: ["Linear", "Jira", "Bitbucket"], private: ["Linear", "Jira", "Bitbucket"] }));
   writeFileSync(join(dir, "profiles.json"), JSON.stringify({ profiles: [{ id: "acme", name: "Acme", dir: "~/.claude-acme", colour: "pink" }, { id: "private", name: "Private", dir: null, colour: "teal" }] }));
   await new Promise<void>((done, fail) => {
-    server = spawn(process.execPath, [join(import.meta.dirname, "../server.ts")], { env: { ...process.env, HOME: dir, PATH: `${bin}:${process.env.PATH}`, DASHBOARD_STATE_DIR: dir, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+    server = spawn(process.execPath, [join(import.meta.dirname, "../server.ts")], { env: { ...process.env, HOME: dir, USERPROFILE: dir, PATH: `${bin}${delimiter}${process.env.PATH}`, DASHBOARD_STATE_DIR: dir, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1" }, stdio: ["ignore", "pipe", "inherit"] });
     server.stdout!.on("data", (d) => { if (String(d).includes("Hwee on")) done(); }); server.once("exit", (code) => fail(new Error(`The server ended: ${code}`)));
   });
   cookie = (await api("/api/login", { password: PASSWORD })).cookie;

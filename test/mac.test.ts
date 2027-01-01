@@ -1,12 +1,13 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, tmpdir, WINDOWS } from "../src/path.ts";
 import { after, test } from "node:test";
+import { mkdtempSync, program as script } from "../scripts/temp.ts";
 
-/* The parts for a Mac. They run here on Linux: its ps knows the same questions. The answers of a real Mac are below as text. */
+/* The parts for a Mac. They run on Linux too: its ps knows the same questions. The answers of a real Mac are below as text. */
+const mac = WINDOWS ? test.skip : test;
 process.env.DASHBOARD_PLATFORM = "darwin";
 delete process.env.XDG_RUNTIME_DIR;
 // A Claude folder of its own: the notes below must never land in a real one.
@@ -25,7 +26,7 @@ async function program(name = "claude"): Promise<number> {
   return child.pid!;
 }
 
-test("Mac: the list of programs, also with spaces in a name and a day of one digit", () => {
+mac("Mac: the list of programs, also with spaces in a name and a day of one digit", () => {
   const all = parsePs(`    1     0 Ss   Sat Dec  5 08:01:02 2026     /sbin/launchd
   812     1 S    Thu Dec 24 01:02:03 2026     /Applications/Visual Studio Code.app/Contents/MacOS/Electron
  4711  4700 S+   Thu Dec 24 03:04:05 2026     claude --resume
@@ -37,7 +38,7 @@ ${process.pid}     1 R    Thu Dec 24 03:04:05 2026     node
   assert.throws(() => parsePs(""), "an empty list must not mean that everything ended");
   assert.throws(() => parsePs("    1     0 Ss   Sat Dec  5 08:01:02 2026     /sbin/launchd\n"), "a list without this very process is not the whole list");
 });
-test("Mac: the window that a session is in has a name", () => {
+mac("Mac: the window that a session is in has a name", () => {
   const of = (...above: string[]) => nameHolder("cli", above).app;
   assert.equal(of("-zsh", "login -pf me", "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"), "Terminal");
   assert.equal(of("-zsh", "/Applications/iTerm.app/Contents/MacOS/iTerm2"), "iTerm");
@@ -45,14 +46,14 @@ test("Mac: the window that a session is in has a name", () => {
   assert.equal(of("/bin/zsh -il", "/Applications/Cursor.app/Contents/MacOS/Cursor"), "Cursor");
   assert.equal(of("vim /Applications/Cursor.app/x"), "");
 });
-test("Mac: only a process that is really gone is over", async () => {
+mac("Mac: only a process that is really gone is over", async () => {
   const pid = await program();
   assert.equal(await isOver(pid), false);
   assert.equal(await isOver(pid, "1"), true, "the same number with another start");
   process.kill(pid, "SIGKILL"); await new Promise((r) => setTimeout(r, 200));
   assert.equal(await isOver(pid), true);
 });
-test("Mac: a session in a terminal is closed only when the process is Claude and older than its note", async () => {
+mac("Mac: a session in a terminal is closed only when the process is Claude and older than its note", async () => {
   const profile = "test", dir = join(CLAUDE, "sessions"), id = "11111111-1111-4111-8111-111111111111";
   mkdirSync(dir, { recursive: true });
   const note = (pid: number, more = {}) => writeFileSync(join(dir, `${pid}.json`), JSON.stringify({ pid, sessionId: id, kind: "interactive", entrypoint: "cli", startedAt: Date.now() + 1000, procStart: "in a form that nobody told us", ...more }));
@@ -68,7 +69,7 @@ test("Mac: a session in a terminal is closed only when the process is Claude and
   assert.equal(await isOver(right), true);
   assert.equal(isHolder({ sessionId: id, kind: "interactive" }, (await psNow()).get(reused)!, id), false, "a note without its time");
 });
-test("Mac: no groups, no wait when macOS does not answer, and the places of a Mac", async () => {
+mac("Mac: no groups, no wait when macOS does not answer, and the places of a Mac", async () => {
   await prepareGroups(); await room();
   const { child, limitGb } = start("true", [], { env: process.env, stdio: "ignore" });
   assert.equal(limitGb, 0); assert.equal(child.spawnfile, "true"); assert.equal(groupState(child.pid), null);
@@ -94,7 +95,7 @@ Anonymous pages:                          518400.
 Pages stored in compressor:               400000.
 Pages occupied by compressor:             192000.
 `;
-test("Mac: memory is counted as Activity Monitor does, and macOS says how bad it is", () => {
+mac("Mac: memory is counted as Activity Monitor does, and macOS says how bad it is", () => {
   const m = parseMemory(SYSCTL(1), VM_STAT); // (518400 - 6400 + 128000 + 192000) pages of 16 KB are 13000 MB
   assert.deepEqual(m, { avail_mb: 3_384, total_mb: 16_384, swap_used_mb: 1_023, swap_total_mb: 2_048, psi_full: 0, pressure: 1 });
   const row = (level: number, avail_mb = 300, t = 0) => ({ ...m, avail_mb, pressure: level, t: new Date(1_800_000_000_000 + t * 1000).toISOString() });
@@ -104,10 +105,10 @@ test("Mac: memory is counted as Activity Monitor does, and macOS says how bad it
   assert.deepEqual([of(1).ram.limits, of(1).windows, of(1).system.name], [null, null, "macOS"]);
   assert.equal(toHealth(step(FIRST_WATCH, { ...m, ...row(1), swap_total_mb: 0 }), 1_800_000_016_000)!.swap, null, "a Mac that never needed swap has none");
 });
-test("Mac: without the word of macOS there are no numbers, and not a guess", () => {
+mac("Mac: without the word of macOS there are no numbers, and not a guess", () => {
   for (const [sysctl, vm] of [[SYSCTL(""), VM_STAT], [SYSCTL(3), VM_STAT], ["", VM_STAT], [SYSCTL(1), ""], [SYSCTL(1), VM_STAT.replace("Anonymous", "Other")]]) assert.throws(() => parseMemory(sysctl, vm), /does not know/);
 });
-test("Mac: a session counts with what it started, and the background service with nothing", () => {
+mac("Mac: a session counts with what it started, and the background service with nothing", () => {
   const p = (parent: number, command: string) => ({ parent, command, began: 0 });
   const all = new Map([[1, p(0, "/sbin/launchd")], [10, p(1, "-zsh")], [11, p(10, "claude --resume")], [12, p(11, "npm exec mcp")], [13, p(12, "node mcp.js")], [14, p(11, "claude -p help")],
     [20, p(11, "/Users/me/.local/share/claude/versions/2.1.0 daemon run")], [21, p(20, "claude bg-pty-host")], [22, p(21, "claude --bg-spare")], [30, p(1, "node server.js")], [31, p(30, "/opt/x/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude --print")],
@@ -118,8 +119,8 @@ test("Mac: a session counts with what it started, and the background service wit
   assert.throws(() => parseSizes("    1\n 4711\n"), /did not tell/, "no sizes is not the same as 0 MB");
   assert.deepEqual([...parseFolders("p11\nfcwd\nn/Users/me/dev/shop\np22\nfcwd\nn/Users/me/a b\n")], [[11, "/Users/me/dev/shop"], [22, "/Users/me/a b"]]);
 });
-test("Mac: after a restart the sessions wait while macOS says critical, and not at a warning", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "sysctl-test-")), path = process.env.PATH, level = (n: number) => { writeFileSync(join(dir, "sysctl"), `#!/bin/sh\n[ "$2" = kern.memorystatus_vm_pressure_level ] && echo ${n}\n`); chmodSync(join(dir, "sysctl"), 0o755); };
+mac("Mac: after a restart the sessions wait while macOS says critical, and not at a warning", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sysctl-test-")), path = process.env.PATH, level = (n: number) => { script(join(dir, "sysctl"), `#!/bin/sh\n[ "$2" = kern.memorystatus_vm_pressure_level ] && echo ${n}\n`); };
   process.env.PATH = `${dir}:${path}`;
   try {
     level(2); await room(); assert.equal(isWaiting(), false);

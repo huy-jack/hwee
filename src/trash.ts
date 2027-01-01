@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, link, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, unlink, utimes, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { chmod, copyFile, link, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, unlink, utimes, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, WINDOWS } from "./path.ts";
 import { DELETED_DIR } from "./paths.ts";
 
 /* "Recently deleted": a file that you delete here moves to a folder of Hwee and can come back for 7 days. One press of Delete is one batch: a folder with the files, and a list of where they were. */
@@ -26,7 +26,13 @@ const isThere = (path: string) => lstat(path).then(() => true, (e) => !["ENOENT"
 const placeOf = async (b: Batch, i: number): Promise<string | null> => { for (const p of [held(b.id, i), aside(b.id, i, b.files[i].path)]) if (await isThere(p)) return p; return null; };
 /** A name beside the place, for a copy that comes back. */
 const half = (id: string, i: number, path: string) => `${aside(id, i, path)}.back`;
-const sync = async (path: string) => { const f = await open(path); try { await f.sync(); } finally { await f.close(); } };
+const sync = async (path: string) => {
+  // Windows does this only for a file that it may write, and never for a folder.
+  const s = WINDOWS ? await lstat(path) : null, shut = s !== null && !(s.mode & 0o200);
+  if (s?.isDirectory()) return;
+  if (shut) await chmod(path, 0o600);
+  try { const f = await open(path, WINDOWS ? "r+" : "r"); try { await f.sync(); } finally { await f.close(); } } finally { if (shut) await chmod(path, 0o400); }
+};
 
 /** The whole file is on the disk before this ends. */
 async function copy(from: string, to: string): Promise<void> {

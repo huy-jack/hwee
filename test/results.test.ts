@@ -1,9 +1,9 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { join, tmpdir } from "../src/path.ts";
 import { test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { linksIn, plainText, readOutput, readResults } from "../src/results.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "results-")), tasks = join(dir, "00000000-0000-4000-8000-000000000001", "tasks");

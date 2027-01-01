@@ -2,7 +2,7 @@ import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, WINDOWS } from "../src/path.ts";
 import { beforeEach, test } from "node:test";
 import { png, T, talk } from "../scripts/made-up-talk.ts";
 import { clean, inGit, locksIn, mentionsOf } from "../src/clean.ts";
@@ -42,9 +42,10 @@ test("a file that is older than the session by its own age stays, also when it w
 });
 
 test("Git: a file in a folder below, in a worktree, with a strange name, and a folder that Git cannot read", async () => {
-  const t = talk(), names = ["deep/in/a b.png", "[x]*.png", "ảnh\n.png"]; for (const n of names) t.file(n); const free = t.file("x.png");
+  // Windows has no "*" and no line end in a name.
+  const t = talk(), odd = WINDOWS ? "[x].png" : "[x]*.png", names = ["deep/in/a b.png", odd, WINDOWS ? "ảnh.png" : "ảnh\n.png"]; for (const n of names) t.file(n); const free = t.file("x.png");
   git(t.cwd, "init", "-q"); git(t.cwd, "add", ...names.map((n) => `:(literal)${n}`)); git(t.cwd, "commit", "-qm", "x"); git(t.cwd, "worktree", "add", "-q", join(t.cwd, "tree"));
-  const all = [...names, "tree/[x]*.png"].map((n) => join(t.cwd, n)), { saved, unsure } = await inGit([...all, free]);
+  const all = [...names, `tree/${odd}`].map((n) => join(t.cwd, n)), { saved, unsure } = await inGit([...all, free]);
   assert.deepEqual([all.filter((p) => !saved.has(p)), saved.has(free), unsure.size], [[], false, 0]);
   const broken = talk(), file = broken.file("a.png"); writeFileSync(join(broken.cwd, ".git"), "gitdir: /not/there\n");
   const said = await inGit([file]); assert.ok(said.unsure.has(file), "when Git fails for another reason, the file stays");

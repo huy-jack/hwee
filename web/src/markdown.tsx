@@ -8,15 +8,16 @@ import { Drawing } from "./drawing.tsx";
 import { openFile } from "./files.tsx";
 import { Sets } from "./media.tsx";
 import { get } from "./state.ts";
-import { leadsAway, namesFinished } from "./text.ts";
+import { isAddress, leadsAway, namesFinished } from "./text.ts";
 import { CopyButton } from "./ui.tsx";
 
 /* ---------- files you can look at: Markdown, images, sound and video ---------- */
 const PICTURES = "png|jpe?g|gif|webp", PLAYED = "mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac", ALL = `md|markdown|${PICTURES}|${PLAYED}`;
 export const IMAGE = new RegExp(`\\.(${PICTURES})$`, "i"), MEDIA = new RegExp(`\\.(${PLAYED})$`, "i"), SHOWN = new RegExp(`\\.(${ALL})$`, "i");
 /** A path to a file of one of these types. */
-const pathTo = (types: string) => new RegExp(`(?<![\\p{L}\\p{N}_/:.~@-])(?:~\\/|\\/|(?:\\.{1,2}\\/)+)?(?:[\\p{L}\\p{N}_@.+-]+\\/)*[\\p{L}\\p{N}_@.+-]+\\.(?:${types})(?![\\p{L}\\p{N}_/-])`, "giu");
-const ANY = new RegExp(`\\.(${ALL})`, "i"), TO_ANY = pathTo(ALL), TO_MEDIA = pathTo(`${PICTURES}|${PLAYED}`);
+const pathTo = (types: string, top = "", slash = "\\/") => new RegExp(`(?<![\\p{L}\\p{N}_/:.~@-])(?:${top}~${slash}|${slash}|(?:\\.{1,2}${slash})+)?(?:[\\p{L}\\p{N}_@.+-]+${slash})*[\\p{L}\\p{N}_@.+-]+\\.(?:${types})(?![\\p{L}\\p{N}_/-])`, "giu");
+const ANY = new RegExp(`\\.(${ALL})`, "i"), TYPES = [ALL, `${PICTURES}|${PLAYED}`];
+const PATHS = { "": TYPES.map((t) => pathTo(t)), /** Also "C:\\Users\\you\\a.png". */ windows: TYPES.map((t) => pathTo(t, "[A-Za-z]:[\\\\/]|", "[\\\\/]")) };
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]>, ...kids: (Node | string)[]) => { const node = Object.assign(document.createElement(tag), props); node.append(...kids); return node; };
 type From = () => void;
 const docLink = (label: string, path: string, base: string, from?: From) => { const a = element("a", { className: "doclink", href: "#", title: `Preview ${path}`, onclick: (e) => { e.preventDefault(); openFile(path, base, from); } }, label); a.dataset.path = path; return a; };
@@ -38,7 +39,8 @@ function spotsIn(node: HTMLElement): SetSpot[] {
 function holdFiles(node: HTMLElement) {
   for (const a of node.querySelectorAll<HTMLAnchorElement>("a[data-href], a[href]")) {
     const href = a.getAttribute("href"), to = href ?? a.dataset.href!, path = to.replace(/#.*$/, "");
-    if (href !== null && (leadsAway(href, location.href) || (!/^[a-z][\w+.-]*:|^\/\//i.test(path) && (IMAGE.test(path) || MEDIA.test(path))))) { delete a.dataset.href; continue; } // linkDocs has the pictures, video and sound
+    if (href === null && !isAddress(path) && (IMAGE.test(path) || MEDIA.test(path))) { a.setAttribute("href", to); delete a.dataset.href; continue; } // "C:/a.png" looked like a strange address and was taken away. The next step makes a button of it
+    if (href !== null && (leadsAway(href, location.href) || (!isAddress(path) && (IMAGE.test(path) || MEDIA.test(path))))) { delete a.dataset.href; continue; } // linkDocs has the pictures, video and sound
     const words = element("span", {}, ...a.childNodes); words.dataset.href = to; a.replaceWith(words);
   }
 }
@@ -47,7 +49,7 @@ function linkDocs(node: HTMLElement, base: string, answer: boolean, from?: From)
   if (!ANY.test(node.innerHTML)) return;
   for (const a of node.querySelectorAll("a[href]")) {
     const path = a.getAttribute("href")!.replace(/#.*$/, "");
-    if (/^[a-z][\w+.-]*:|^\/\//i.test(path) || !SHOWN.test(path)) continue;
+    if (isAddress(path) || !SHOWN.test(path)) continue;
     let plain = path; try { plain = decodeURIComponent(path); } catch { /* a real % in the name */ }
     const link = docLink(a.textContent, plain, base, from);
     if (a.classList.contains("image")) link.dataset.image = "";
@@ -57,7 +59,7 @@ function linkDocs(node: HTMLElement, base: string, answer: boolean, from?: From)
   while (walk.nextNode()) if (!walk.currentNode.parentElement!.closest("a, pre, button, [data-href]")) texts.push(walk.currentNode as Text);
   for (const t of texts) {
     const parts: (Node | string)[] = []; let at = 0;
-    for (const m of t.data.matchAll(answer ? TO_MEDIA : TO_ANY)) { parts.push(t.data.slice(at, m.index), docLink(m[0], m[0], base, from)); at = m.index + m[0].length; }
+    for (const m of t.data.matchAll(PATHS[get().windows && "windows"][answer ? 1 : 0])) { parts.push(t.data.slice(at, m.index), docLink(m[0], m[0], base, from)); at = m.index + m[0].length; }
     if (at) t.replaceWith(...parts, t.data.slice(at));
   }
 }
@@ -74,7 +76,7 @@ export function render(text: string, { base = get().view?.session?.cwd ?? "", br
   // Check boxes and images are not allowed below, so they become text first.
   const drawn = (marked.parse(text, { gfm: true, breaks, async: false }) as string).replace(/<input\b[^>]*type="checkbox"[^>]*>/g, (box) => (/\schecked/.test(box) ? "☑" : "☐")).replace(/<img\b[^>]*>/g, (img) => {
     const name = `[Image: ${img.match(/\salt="([^"]*)"/)?.[1] || "no name"}]`, src = img.match(/\ssrc="([^"]*)"/)?.[1] ?? "";
-    return (IMAGE.test(src) || MEDIA.test(src)) && !/^[a-z][\w+.-]*:|^\/\//i.test(src) ? `<a href="${src}" class="image">${name}</a>` : `<em>${name}</em>`; // a file on the server opens in the preview
+    return (IMAGE.test(src) || MEDIA.test(src)) && !isAddress(src) ? `<a href="${src}" class="image">${name}</a>` : `<em>${name}</em>`; // a file on the server opens in the preview
   });
   const html = answer ? drawn.replace(/<a href="([^"]*)"/g, '<a data-href="$1" href="$1"') : drawn; // DOMPurify takes "server.ts:120" away
   node.innerHTML = DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form", "input", "img"], FORBID_ATTR: ["style"] });
@@ -92,7 +94,7 @@ export function render(text: string, { base = get().view?.session?.cwd ?? "", br
     }
     const head = element("div", { className: "codehead" }, element("span", { textContent: language })), box = element("div", { className: "code" });
     pre.replaceWith(box); box.append(head, pre);
-    return { head, pre, language, text: source, open, paths: sets && source.split("\n").every((l) => !l.trim() || /^~?\/\S*$/.test(l.trim())) };
+    return { head, pre, language, text: source, open, paths: sets && source.split("\n").every((l) => !l.trim() || (/^~?\/\S*$/.test(l.trim()) || (get().windows && /^[a-z]:[\\/]\S*$/i.test(l.trim())))) };
   });
   if (base !== null) linkDocs(node, base, answer, from); // a file links its own paths
   return { sets: sets ? spotsIn(node) : [], nodes: [...node.childNodes], codes, finished: sets && namesFinished(text) };

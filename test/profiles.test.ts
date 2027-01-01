@@ -1,9 +1,9 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, join, tmpdir, WINDOWS } from "../src/path.ts";
 import { beforeEach, test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { claudeEnv, dirOf, foundDirs, ownerOf, parseProfiles, profiles, wrongFolder, findProfile, maySend } from "../src/profile.ts";
 import { details, loginCommand, removeProfile, saveProfile, shown } from "../src/profiles.ts";
 import { belonging } from "../src/sessions.ts";
@@ -70,6 +70,9 @@ test("a profile with keys gets the key, but no login token and no other folder",
 });
 test("the login command works in a terminal, also with a space in the folder", () => {
   assert.equal(loginCommand({ dir: null }), "claude auth login");
+  if (WINDOWS) {
+    assert.equal(loginCommand({ dir: `${HOME}/a b'c` }), `$env:CLAUDE_CONFIG_DIR = '${HOME}/a b''c'; claude auth login; Remove-Item Env:CLAUDE_CONFIG_DIR`, "for PowerShell"); assert.equal(loginCommand({ dir: null }), "claude auth login"); return;
+  }
   assert.equal(loginCommand({ dir: `${HOME}/.claude-b` }), "CLAUDE_CONFIG_DIR=~/.claude-b claude auth login");
   assert.equal(loginCommand({ dir: `${HOME}/a b'c` }), `CLAUDE_CONFIG_DIR='${HOME}/a b'\\''c' claude auth login`);
   assert.deepEqual(details().profiles.map((p) => [p.dir, p.normal]), [["~/.claude-acme", false], ["~/.claude", true]]);
@@ -80,7 +83,7 @@ test("finds the folders that Claude Code uses, each one once", () => {
   assert.deepEqual(foundDirs(home, [join(home, ".claude-work")]), [join(home, ".claude")]);
   rmSync(home, { recursive: true });
 });
-test("a long path does not break the socket", () => {
+test("a long path does not break the socket", { skip: WINDOWS && "a pipe has a short name always" }, () => {
   const long = `/home/${"x".repeat(120)}`;
   assert.equal(socketAt("/home/me/.config/hwee", 5197, "/run/user/1000"), "/home/me/.config/hwee/host-5197.sock");
   const other = socketAt(long, 5197, "/run/user/1000");

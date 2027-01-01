@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, replaceSync } from "./path.ts";
 import type { Profile } from "./profile.ts";
 import { DIR } from "./state.ts";
 
@@ -14,7 +14,7 @@ export const savedPrompts = (profile: Profile): string[] => all()[profile] ?? FI
 function change(profile: Profile, prompts: string[]): string[] {
   mkdirSync(dirname(FILE), { recursive: true, mode: 0o700 });
   writeFileSync(`${FILE}.new`, JSON.stringify({ ...all(), [profile]: prompts }, null, 2), { mode: 0o600 });
-  renameSync(`${FILE}.new`, FILE);
+  replaceSync(`${FILE}.new`, FILE);
   return prompts;
 }
 export const addPrompt = (profile: Profile, text: string) => { const now = savedPrompts(profile); return now.includes(text) ? now : now.length >= MAX ? null : change(profile, [...now, text]); };

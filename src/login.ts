@@ -1,12 +1,12 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, replaceSync } from "./path.ts";
 
 /** Written beside the old one first, so a crash never leaves half a secret. Only you can read it. */
 export function writeSecret(path: string, value: string): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(`${path}.new`, `${value}\n`, { mode: 0o600 });
-  renameSync(`${path}.new`, path);
+  replaceSync(`${path}.new`, path);
 }
 
 /** Only a salted hash is saved, so the file does not show the password. */

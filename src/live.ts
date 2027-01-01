@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { join, slash, WINDOWS } from "./path.ts";
+import { shellName } from "./windows.ts";
 import type { Readable, Writable } from "node:stream";
 import { query, type CanUseTool, type EffortLevel, type HookCallbackMatcher, type McpServerConfig, type McpServerStatus, type ModelInfo, type Options, type PermissionResult, type PermissionUpdate, type Query, type SDKRateLimitInfo, type SDKUserMessage, type SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import type { Uses } from "./door.ts";
@@ -13,7 +14,7 @@ import { claudeEnv, FILES_DIR, sessionEnv, type Profile } from "./profile.ts";
 import type { Open } from "./reopen.ts";
 import type { Ask, Names, Option, Session } from "./sessions.ts";
 import { isGood, stopOf, stopOfRetry, type Stop } from "./stop.ts";
-import { killGroup, runShell, type Shell } from "./shell.ts";
+import { runShell, type Shell } from "./shell.ts";
 import { readTodos, RUNS_ON, statusLine, toItems, toolDiff, type Item, type Todo } from "./transcript.ts";
 
 export type Pending = {
@@ -107,21 +108,24 @@ export function listAsk(pending: Pending[]): Ask | undefined {
   const text = [command, file_path, questions?.[0]?.question].find((t) => typeof t === "string") as string | undefined ?? "";
   // Only a short, plain command can be judged from the list. An option or a hidden character needs the full view.
   const plain = Object.keys(p.input).every((k) => ["command", "description", "timeout"].includes(k)) && !/[^\P{C}\n\t]/u.test(text);
-  const whole = p.tool === "Bash" && command === text && plain && text.trim() !== "" && text.length <= 300 && text.split("\n").length <= 8;
+  const whole = (p.tool === "Bash" || p.tool === "PowerShell") && command === text && plain && text.trim() !== "" && text.length <= 300 && text.split("\n").length <= 8;
   const options = p.tool === "AskUserQuestion" ? listOptions(questions) : undefined;
   return { requestId: p.requestId, tool: p.tool, text: text.slice(0, 300), whole, more: pending.length - 1, ...(options && { options }) };
 }
 
 /** The page puts a Run button on every such block, so a block must be ready to run as it is. */
-const RUN_RULE = `The user reads your answers in a web page. Each fenced block marked bash has a Run button there: it runs the whole block with bash on this computer, in this session's folder, for at most 2 minutes. So when you give the user a command to run, put it in its own bash block, complete and ready to run: one task for each block, without a prompt sign, output or explanation in it. Write a part that the user must fill in as <name>. Mark a block as text when it is an example, output, or a command for another computer.`;
+const SHELL = shellName() || "bash";
+const RUN_RULE = `The user reads your answers in a web page. Each fenced block marked ${SHELL} has a Run button there: it runs the whole block with ${{ bash: WINDOWS ? "Git Bash" : "bash", powershell: "PowerShell" }[SHELL]} on this computer, in this session's folder, for at most 2 minutes. So when you give the user a command to run, put it in its own ${SHELL} block, complete and ready to run: one task for each block, without a prompt sign, output or explanation in it. Write a part that the user must fill in as <name>. Mark a block as text when it is an example, output, or a command for another computer.`;
 /** Claude cannot log in for you, and must not ask for a password in the conversation: that is saved. */
 const BROWSER_RULE = `The user can see and use the browser of your Playwright tools from this web page, with the Browser button. When a page needs something that only the user can do (log in, a password, a code, a captcha, a payment), never ask for the secret itself. Leave the browser open on that page, then call AskUserQuestion: one question, with exactly the options "Done" and "Skip this". Say in one short sentence which site it is and what it needs, for example "shop.example.com needs your login." Do not explain any buttons: the page shows them. After the answer, look at the page again before you go on. While the user has control of the browser, your browser tools are refused: do not work around it, but wait with AskUserQuestion. Nobody tells you when the browser is free: after each new answer or message of the user, try your step again. The user can also let you work in their own Chrome, with their logins: then you have the browser tools of a server named my-chrome, and the other browser tools are refused. There you can only open the sites that the user allows, in a window of that Chrome.`;
 /** The page draws these (web/src/drawing.tsx). A terminal does not, so this is only for sessions of the dashboard. */
 const DRAW_RULE = `The page draws a fenced block marked mermaid as a picture. When you show the user a diagram in an answer or a plan (boxes with arrows, a flow, a sequence, states, or tables with their relations), write it as a mermaid block, not as text characters. This replaces every other instruction to draw ASCII diagrams, because this page shows pictures. It is not for files, commit messages, tickets or posts: those keep their own rules. Prefer a flow that goes down (flowchart TB) and short labels, because the page is narrow. Do not set colours or a theme: the page has its own. Put a label with special characters in double quotes. Keep a plain text block for a folder tree or a field-by-field list.`;
+/** A path with "\\" would lose some of them in Markdown. */
+const [FULL, ROOT_OF] = WINDOWS ? ["with its drive and with / between its parts", "C:/"] : ["from the first /", "/"];
 /** The page shows these files in the answer (web/src/media.tsx). Each session has its own folder, so a second "after.png" never takes the place of another one. */
-const showRule = (id: string) => `The page shows images, videos and sound files right in your answer. When a result can be seen or heard, show the user the few files that prove it: one Markdown image for each, on its own line, as ![short caption](/full/path/file.png). Videos and sound files use the same form. Always write the full path, from the first /, never shortened. Put the most important first, and "before" directly in front of "after". Do not show what you only looked at for yourself. When you make a new file only to show it and you can choose its place, save it in ${join(FILES_DIR, "shown", id.slice(0, 8))} (make the folder first), not in the project. Else give the path where it is, and do not copy it. This is for your answers here, not for files, commit messages, pull requests, tickets or posts.`;
+const showRule = (id: string) => `The page shows images, videos and sound files right in your answer. When a result can be seen or heard, show the user the few files that prove it: one Markdown image for each, on its own line, as ![short caption](${ROOT_OF}full/path/file.png). Videos and sound files use the same form. Always write the full path, ${FULL}, never shortened. Put the most important first, and "before" directly in front of "after". Do not show what you only looked at for yourself. When you make a new file only to show it and you can choose its place, save it in ${join(FILES_DIR, "shown", id.slice(0, 8))} (make the folder first), not in the project. Else give the path where it is, and do not copy it. This is for your answers here, not for files, commit messages, pull requests, tickets or posts.`;
 /** The words make a card (web/src/cards.tsx). Without them the files of an answer still open: this only asks for a full path on a line of its own. */
-const FILE_RULE = "The user can open and download files from your answer, also on a phone. When you made a file for the user, such as a PDF, a spreadsheet or a report, name it in your last answer as a Markdown link on its own line, with the full path from the first /: `[report.pdf](</full/path/report.pdf>)`. Name only the files that the user needs. This is for your answers here, not for files, commit messages, pull requests, tickets or posts.";
+const FILE_RULE = `The user can open and download files from your answer, also on a phone. When you made a file for the user, such as a PDF, a spreadsheet or a report, name it in your last answer as a Markdown link on its own line, with the full path ${FULL}: \`[report.pdf](<${ROOT_OF}full/path/report.pdf>)\`. Name only the files that the user needs. This is for your answers here, not for files, commit messages, pull requests, tickets or posts.`;
 export type Catalog = { commands: SlashCommand[]; models: ModelInfo[] };
 const catalogs = new Map<string, { at: number; value: Promise<Catalog> }>();
 
@@ -506,7 +510,7 @@ export class LiveSession {
   run(command: string): string { return this.#shell(command); }
   stopShell(id: string): boolean {
     const shell = this.#shells.get(id);
-    if (shell) killGroup(shell.child);
+    shell?.stop();
     return shell !== undefined;
   }
 
@@ -551,7 +555,7 @@ export class LiveSession {
   /** Claude first. A command that you started goes on then, and has a Stop button of its own; without work of Claude, this stops it. */
   async interrupt(): Promise<void> {
     if (this.busy || !this.#shells.size) return void (await this.#query.interrupt());
-    for (const { child } of this.#shells.values()) killGroup(child);
+    for (const s of this.#shells.values()) s.stop();
   }
   isWaiting(uuid: string): boolean { return this.items.some((i) => i.kind === "user" && i.uuid === uuid && i.queued === true); }
   /**
@@ -595,9 +599,9 @@ export class LiveSession {
     return true;
   }
   /** Closes, and waits until its process has ended: until then it can still write. */
-  async end(): Promise<void> {
+  async end(restart = false): Promise<void> {
     const child = this.#process?.child;
-    this.close();
+    this.close(restart);
     if (!child || child.exitCode !== null || child.signalCode !== null) return;
     await new Promise<void>((done) => {
       const force = setTimeout(() => child.kill("SIGKILL"), 8_000);
@@ -644,7 +648,7 @@ export class LiveSession {
     this.#emitStatus();
   }
   /** `restart`: the dashboard stops, and opens this session again. */
-  close(restart = false): void { if (!restart && !this.#ended) this.#note(false); this.#ended = true; this.#wake?.(); this.#query.close(); }
+  close(restart = false): void { if (!restart && !this.#ended) this.#note(false); this.#ended = true; this.#wake?.(); if (restart) for (const s of this.#shells.values()) s.stop(true); this.#query.close(); }
 
   async *#input(): AsyncGenerator<SDKUserMessage> {
     await this.#own; // else the first step could open the browser of another session
@@ -680,7 +684,7 @@ export class LiveSession {
         if (m.type === "system" && m.subtype === "init") {
           // After /clear. The id in "conversation_reset" is not the one the conversation is saved under.
           if (m.session_id !== this.id) this.#move(m.session_id);
-          if (this.#inWorktree) this.cwd = m.cwd;
+          if (this.#inWorktree) this.cwd = slash(m.cwd);
           this.init = { skills: m.skills, apiKeySource: m.apiKeySource, model: m.model };
           if (typeof m.effort === "string") this.effort = m.effort;
           this.#emitStatus();
@@ -752,7 +756,7 @@ export class LiveSession {
       this.#begun({ ok: false, ...(this.#refused ?? { why: this.#process?.said.trim() || "The new session closed before Claude had answered.", stop: null }) });
       this.#wake?.();
       clearTimeout(this.#heldUntil);
-      for (const { child } of this.#shells.values()) killGroup(child);
+      for (const s of this.#shells.values()) s.stop();
       for (const w of [...this.#waiting.values()]) w.settle({ behavior: "deny", message: "The session was closed." });
       live.delete(this.id);
       this.#emit({ type: "closed" });

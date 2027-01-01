@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
-import { basename } from "node:path";
+import { basename, WINDOWS } from "./path.ts";
 import type { IPty } from "@lydell/node-pty";
 import serialize from "@xterm/addon-serialize";
 import headless from "@xterm/headless";
@@ -8,6 +8,7 @@ import type { WebSocket } from "ws";
 import { endGroup, groupLimit, inGroup } from "./contain.ts";
 import { HttpError } from "./http.ts";
 import { claudeEnv, type Profile } from "./profile.ts";
+import { endTree, powerShell } from "./windows.ts";
 
 /*
  * Your terminals: real shells, in a service of their own. The page only watches them, so a phone that loses its
@@ -25,7 +26,7 @@ const STUCK_MS = Number(process.env.DASHBOARD_STUCK_MS ?? 10_000), PING_MS = 20_
 const READY_MS = 5_000;
 
 export type Size = { cols: number; rows: number };
-export type TerminalInfo = { id: string; session: string; profile: Profile; cwd: string; /** The program that runs in it now. */ name: string; /** Something else than the shell runs. */ busy: boolean; made: number };
+export type TerminalInfo = { id: string; session: string; profile: Profile; cwd: string; /** The program that runs in it now. */ name: string; /** Something else than the shell runs. */ busy: boolean; /** On Windows that is not known. */ unsure?: true; made: number };
 type Viewer = { behind: number; /** Since when it is too far behind. 0: it is not. */ since: number; alive: boolean };
 /** What goes to the page, after the sign "1". A "0" is output. */
 export type ToPage =
@@ -37,12 +38,12 @@ export type FromPage = ({ type: "size" } & Size) | { type: "drawn"; n: number } 
 const within = (v: unknown, least: number, most: number, other: number) => (Number.isInteger(v) ? Math.min(most, Math.max(least, v as number)) : other);
 export const parseSize = (v: { cols?: unknown; rows?: unknown }): Size => ({ cols: within(v.cols, 2, 500, 80), rows: within(v.rows, 1, 300, 24) });
 /** What belongs to this service and not to your shell. */
-const NOT_YOURS = /^(DASHBOARD_|SYSTEMD_|LISTEN_|WATCHDOG_|MEMORY_PRESSURE_|npm_|INIT_CWD$|INVOCATION_ID$|JOURNAL_STREAM$|NOTIFY_SOCKET$|MANAGERPID|MAINPID$|NODE_(OPTIONS|CHANNEL_|UNIQUE_ID)|TERM|COLORTERM$|TMUX|STY$|SHLVL$|PWD$|OLDPWD$|_$)/;
+const NOT_YOURS = /^(DASHBOARD_|SYSTEMD_|LISTEN_|WATCHDOG_|MEMORY_PRESSURE_|npm_|INIT_CWD$|INVOCATION_ID$|JOURNAL_STREAM$|NOTIFY_SOCKET$|MANAGERPID|MAINPID$|NODE_(OPTIONS|CHANNEL_|UNIQUE_ID)|TERM|COLORTERM$|TMUX|STY$|SHLVL$|PWD$|OLDPWD$|_$|NoDefaultCurrentDirectoryInExePath$)/;
 export function shellVars(profile: Profile, base: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const yours = Object.entries(claudeEnv(profile, base)).filter(([k]) => !NOT_YOURS.test(k));
   return { ...Object.fromEntries(yours), TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "hwee" };
 }
-const shellOf = () => { const { shell } = userInfo(); return shell && !/\/(nologin|false)$/.test(shell) ? shell : "/bin/bash"; };
+const shellOf = (): string => { if (WINDOWS) return powerShell(); const { shell } = userInfo(); return shell && !/\/(nologin|false)$/.test(shell) ? shell : "/bin/bash"; };
 /** A sign that is no letter could do something in the shell: only a new line and a tab stay. */
 export const plain = (text: string) => text.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "").trimEnd();
 
@@ -73,11 +74,12 @@ class Term {
   #colours = { text: "", back: "" };
   /** A command that could not be typed. Who comes later must hear it too. */
   #untyped = false;
+  #closing = false;
 
   constructor(spawn: typeof import("@lydell/node-pty").spawn, o: { session: string; profile: Profile; cwd: string } & Size) {
     this.session = o.session; this.profile = o.profile; this.cwd = o.cwd;
-    const shell = shellOf(), [command, args] = this.#limitGb ? inGroup(shell, ["-l"], this.#limitGb, this.id, "terminal") : [shell, ["-l"]];
-    this.#shell = basename(shell);
+    const shell = shellOf(), own = [WINDOWS ? "-NoLogo" : "-l"], [command, args] = this.#limitGb ? inGroup(shell, own, this.#limitGb, this.id, "terminal") : [shell, own];
+    this.#shell = basename(shell, ".exe");
     this.#name = { name: this.#shell, busy: false };
     this.#screen = new headless.Terminal({ cols: o.cols, rows: o.rows, scrollback: SCROLLBACK, allowProposedApi: true });
     this.#screen.loadAddon(this.#saver);
@@ -90,7 +92,7 @@ class Term {
       this.#looks ??= setTimeout(() => this.#look(), 400);
     });
     this.#pty.onExit(({ exitCode, signal }) => {
-      const code = signal ? 128 + signal : exitCode, odd = code === 137 || (code !== 0 && code !== 129 && Date.now() - this.made < 3_000);
+      const code = signal ? 128 + signal : exitCode, odd = !(WINDOWS && this.#closing) && (code === 137 || (code !== 0 && code !== 129 && Date.now() - this.made < 3_000));
       terminals.delete(this.id);
       if (this.#limitGb) endGroup(this.id, "terminal");
       clearInterval(this.#beat); clearTimeout(this.#looks);
@@ -129,13 +131,14 @@ class Term {
   /** Which program runs in it now. */
   #look(): void {
     clearTimeout(this.#looks); this.#looks = undefined;
+    if (WINDOWS) return; // the library gives no name there
     const name = basename(this.#pty.process || this.#shell).replace(/^-/, "").split(" ")[0].slice(0, 40) || this.#shell;
     if (name === this.#name.name || name === "systemd-run" || name === "choom") return;
     this.#name = { name, busy: name !== this.#shell };
     this.#tell({ type: "name", ...this.#name });
   }
 
-  get info(): TerminalInfo { this.#look(); return { id: this.id, session: this.session, profile: this.profile, cwd: this.cwd, ...this.#name, made: this.made }; }
+  get info(): TerminalInfo { this.#look(); return { id: this.id, session: this.session, profile: this.profile, cwd: this.cwd, ...this.#name, ...(WINDOWS ? { unsure: true as const } : {}), made: this.made }; }
   /** The page that you used last sets the size for all of them. */
   #resize({ cols, rows }: Size): void {
     if (cols === this.#screen.cols && rows === this.#screen.rows) return;
@@ -171,7 +174,7 @@ class Term {
   }
   /** Puts a command on the line and does not press Enter: you do. As a paste, so no line of it runs by itself. A shell that knows no paste gets one line only. */
   async type(command: string): Promise<void> {
-    const text = plain(command), until = Date.now() + READY_MS, open = () => terminals.has(this.id);
+    const text = plain(command), until = Date.now() + (WINDOWS ? 1_500 : READY_MS), /* PowerShell of Windows knows no paste, and keeps what comes early */ open = () => terminals.has(this.id);
     if (!text) return;
     while (!this.#screen.modes.bracketedPasteMode && Date.now() < until && open()) await new Promise((r) => setTimeout(r, 50));
     await new Promise((r) => setTimeout(r, 100));
@@ -182,8 +185,9 @@ class Term {
   }
   /** As when you close the window of a terminal. What does not listen is ended by force. */
   close(): void {
-    try { this.#pty.kill("SIGHUP"); } catch { /* it is gone */ }
-    setTimeout(() => { if (terminals.has(this.id)) try { process.kill(-this.#pty.pid, "SIGKILL"); } catch { /* it is gone */ } }, 3_000).unref();
+    this.#closing = true;
+    try { this.#pty.kill(WINDOWS ? undefined : "SIGHUP"); } catch { /* it is gone */ }
+    setTimeout(() => { if (terminals.has(this.id)) try { if (WINDOWS) endTree(this.#pty.pid); else process.kill(-this.#pty.pid, "SIGKILL"); } catch { /* it is gone */ } }, 3_000).unref();
   }
 }
 

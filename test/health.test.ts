@@ -1,10 +1,10 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, tmpdir, WINDOWS } from "../src/path.ts";
 import { test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { endedText, inGroup, isTight } from "../src/contain.ts";
 import { admission, alerts, diskOf, FIRST_WATCH, judgeDisk, judgeMemory, parseRows, step, systemOf, toHealth, toPoints, type Row, type Watch } from "../src/health.ts";
 import { change, settings } from "../src/settings.ts";
@@ -115,12 +115,12 @@ test("the memory of a session is one of a few sizes", () => {
   assert.equal(change("sessionMemory", 8)!.sessionMemory, 8);
 });
 
-test("devmem gives the report that the dashboard reads", () => {
+test("devmem gives the report that the dashboard reads", { skip: WINDOWS && "it measures Linux" }, () => {
   const r = JSON.parse(execFileSync(join(import.meta.dirname, "../scripts/devmem"), ["--json"], { encoding: "utf8" }));
   assert.deepEqual(Object.keys(r).sort(), ["orphans", "sessions", "stacks"]);
 });
 
-test("of two recorders only one writes", async () => {
+test("of two recorders only one writes", { skip: WINDOWS && "it measures Linux" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "devmem-test-")), devmem = join(import.meta.dirname, "../scripts/devmem"), wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const shell = spawn("sh", ["-c", '"$0" record --with-parent & "$0" record --with-parent & wait', devmem], { env: { ...process.env, DASHBOARD_DEVMEM_DIR: dir }, stdio: "ignore", detached: true });
   try {

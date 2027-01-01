@@ -1,5 +1,5 @@
-import { lstat, realpath } from "node:fs/promises";
-import { basename, dirname, relative, resolve } from "node:path";
+import { lstat } from "node:fs/promises";
+import { basename, dirname, realpath, relative, resolve } from "./path.ts";
 import { infoOf, makeGallery, type Piece } from "./gallery.ts";
 import { DELETED_DIR, FILES_DIR, HOME } from "./paths.ts";
 import { bookOf } from "./results.ts";

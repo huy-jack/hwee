@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants, existsSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { cp, copyFile, mkdir, statfs } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, ruled } from "./path.ts";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { chosenAfter } from "./chosen.ts";
 import { HttpError } from "./http.ts";
@@ -147,7 +147,8 @@ async function clean({ to, temp, folder, made }: Move): Promise<void> {
 /** What a session from another profile may read there. The right to one file or one folder, never to the whole project. */
 export function rights(m: Pick<Move, "reads" | "file"> | undefined): { allow: string[] } {
   // Only a rule for reading: a folder that is added to the session can also be written to when edits need no question.
-  return { allow: [...(m?.reads ?? []).map((p) => `Read(/${p}/**)`), ...(m?.file ? [`Read(/${m.file})`] : [])] };
+  const at = (path: string) => `/${ruled(path)}`;
+  return { allow: [...(m?.reads ?? []).map((p) => `Read(${at(p)}/**)`), ...(m?.file ? [`Read(${at(m.file)})`] : [])] };
 }
 
 export function cancelMove(id: string): void {

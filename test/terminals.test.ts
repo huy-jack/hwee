@@ -1,12 +1,13 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, tmpdir, WINDOWS } from "../src/path.ts";
+import { socketAt } from "../src/socket.ts";
 import { after, before, test } from "node:test";
+import { mkdtempSync } from "../scripts/temp.ts";
 import { WebSocket } from "ws";
 import { fakeTailscale } from "../scripts/fake-tailscale.ts";
 import { hashPassword } from "../src/login.ts";
@@ -24,7 +25,7 @@ test("only what belongs to you goes to a shell, and a size is always usable", ()
 const PASSWORD = "test-only-1", dir = mkdtempSync(join(tmpdir(), "hwee-terminals-")), home = mkdtempSync(join(tmpdir(), "hwee-home-")), tailscale = fakeTailscale(), HOST = "box.example.ts.net";
 let port = 0, cookie = "", page: ChildProcess, shells: ChildProcess;
 const run = (file: string, says: string) => new Promise<ChildProcess>((done, fail) => {
-  const child = spawn(process.execPath, [join(import.meta.dirname, "..", file)], { env: { ...process.env, HOME: home, DASHBOARD_STATE_DIR: dir, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_NO_GROUPS: "1", DASHBOARD_STUCK_MS: "2000", DASHBOARD_TAILSCALE: tailscale.command }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [join(import.meta.dirname, "..", file)], { env: { ...process.env, HOME: home, USERPROFILE: home, DASHBOARD_STATE_DIR: dir, DASHBOARD_PORT: String(port), DASHBOARD_HOST: "127.0.0.1", DASHBOARD_SPLIT: "1", DASHBOARD_NO_GROUPS: "1", DASHBOARD_STUCK_MS: "2000", DASHBOARD_TAILSCALE: tailscale.command }, stdio: ["ignore", "pipe", "inherit"] });
   child.stdout!.on("data", (d) => { if (String(d).includes(says)) done(child); }); child.once("exit", (code) => fail(new Error(`${file} ended: ${code}`)));
 });
 const startPage = async () => { page = await run("server.ts", "Hwee on"); }, startShells = async () => { shells = await run("terminals.ts", "Terminal service"); };
@@ -36,6 +37,13 @@ const list = async () => ((await (await fetch(`http://127.0.0.1:${port}/api/term
 const shut = async () => { for (const t of await list()) await post("/api/terminals/close", { id: t.id }); await until(async () => !(await list()).length, "all closed"); };
 async function until(is: () => unknown, what: string, ms = 8_000): Promise<void> { for (const end = Date.now() + ms; !(await is()); ) { if (Date.now() > end) assert.fail(`Not in time: ${what}`); await new Promise((r) => setTimeout(r, 25)); } }
 
+/** The same things in the shell of each system: bash, and PowerShell on Windows. */
+const say = WINDOWS
+  ? { ready: "PS ", sum: 'echo "$(40+2)-$env:TERM"', size: '"$($Host.UI.RawUI.WindowSize.Height) $($Host.UI.RawUI.WindowSize.Width)"', from: 'echo "from-$(1+1)"', make: "New-Item", keep: "$KEEP='yes'; echo set", kept: 'echo "it-is-$KEEP"', still: 'echo "still-$(5)"',
+      much: `& '${process.execPath}' -e "for (let i = 0; i < 1e5; i++) console.log('0123456789012345678901234567890123456789012345678901234567' + i)"; echo the-end` }
+  : { ready: "ready> ", sum: "echo $((40+2))-$TERM", size: "stty size", from: "echo from-$((1+1))", make: "touch", keep: "KEEP=yes; echo set", kept: "echo it-is-$KEEP", still: "echo still-$((5))", much: "yes 0123456789012345678901234567890123456789 | head -c 6000000; echo the-end" };
+/** PowerShell colours each word that you type. */
+const bare = (text: string) => (WINDOWS ? text.replace(/\x1b\[[?\d;]*[A-Za-z]/g, "") : text);
 /** What the frame in the page does, without a picture. */
 class Screen {
   text = ""; told: ToPage[] = []; closed = 0; got = 0; readonly ws: WebSocket;
@@ -50,7 +58,7 @@ class Screen {
   }
   tell(m: FromPage) { this.ws.send(`1${JSON.stringify(m)}`); }
   type(text: string) { this.ws.send(`0${text}`); }
-  has = (what: string | RegExp) => until(() => (typeof what === "string" ? this.text.includes(what) : what.test(this.text)), `${what} in ${JSON.stringify(this.text.slice(-300))}`);
+  has = (what: string | RegExp) => until(() => (typeof what === "string" ? bare(this.text).includes(what) : what.test(bare(this.text))), `${what} in ${JSON.stringify(this.text.slice(-300))}`);
   said = async <K extends ToPage["type"]>(type: K) => { await until(() => this.told.some((m) => m.type === type), type); return this.told.findLast((m) => m.type === type) as Extract<ToPage, { type: K }>; };
 }
 const see = async (id: string, o?: ConstructorParameters<typeof Screen>[1]) => { const s = new Screen(id, o); await s.said("screen"); return s; };
@@ -65,39 +73,43 @@ after(() => { for (const p of [page, shells]) { p.removeAllListeners("exit"); p.
 
 test("a shell that you type in, and the same screen on a second device", async () => {
   const t = await open(), a = await see(t.id);
-  await a.has("ready> "); a.type("echo $((40+2))-$TERM\r"); await a.has("42-xterm-256color");
-  a.tell({ type: "size", cols: 100, rows: 30 }); await a.said("size"); a.type("stty size\r"); await a.has("30 100");
+  await a.has(say.ready); a.type(`${say.sum}\r`); await a.has("42-xterm-256color");
+  a.tell({ type: "size", cols: 100, rows: 30 }); await a.said("size"); a.type(`${say.size}\r`); await a.has("30 100");
   const b = await see(t.id, { query: "" }), first = await b.said("screen");
   assert.deepEqual([first.cols, first.rows], [100, 30], "one that says no size changes none"); assert.match(first.data, /42-xterm-256color/);
-  b.type("echo from-$((1+1))\r"); await a.has("from-2"); await b.has("from-2");
-  a.type("sleep 30\r"); await until(async () => (await list())[0]?.busy, "it works"); await until(async () => (await a.said("name")).name === "sleep", "its name: the list and the screen have a connection each, so this can come later"); a.type("\x03");
-  await until(async () => !(await list())[0].busy, "it waits again");
+  b.type(`${say.from}\r`); await a.has("from-2"); await b.has("from-2");
+  // Windows does not say what runs in a shell, so there the page asks before it closes one.
+  if (WINDOWS) { const [t] = await list(); assert.match(t.name, /^(powershell|pwsh)$/); assert.deepEqual([t.busy, t.unsure], [false, true]); }
+  else { a.type("sleep 30\r"); await until(async () => (await list())[0]?.busy, "it works"); await until(async () => (await a.said("name")).name === "sleep", "its name: the list and the screen have a connection each, so this can come later"); a.type("\x03");
+  await until(async () => !(await list())[0].busy, "it waits again"); }
   a.type("exit 3\r"); assert.equal((await a.said("exit")).code, 3); assert.equal((await b.said("exit")).code, 3); await until(() => a.closed === 1000 && b.closed === 1000, "closed"); assert.deepEqual(await list(), []);
 });
 
 test("a command is typed, and you press Enter", async () => {
-  const mark = join(home, "ran"), t = await open({ text: `touch ${mark}\n` }), a = await see(t.id);
-  await a.has(`touch ${mark}`); await new Promise((r) => setTimeout(r, 300)); assert.throws(() => readFileSync(mark), "it did not run");
+  const mark = join(home, "ran"), t = await open({ text: `${say.make} ran\n` }), a = await see(t.id);
+  await a.has(`${say.make} ran`); await new Promise((r) => setTimeout(r, 300)); assert.throws(() => readFileSync(mark), "it did not run");
   a.type("\r"); await until(() => { try { readFileSync(mark); return true; } catch { return false; } }, "it runs");
+  // A shell that knows no paste would run each line at once, so nothing is typed.
+  if (WINDOWS) { const more = await see((await open({ text: "echo one-$(1)\necho two-$(2)" })).id); await more.said("untyped"); assert.ok(!more.text.includes("one-")); return shut(); }
   const more = await see((await open({ text: "echo one-$((1))\necho two-$((2))" })).id); await more.has("two-$((2))"); await new Promise((r) => setTimeout(r, 300)); assert.ok(!more.text.includes("one-1"));
   more.type("\r"); await more.has("one-1"); await more.has("two-2"); await shut();
 });
 
 test("a restart of the page ends no shell, and the screen comes back", async () => {
-  const t = await open(), a = await see(t.id); a.type("KEEP=yes; echo set\r"); await a.has("set");
+  const t = await open(), a = await see(t.id); a.type(`${say.keep}\r`); await a.has(/set[^]*set/);
   await ended(page, "SIGTERM"); await until(() => a.closed, "cut off"); await startPage();
-  const b = await see(t.id); await b.has("KEEP=yes"); b.type("echo it-is-$KEEP\r"); await b.has("it-is-yes"); await shut();
+  const b = await see(t.id); await b.has(say.keep); b.type(`${say.kept}\r`); await b.has("it-is-yes"); await shut();
 });
 
 test("a page that draws nothing holds the shell only for a short time", async () => {
   const t = await open(), slow = await see(t.id, { draws: false }), fast = await see(t.id);
-  slow.type("yes 0123456789012345678901234567890123456789 | head -c 6000000; echo the-end\r");
+  slow.type(`${say.much}\r`);
   await until(() => slow.got > 400_000, "much came"); await new Promise((r) => setTimeout(r, 1_000));
   assert.ok(slow.got < 1_500_000, `the shell waits, and not after ${slow.got}`); assert.ok(!fast.text.includes("\nthe-end"));
   await until(() => slow.closed === 4000, "cut off", 20_000); await until(() => /the-end\r\n/.test(fast.text), "the other one goes on", 20_000); await shut();
 });
 
-test("a program that asks the terminal gets one answer, with your colours", async () => {
+test("a program that asks the terminal gets one answer, with your colours", { skip: WINDOWS && "Windows itself answers" }, async () => {
   const t = await open(), a = await see(t.id); await see(t.id); a.tell({ type: "colours", text: "rgb:11/22/33", back: "rgb:fa/fb/fc" });
   await a.has("ready> "); a.type("stty -echo; printf '\\033]11;?\\033\\\\\\033[c'; sleep 0.5; read -rs -t 1 -n 60 -d @ all; stty echo; printf %q \"$all\"; echo; echo done-$((1))\r"); await a.has("done-1");
   assert.equal(a.text.split("fa/fb/fc").length, 2, a.text.slice(-300)); assert.equal(a.text.split("[?").filter((x) => /^[\d;]+c/.test(x)).length, 1, "who are you"); await shut();
@@ -143,7 +155,7 @@ test("an old version of the service goes on until the last shell ends", async ()
   const { terminalPart } = await import("../src/part.ts"); assert.match(terminalPart(), /^[0-9a-f]{12}$/);
   const t = await open();
   shells.removeAllListeners("exit"); const exits = new Promise<number | null>((r) => shells.once("exit", r));
-  const renew = () => new Promise<any>((done, fail) => { const q = request({ socketPath: join(dir, `term-${port}.sock`), method: "POST", path: "/renew", headers: { "x-link": "1", "content-type": "application/json" } }, async (res) => { let s = ""; for await (const c of res) s += c; done(JSON.parse(s)); }); q.on("error", fail); q.end("{}"); });
-  assert.deepEqual(await renew(), { waits: 1 }); const a = await see(t.id); a.type("echo still-$((5))\r"); await a.has("still-5");
+  const renew = () => new Promise<any>((done, fail) => { const q = request({ socketPath: socketAt(dir, port, undefined, "term"), method: "POST", path: "/renew", headers: { "x-link": "1", "content-type": "application/json" } }, async (res) => { let s = ""; for await (const c of res) s += c; done(JSON.parse(s)); }); q.on("error", fail); q.end("{}"); });
+  assert.deepEqual(await renew(), { waits: 1 }); const a = await see(t.id); a.type(`${say.still}\r`); await a.has("still-5");
   a.type("exit\r"); assert.equal(await exits, 0); await startShells(); assert.deepEqual(await list(), []);
 });

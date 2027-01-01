@@ -1,7 +1,8 @@
 import { fork, type ChildProcess } from "node:child_process";
-import { join } from "node:path";
+import { join } from "./path.ts";
 import { HttpError } from "./http.ts";
 import { EXT } from "./paths.ts";
+import { SHERPA_ARGS } from "./sherpa.ts";
 
 /** A model that listens or speaks. It stays in memory while you use it, in its own process, and leaves after some minutes without use. */
 
@@ -21,8 +22,8 @@ export function keepModel<Key extends string, In, Out>({ worker, isHere, missing
     if (running?.key === key) return running;
     if (!isHere(key)) throw new HttpError(409, missing);
     if (running) leave(running);
-    const env = Object.fromEntries(["PATH", "HOME", "LANG", "DASHBOARD_VOICE_DIR"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
-    const child = fork(join(import.meta.dirname, `${worker}${EXT}`), [key], { env, execArgv: [], serialization: "advanced", stdio: ["ignore", "ignore", "inherit", "ipc"] });
+    const env = Object.fromEntries(["PATH", "HOME", "LANG", "DASHBOARD_VOICE_DIR", "SystemRoot", "USERPROFILE", "TEMP"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
+    const child = fork(join(import.meta.dirname, `${worker}${EXT}`), [key], { env, execArgv: SHERPA_ARGS, serialization: "advanced", stdio: ["ignore", "ignore", "inherit", "ipc"] });
     const r: Running = running = { key, child, waits: new Map() };
     const end = () => {
       clearTimeout(r.idle);

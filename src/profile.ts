@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, realpathSync, resolve, same } from "./path.ts";
 import { DIR, full, HOME } from "./paths.ts";
 
 export { FILES_DIR, HOME } from "./paths.ts";
@@ -62,7 +62,7 @@ export function dirOf(id: Profile): string {
   return p.dir ?? NORMAL_DIR;
 }
 
-const holds = (folder: string, path: string) => `${path}/`.startsWith(folder === "/" ? "/" : `${folder}/`);
+const holds = (folder: string, path: string) => same(`${path}/`).startsWith(folder === "/" ? "/" : same(`${folder}/`));
 /** The profile that a project folder belongs to. The longest rule wins. */
 export function ownerOf(cwd: string, all = profiles()): ProfileInfo | undefined {
   return all.flatMap((p) => p.folders.filter((f) => holds(f, cwd)).map((f) => ({ p, long: f.length }))).sort((a, b) => b.long - a.long)[0]?.p;
@@ -99,7 +99,7 @@ export function claudeEnv(id: Profile, base: NodeJS.ProcessEnv = process.env): R
   const env: Record<string, string> = {}, p = findProfile(id);
   dirOf(id); // refuses a profile that is gone: without its folder, the normal login would be used
   for (const [key, value] of Object.entries(base)) {
-    if (value !== undefined && (!/^(CLAUDE|ANTHROPIC)/.test(key) || (p!.keys && KEYS.test(key)))) env[key] = value;
+    if (value !== undefined && (!/^(CLAUDE|ANTHROPIC)/.test(key) || key === "CLAUDE_CODE_GIT_BASH_PATH" || (p!.keys && KEYS.test(key)))) env[key] = value;
   }
   if (p!.dir) env.CLAUDE_CONFIG_DIR = p!.dir;
   return env;

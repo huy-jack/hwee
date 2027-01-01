@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, lstatSync, mkdirSync, rmSync, statfsSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, WINDOWS } from "./path.ts";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
@@ -10,6 +10,7 @@ import { HOME } from "./paths.ts";
 import { fileOf, openRelease, urlOf, type Release } from "./release.ts";
 import { readState, writeState } from "./state.ts";
 import { NAME } from "./units.ts";
+import { npm as ofNpm, TAR } from "./windows.ts";
 
 /*
  * One update, from the download to the new `hwee` command. It must run outside of the page service, because the page restarts
@@ -51,11 +52,15 @@ export const found = (): Found => readState<Found>(FOUND, { checked: 0, problem:
 export const saveFound = (f: Found) => writeState(FOUND, f);
 export function foundRelease({ latest } = found()): Release | null { try { return latest ? openRelease(latest) : null; } catch { return null; } }
 
+function dirOfNpm(beside: string): string {
+  const dir = [beside, ...(process.env.PATH ?? "").split(delimiter)].find((d) => d && existsSync(join(d, "npm")));
+  if (!dir) throw new Error("npm was not found.");
+  return dir;
+}
 /** The npm that belongs to the Node.js that runs Hwee. Another one can be first in PATH, and that one installs to another place. */
 function npm(args: string[], cwd?: string): Promise<{ stdout: string }> {
-  const beside = dirname(process.execPath), dir = [beside, ...(process.env.PATH ?? "").split(delimiter)].find((d) => d && existsSync(join(d, "npm")));
-  if (!dir) throw new Error("npm was not found.");
-  return run(join(dir, "npm"), args, { cwd, env: { ...process.env, PATH: [beside, process.env.PATH].filter(Boolean).join(delimiter) }, timeout: SLOW, maxBuffer: 20_000_000 }).catch((e: Error & { stderr?: string }) => {
+  const beside = dirname(process.execPath), [command, all] = WINDOWS ? ofNpm(args) : [join(dirOfNpm(beside), "npm"), args];
+  return run(command, all, { cwd, env: { ...process.env, PATH: [beside, process.env.PATH].filter(Boolean).join(delimiter) }, timeout: SLOW, maxBuffer: 20_000_000, windowsHide: true }).catch((e: Error & { stderr?: string }) => {
     const says = e.stderr ?? "", lines = says.split("\n").filter((l) => /^npm (error|ERR!)/.test(l)).slice(0, 2).join(" ").slice(0, 300);
     throw new Error(/EACCES|EPERM/.test(says) ? "npm may not write to its folder. Install Node.js with nvm, as the README says." : `npm did not finish. ${lines || e.message.split("\n")[0]}`);
   });
@@ -79,7 +84,7 @@ export async function prepare(r: Release, tell: (step: Step) => void): Promise<{
   const file = join(WORK, fileOf(r.version)), pkg = join(WORK, "package"); // npm calls the folder in its files "package"
   await download(r, file);
   tell("install");
-  await run("tar", ["-xzf", file, "-C", WORK]).catch(() => { throw new Error("The new version could not be unpacked. Nothing changed."); });
+  await run(TAR, ["-xzf", file, "-C", WORK]).catch(() => { throw new Error("The new version could not be unpacked. Nothing changed."); });
   // Exactly the packages of the list that is in the signed file, each with its sum.
   await npm(["ci", "--omit=dev", ...QUIET], pkg);
   if (!existsSync(join(pkg, "app/build.json")) || !existsSync(join(pkg, "node_modules/@anthropic-ai"))) throw new Error("The new version is not complete after the install. Nothing changed.");
@@ -95,7 +100,8 @@ export async function renewCommand(version: string, file: string): Promise<strin
     return "";
   } catch (e) { console.error((e as Error).message); return self; }
 }
-export const clearWork = () => rmSync(WORK, { recursive: true, force: true });
+/** Windows does not delete a file that a scanner for viruses reads. What stays goes away the next time. */
+export function clearWork(): void { try { rmSync(WORK, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch (e) { if (!WINDOWS) throw e; } }
 
 /** When a version went live. */
 export type Live = { version: string; at: number };

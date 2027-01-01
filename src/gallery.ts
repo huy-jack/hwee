@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { constants, open, realpath } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { basename, hasDrive, realpath, resolve } from "./path.ts";
 import { readAt } from "./lines.ts";
 import { kindOf } from "./media.ts";
 import { FILES_DIR, HOME } from "./paths.ts";
+import { openFile } from "./open.ts";
 import { HEAD, sizeOf, type Pixels } from "./pixels.ts";
 import { bookOf } from "./results.ts";
 import { closed } from "./secrets.ts";
@@ -37,7 +37,7 @@ async function lookAt(path: string): Promise<Info | "keys" | null> {
   const kind = kindOf(path), real = kind && await realpath(path).catch(() => null);
   if (real && closed(path, real)) return "keys";
   if (!real || !kindOf(real)) return null;
-  const file = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
+  const file = await openFile(real).catch(() => null);
   if (!file) return null;
   try {
     const s = await file.stat(), key = `${real} ${s.size} ${s.mtimeMs}`;
@@ -63,7 +63,7 @@ function finder(seen: Seen, isDeleted: (path: string) => boolean) {
   const find = async (cwd: string, name: string): Promise<{ full: string; found: Info | "keys" | null; choices: string[] }> => {
     const full = resolve(cwd, name.replace(/^~(?=\/)/, HOME)), here = await look(full);
     // The same words for a file with keys that is not there: Hwee does not say if it is.
-    if (here || /^[~/]/.test(name) || isDeleted(full)) return { full, found: here ?? (/^[~/]/.test(name) && kindOf(full) && closed(full, null) ? "keys" : null), choices: [] };
+    if (here || /^[~/]/.test(name) || hasDrive(name) || isDeleted(full)) return { full, found: here ?? ((/^[~/]/.test(name) || hasDrive(name)) && kindOf(full) && closed(full, null) ? "keys" : null), choices: [] };
     const end = `/${name.replace(/^(?:\.{1,2}\/)+/, "")}`, paths = [...seen.paths.get(basename(name)) ?? []].filter((p) => p !== full && p.endsWith(end)).slice(-MOST), all = await Promise.all(paths.map(look));
     const real = [...new Map(all.flatMap((i) => (i && i !== "keys" ? [[i.real, i] as const] : []))).values()], shut = real.length ? -1 : all.indexOf("keys");
     if (shut >= 0) return { full: paths[shut], found: "keys", choices: [] };

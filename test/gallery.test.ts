@@ -1,7 +1,8 @@
 import "../scripts/fresh-state.ts";
+import { DISK } from "../scripts/temp.ts";
 import assert from "node:assert/strict";
 import { statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "../src/path.ts";
 import { test } from "node:test";
 import { type Gallery, infoOf, type Piece } from "../src/gallery.ts";
 import { png, talk } from "../scripts/made-up-talk.ts";
@@ -13,14 +14,14 @@ const short = (g: Gallery) => g.groups.map((x) => [x.text, x.pieces.map((p) => `
 const only = (g: Gallery): Piece => { const all = g.groups.flatMap((x) => x.pieces); assert.equal(all.length, 1, JSON.stringify(all.map((p) => p.name))); return all[0]; };
 
 test("the files that a text names: images, links and plain paths, not code and not the internet", () => {
-  assert.deepEqual(spokenIn("See `out/a.png` and ![The page](</x/my page.png>)\n![](b%20c.jpg) [here](out/v.mp4) /x/s.mp3.\n```\nd.png\n```\nhttps://e.com/e.png ![x](https://e.com/f.png) out/a.png"),
-    [{ path: "out/a.png", caption: "", shown: false }, { path: "/x/my page.png", caption: "The page", shown: true }, { path: "b c.jpg", caption: "", shown: true }, { path: "out/v.mp4", caption: "", shown: false }, { path: "/x/s.mp3", caption: "", shown: false }]);
+  assert.deepEqual(spokenIn(`See \`out/a.png\` and ![The page](<${DISK}/x/my page.png>)\n![](b%20c.jpg) [here](out/v.mp4) ${DISK}/x/s.mp3.\n\`\`\`\nd.png\n\`\`\`\nhttps://e.com/e.png ![x](https://e.com/f.png) out/a.png`),
+    [{ path: "out/a.png", caption: "", shown: false }, { path: `${DISK}/x/my page.png`, caption: "The page", shown: true }, { path: "b c.jpg", caption: "", shown: true }, { path: "out/v.mp4", caption: "", shown: false }, { path: `${DISK}/x/s.mp3`, caption: "", shown: false }]);
   assert.deepEqual(spokenIn("| a | b |\n|---|---|\n| ảnh/màn_hình.png | `x.webp` |").map((s) => s.path), ["ảnh/màn_hình.png", "x.webp"]);
 });
 
 test("groups follow your messages: not a notice, and not what you write while Claude works", async () => {
   const t = talk(); for (const x of ["a.png", "b.png", "c.png", "d.png"]) t.file(x);
-  t.you("@\"/x/files/0a1b2c3d/z.txt\"\nFirst task\nmore"); t.says("Look at a.png");
+  t.you(`@"${DISK}/x/files/0a1b2c3d/z.txt"\nFirst task\nmore`); t.says("Look at a.png");
   t.add({ type: "user", origin: { kind: "task-notification" }, message: { content: "<task-notification><status>completed</status></task-notification>" } }); t.says("Also b.png");
   t.add({ type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", prompt: "and this", origin: { kind: "human" } } }); t.says("Then c.png");
   t.you("Second task"); t.says("At last d.png");
@@ -98,8 +99,8 @@ test("a picture, a video or a sound that can hold keys: nothing of it comes out,
   symlinkSync(key, link); writeFileSync(join(t.cwd, ".npmrc"), "made up"); symlinkSync(join(t.cwd, ".npmrc"), other);
   for (const f of [key, film, sound, link, other]) assert.equal(await infoOf(f), null, f);
   assert.deepEqual([(await infoOf(fine))!.width, (await infoOf(fine))!.size], [100, 24]);
-  t.you("Go"); const uuid = t.says(`.ssh/pic.png ${film} .aws/voice.mp3 ![x](holiday.png) page.png fine.png /x/.ssh/never.png`), g = await t.gallery(), p = g.groups[0].pieces;
-  assert.deepEqual(p.map((x) => [x.path, x.show, x.file, x.width, x.height, x.later, x.choices, x.deleted]), [...[key, film, sound, link, other].map((f) => [f, "keys", null, 0, 0, false, [], null]), [fine, "file", p[5].file, 100, 50, false, [], null], ["/x/.ssh/never.png", "keys", null, 0, 0, false, [], null]]);
+  t.you("Go"); const uuid = t.says(`.ssh/pic.png ${film} .aws/voice.mp3 ![x](holiday.png) page.png fine.png ${DISK}/x/.ssh/never.png`), g = await t.gallery(), p = g.groups[0].pieces;
+  assert.deepEqual(p.map((x) => [x.path, x.show, x.file, x.width, x.height, x.later, x.choices, x.deleted]), [...[key, film, sound, link, other].map((f) => [f, "keys", null, 0, 0, false, [], null]), [fine, "file", p[5].file, 100, 50, false, [], null], [`${DISK}/x/.ssh/never.png`, "keys", null, 0, 0, false, [], null]]);
   assert.equal(g.named[uuid].length, 7, "the page knows which names these are");
   assert.ok(!/1234|5678/.test(JSON.stringify(g)), "no number of it either");
 });

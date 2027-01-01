@@ -1,11 +1,13 @@
-import { rmSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { WebSocketServer } from "ws";
 import { prepareGroups } from "./src/contain.ts";
 import { HttpError, json, parseProfile, readBody } from "./src/http.ts";
 import { terminalPart } from "./src/part.ts";
-import { holdSocket, LINK, TERM_SOCKET } from "./src/socket.ts";
+import { isAbsolute } from "./src/path.ts";
+import { dropSocket, holdSocket, LINK, TERM_SOCKET } from "./src/socket.ts";
 import { closeAll, findTerminal, listTerminals, moveTerminals, onceEmpty, openTerminal, parseSize } from "./src/terminals.ts";
+import { whenTold } from "./src/windows.ts";
 
 /**
  * The terminal service: it holds your open shells, and nothing else. The page service (server.ts) and the session
@@ -23,7 +25,7 @@ async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> 
     case "POST /open": {
       // Any folder: it is that of a session which is there already, and a shell can go everywhere anyway.
       const profile = parseProfile(body.profile), cwd = String(body.cwd);
-      if (!cwd.startsWith("/") || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new HttpError(400, `Folder not found: ${cwd}`);
+      if (!isAbsolute(cwd) || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new HttpError(400, `Folder not found: ${cwd}`);
       if (typeof body.session !== "string" || (body.text !== undefined && typeof body.text !== "string")) throw new HttpError(400, "Bad request.");
       return json(res, 200, await openTerminal({ session: body.session, profile, cwd, text: body.text, ...parseSize(body) }));
     }
@@ -52,10 +54,10 @@ server.on("upgrade", (req, socket, head) => {
 });
 
 export const listen = (): Promise<void> => holdSocket(server, TERM_SOCKET, "terminal", () => prepareGroups("terminal"));
-export function stop(): void { closeAll(); rmSync(TERM_SOCKET, { force: true }); }
+export function stop(): void { closeAll(); dropSocket(TERM_SOCKET); }
 
 if (import.meta.main) {
   await listen();
   console.log(`Terminal service ${PART} on ${TERM_SOCKET}`);
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stop(); process.exit(0); });
+  whenTold(() => { stop(); process.exit(0); });
 }

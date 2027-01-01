@@ -2,7 +2,9 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { OS } from "./paths.ts";
+import { WINDOWS } from "./path.ts";
 import { IN_WSL } from "./tailscale.ts";
+import { POWERSHELL } from "./windows.ts";
 
 /*
  * Keeps this computer awake while you want that. A small helper program asks the system not to sleep, and the system forgets that when the helper ends.
@@ -11,12 +13,12 @@ import { IN_WSL } from "./tailscale.ts";
  * It stops only the sleep that comes by itself. Who closes the lid or chooses Sleep still gets it.
  */
 export type Awake = { /** "battery": the computer runs on its battery, so it may sleep. */ state: "off" | "starting" | "on" | "battery" | "failed"; /** What went wrong, for a person. */ why: string;
-  /** In WSL the computer is a Windows, and WSL itself can end too. */ system: "mac" | "linux" | "windows"; /** Linux gave only the smaller right: a desktop can have a timer of its own that does not listen to it. */ partly: boolean };
+  /** In WSL the computer is a Windows too, and WSL itself can end. */ system: "mac" | "linux" | "windows"; /** Linux gave only the smaller right: a desktop can have a timer of its own that does not listen to it. */ partly: boolean };
 export type Helper = { command: string; args: string[]; /** It says "held" and "battery" itself. Else it counts from its start. */ tells: boolean };
 /** How the helper says what it has. */
 type Word = "held" | "battery";
 
-export const SYSTEM: Awake["system"] = OS === "darwin" ? "mac" : IN_WSL ? "windows" : "linux";
+export const SYSTEM: Awake["system"] = OS === "darwin" ? "mac" : IN_WSL || WINDOWS ? "windows" : "linux";
 /** With the thread of PowerShell: Windows forgets the request when that ends. 0 in the power status is "on battery". A closed input ends the wait, so the helper never outlives Hwee. */
 const SCRIPT = `$ErrorActionPreference='Stop'
 $w=Add-Type -Name P -Namespace Hwee -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f); [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(byte[] s);'
@@ -29,13 +31,13 @@ do {
     [Console]::Out.WriteLine($now); [Console]::Out.Flush(); $was=$now
   }
 } while(-not $end.Wait(5000))`;
-const WINDOWS = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+const ITS_SHELL = WINDOWS ? POWERSHELL : "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"; // the second one from inside WSL
 /** "idle" is the timer of Linux itself. A desktop with its own timer asks Linux for "sleep", so that is the one which stops it. Without a desktop, Linux can refuse "sleep". */
 const linux = (what: string): Helper => ({ command: "systemd-inhibit", args: [`--what=${what}`, "--mode=block", "--who=Hwee", "--why=Keep this computer awake is on, in the settings of Hwee", "sh", "-c", "echo held; exec cat"], tells: true });
 /** The best one first. */
 export function helpersOf(system: Awake["system"], pid = process.pid): Helper[] {
   if (system === "mac") return [{ command: "/usr/bin/caffeinate", args: ["-s", "-w", String(pid)], tells: false }]; // -s counts only on mains power
-  if (system === "windows") return [{ command: WINDOWS, args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(SCRIPT, "utf16le").toString("base64")], tells: true }];
+  if (system === "windows") return [{ command: ITS_SHELL, args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(SCRIPT, "utf16le").toString("base64")], tells: true }];
   return [linux("idle:sleep"), linux("idle")];
 }
 
@@ -98,7 +100,7 @@ export class Keeper {
     this.#start();
   }
   #start(): void {
-    const { command, args, tells } = this.#o.helpers[this.#at], child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
+    const { command, args, tells } = this.#o.helpers[this.#at], child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     this.#child = child; if (this.#state !== "failed") this.#is("starting");
     let held = false, text = "", trouble = "", told = false;
     const mine = () => this.#child === child, late = tells ? setTimeout(() => this.#fail(child, `${NAMES[this.#o.system]} did not answer.`), this.#o.patience) : undefined;
@@ -138,7 +140,7 @@ export class Keeper {
 }
 
 /** DASHBOARD_AWAKE is for the tests: a program in the place of the helper, so no test keeps a real computer awake. */
-const TEST = process.env.DASHBOARD_AWAKE, keeper = new Keeper({ system: SYSTEM, helpers: TEST ? [{ command: TEST, args: [], tells: true }] : helpersOf(SYSTEM), battery: () => (TEST ? Promise.resolve(false) : onBattery(SYSTEM)) });
+const TEST = process.env.DASHBOARD_AWAKE, keeper = new Keeper({ system: SYSTEM, helpers: TEST ? [{ command: TEST, args: ["awake"], tells: true }] : helpersOf(SYSTEM), battery: () => (TEST ? Promise.resolve(false) : onBattery(SYSTEM)) });
 export const awakeNow = (): Awake => keeper.now();
 export const keepAwake = (on: boolean): Promise<Awake> => keeper.set(on);
 export const stopAwake = (): void => keeper.stop();

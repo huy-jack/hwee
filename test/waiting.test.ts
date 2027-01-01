@@ -1,16 +1,15 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
 import http, { createServer } from "node:http";
 import https from "node:https";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, tmpdir } from "../src/path.ts";
 import { after, mock, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
+import { mkdtempSync, program } from "../scripts/temp.ts";
 import { fakePush } from "../scripts/fake-push.ts";
 import type { Listed } from "../src/asking.ts";
 
-const bin = join(mkdtempSync(join(tmpdir(), "waiting-")), "claude"); writeFileSync(bin, "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+const bin = join(mkdtempSync(join(tmpdir(), "waiting-")), "claude"); program(bin, "#!/bin/sh\necho '[]'\n");
 Object.assign(process.env, { DASHBOARD_CLAUDE_BIN: bin, DASHBOARD_PUSH_POLL_MS: "30", DASHBOARD_PORT: "4987" });
 const { addDevice, findDevice, parseDevice, removeDevice, waitingFor, waitingNow, watch, withButtons } = await import("../src/push.ts"), { SOCKET } = await import("../src/socket.ts");
 

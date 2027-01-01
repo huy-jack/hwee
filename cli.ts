@@ -3,16 +3,16 @@ import { accessSync, constants, cpSync, existsSync, lstatSync, mkdirSync, readdi
 import { request } from "node:http";
 import { createServer } from "node:net";
 import { arch, userInfo } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, replaceSync, resolve } from "./src/path.ts";
 import { createInterface } from "node:readline/promises";
 import { parseArgs, promisify } from "node:util";
 import { hashPassword, writeSecret } from "./src/login.ts";
 import { psNow } from "./src/holder.ts";
 import { BUILD, withNode } from "./src/part.ts";
 import { funnelOf } from "./src/gate.ts";
-import { gb } from "./src/health.ts";
-import { measureMac } from "./src/mac.ts";
-import { DIR, HOME, LINUX, OS, RUN } from "./src/paths.ts";
+import { gb, measureHere } from "./src/health.ts";
+import { DIR, EXT, HOME, LINUX, OS, RUN } from "./src/paths.ts";
+import { noSherpa, SHERPA_ARGS } from "./src/sherpa.ts";
 import { clearWork, foundRelease, HOMEDIR, isAlive, lastJob, prepare, renewCommand, runNew, saveJob, STOPS_SESSIONS, UPDATE_UNIT, usedBy, wasBad, WENT_BACK, type Job, type Live } from "./src/job.ts";
 import { FILE, foundDirs, NORMAL_DIR, profileIds, profiles } from "./src/profile.ts";
 import { setUpPhone } from "./src/phone.ts";
@@ -21,6 +21,7 @@ import { isHigher, publicUpdates, urlOf as releaseUrl } from "./src/release.ts";
 import { claudeBin } from "./src/sessions.ts";
 import { settings } from "./src/settings.ts";
 import { LINK, socketAt } from "./src/socket.ts";
+import { gitBash, tell } from "./src/windows.ts";
 import { readState, writeState } from "./src/state.ts";
 import { NAME, PAGE, RECORDER, SESSIONS, SLICE, TERMINALS, units } from "./src/units.ts";
 import { speakerFiles } from "./src/speaker.ts";
@@ -52,7 +53,7 @@ ${LINUX ? `  hwee update      Put the version of this command live
   update:          --sessions   also when open sessions stop for a moment
                    --older      also to an older version than the one that runs` : ""}`;
 
-const ROOT = import.meta.dirname;
+const ROOT = import.meta.dirname, WIN = OS === "win32", SYSTEM = WIN ? "Windows" : OS === "darwin" ? "macOS" : OS;
 /** The folder of the npm package, with its own node_modules. */
 const PACKAGE = dirname(ROOT);
 const VERSIONS = join(HOMEDIR, "versions"), CURRENT = join(HOMEDIR, "current"), LIVES = join(HOMEDIR, "live.json");
@@ -114,7 +115,7 @@ async function setPassword(): Promise<void> {
 
 /* ---------- checks ---------- */
 function needs(): void {
-  if (OS !== "linux" && OS !== "darwin") throw new Stop(`Hwee works on macOS and on Linux, also in WSL. This is ${OS}.`);
+  if (!["linux", "darwin", "win32"].includes(OS)) throw new Stop(`Hwee works on macOS, on Windows and on Linux, also in WSL. This is ${OS}.`);
   if (Number(process.versions.node.split(".")[0]) < 24) throw new Stop(`Node.js 24 or newer is needed. This is ${process.version}.`);
 }
 const isFree = (w: Where) => new Promise<boolean>((done) => { const s = createServer().once("error", () => done(false)).listen(w.port, w.host, () => s.close(() => done(true))); });
@@ -134,7 +135,7 @@ async function doctor(share = false): Promise<boolean> {
   let fine = true;
   const line = (good: boolean, name: string, text: string) => (good ? ok : bad)(share ? name : text);
   const check = (good: boolean, name: string, yes: string, no: string, must = true) => { line(good, name, good ? yes : no); if (!good && must) fine = false; };
-  say(`Hwee ${BUILD?.version ?? "(from the project folder)"}, Node.js ${process.version}, ${OS === "darwin" ? "macOS" : OS} ${arch()}\n`);
+  say(`Hwee ${BUILD?.version ?? "(from the project folder)"}, Node.js ${process.version}, ${SYSTEM} ${arch()}\n`);
   const bin = claudeBin();
   check(Boolean(bin), "Claude Code", `Claude Code: ${bin}`, "Claude Code was not found. Install it: https://claude.com/claude-code");
   if (bin) for (const [i, p] of profiles().entries()) { const r = await checkProfile(p.id); check(r.ok, `Login of profile ${i + 1}`, `Profile ${p.name}: ${r.text}`, `Profile ${p.name}: ${r.text}${p.keys ? "" : ` Run this in a terminal: ${loginCommand(p)}`}`); }
@@ -154,8 +155,8 @@ async function doctor(share = false): Promise<boolean> {
   else {
     // Without this list, a session that is open in a terminal still shows as open, but it cannot be closed from the page.
     check(await psNow().then(() => true, () => false), "List of programs", "The list of programs can be read", "The list of programs cannot be read, so the page cannot close a session that is open in a terminal", false);
-    const m = await measureMac().catch(() => null);
-    check(Boolean(m), "Memory and disk", `Memory and disk can be measured. macOS says that memory is ${m?.pressure === 4 ? "almost used up" : m?.pressure === 2 ? "low" : "fine"}: ${gb(m?.avail_mb ?? 0)} of ${gb(m?.total_mb ?? 0)} is free, and ${gb(m?.disk_free_mb ?? 0)} of the disk`, "Memory and disk cannot be measured, so they do not show and nothing warns you", false);
+    const m = await measureHere().catch(() => null), level = m?.pressure === 4 ? "almost used up" : m?.pressure === 2 ? "low" : "fine";
+    check(Boolean(m), "Memory and disk", `Memory and disk can be measured. ${WIN ? "Memory" : "macOS says that memory"} is ${level}: ${gb(m?.avail_mb ?? 0)} of ${gb(m?.total_mb ?? 0)} is free, and ${gb(m?.disk_free_mb ?? 0)} of the disk`, "Memory and disk cannot be measured, so they do not show and nothing warns you", false);
     check(await answers(w), "The page answers", `The page answers on ${urlOf(w)}`, `The page does not run now. Start it with: hwee start`, false);
   }
   if (systemd && existsSync(join(UNITS, PAGE))) {
@@ -164,11 +165,12 @@ async function doctor(share = false): Promise<boolean> {
     if (works("python3", ["--version"])) check(isActive(RECORDER), "Memory and disk", "Memory and disk are measured", `Memory and disk are not measured. Run: systemctl --user enable --now ${RECORDER}`, false);
     check(existsSync(`/var/lib/systemd/linger/${userInfo().username}`), "Runs while you are not logged in", "It also runs while you are not logged in", "It stops when you log out of this computer. To change that: sudo loginctl enable-linger $USER", false);
   }
+  if (WIN) check(gitBash() !== null, "Git Bash", `Your commands run in Git Bash: ${gitBash()}`, "Git for Windows is not here, so your commands run in PowerShell. Claude Code works better with it: https://git-scm.com/downloads/win", false);
   check(works("git", ["--version"]), "git", "git is there", "git is missing, so the changes of a session do not show", false);
   check(works("gh", ["auth", "status"]), "gh, logged in", "gh is logged in to GitHub", "gh is missing or not logged in, so the pull requests of GitHub do not show", false);
   if (LINUX) check(works("python3", ["--version"]), "python3", "python3 is there", "python3 is missing, so memory and disk do not show", false);
   // In a process of its own: a native library that does not fit can end the whole process.
-  check(spawnSync(process.execPath, ["-e", 'require("sherpa-onnx-node")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "Speech library", "The speech library loads", "The speech library does not load on this computer, so the microphone button does not work", false);
+  check(spawnSync(process.execPath, [...SHERPA_ARGS, "--input-type=module", "-e", `(await import(${JSON.stringify(new URL(`./src/sherpa${EXT}`, import.meta.url).href)})).sherpa()`], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "Speech library", "The speech library loads", noSherpa() || "The speech library does not load on this computer, so the microphone button does not work", false);
   check(spawnSync(process.execPath, ["-e", 'require("@lydell/node-pty")'], { cwd: ROOT, stdio: "ignore", timeout: 30_000 }).status === 0, "Terminal library", "Terminals can open", "The library for terminals does not load on this computer, so the Terminal button does not work", false);
   const voices = VOICE_KEYS.filter(voiceFiles);
   check(voices.includes(settings().voice), "Speech models", `Speech models: ${voices.join(", ")}`, `The speech model "${settings().voice}" is not here. For the microphone button, run: hwee voice`, false);
@@ -193,11 +195,15 @@ function putVersion(): string {
   moveIn(half, to);
   return to;
 }
+/** A scanner for viruses looks at thousands of new files first. */
+const MOVES = 30_000;
+/** An old version that a program still uses stays for now: Windows does not delete an open file. The next start tries again. */
+const drop = (dir: string) => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch (e) { if (!WIN) throw e; } };
 /** Puts a complete version in its place. A session service can still run from the folder that is there, so that one goes away last. */
 function moveIn(from: string, to: string): void {
   const old = `${to}.old`;
-  rmSync(old, { recursive: true, force: true }); if (existsSync(to)) renameSync(to, old);
-  renameSync(from, to); rmSync(old, { recursive: true, force: true });
+  rmSync(old, { recursive: true, force: true }); if (existsSync(to)) replaceSync(to, old, MOVES);
+  replaceSync(from, to, MOVES); drop(old);
 }
 const currentVersion = (): string | null => { try { return resolve(HOMEDIR, readlinkSync(CURRENT)); } catch { return null; } };
 /** In one step: there is no moment without a version. */
@@ -251,7 +257,7 @@ async function init(): Promise<void> {
   if (!existsSync(PASSWORD)) await setPassword();
   say("   Saved. Only its hash is on the disk.");
 
-  if (!LINUX) { say("\nReady. Start it with: hwee start\nThe first time, macOS can ask if it may open folders such as Documents, or keep the login of Claude. That question is for the sessions that you open."); return; }
+  if (!LINUX) { say(`\nReady. Start it with: hwee start${WIN ? "" : "\nThe first time, macOS can ask if it may open folders such as Documents, or keep the login of Claude. That question is for the sessions that you open."}`); return; }
   if (!hasSystemd()) {
     say("\nsystemd does not run for this user, so Hwee cannot start by itself. Start it with: hwee start");
     say("In WSL you can turn it on: put these two lines in /etc/wsl.conf, then run \"wsl --shutdown\" in Windows.\n  [boot]\n  systemd=true");
@@ -268,7 +274,7 @@ async function init(): Promise<void> {
   if (w.host === "127.0.0.1") say("Only this computer can open it. To use it on your phone too, run: hwee phone");
 }
 
-const ON_LINUX = "On a Mac, Hwee runs only while hwee start runs, so there is nothing to set up or remove.";
+const ON_LINUX = `On ${WIN ? "Windows" : "a Mac"}, Hwee runs only while hwee start runs, so there is nothing to set up or remove.`;
 async function update(): Promise<void> {
   needs(); refuseOld();
   if (!LINUX) throw new Stop(`${ON_LINUX} For a new version: use Settings, Updates on the page. Or stop it with Ctrl+C, install the new file with npm install -g, and run hwee start again.`);
@@ -336,12 +342,12 @@ async function start(): Promise<void> {
   const ran = last?.step === "done" ? last.version : last?.from; // a try that failed left the one before
   const newer = alone && !flags.older && ran && existsSync(join(VERSIONS, ran, "app/build.json")) && isHigher(ran, BUILD!.version) ? ran : "";
   // Another `hwee start` that did the update can still run, and uses them.
-  if (alone && !isAlive(last?.pid ?? 0)) { for (const v of existsSync(VERSIONS) ? readdirSync(VERSIONS) : []) if (v !== newer) rmSync(join(VERSIONS, v), { recursive: true, force: true }); clearWork(); }
+  if (alone && !isAlive(last?.pid ?? 0)) { for (const v of existsSync(VERSIONS) ? readdirSync(VERSIONS) : []) if (v !== newer) drop(join(VERSIONS, v)); clearWork(); }
   if (newer) say(`Hwee ${newer} starts, from your last update. This command is still ${BUILD!.version}. To renew it: npm install -g ${releaseUrl(newer)}\nTo start ${BUILD!.version}: hwee start --older`);
   say(`Open ${urlOf(w)}. Ctrl+C stops it, and with it every session and terminal that is open in Hwee.`);
   let now = serve(newer ? join(VERSIONS, newer, "app") : ROOT, w), stopped = false, swap: Promise<void> | null = null, quit = () => {};
   const asked = new Promise<void>((done) => { quit = done; });
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stopped = true; now.child.kill(signal); quit(); }); // SIGHUP: the window of the terminal was closed
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { stopped = true; tell(now.child, signal); quit(); }); // SIGHUP: the window of the terminal was closed
   const isGood = (app: string) => Promise.race([isLive(w, partOf(dirname(app))), now.end.then(() => false)]);
   const change = async (version: string, sessions: boolean): Promise<void> => {
     const old = now, from = versionOf(old.app), job = begin(version, from);
@@ -354,18 +360,18 @@ async function start(): Promise<void> {
       if (!sessions && !(await Promise.race([new Promise<boolean>((done) => { old.child.on("message", (m: { free?: boolean }) => { if (typeof m?.free === "boolean") done(m.free); }); old.child.send({ free: true }); }), new Promise<boolean>((done) => setTimeout(done, 5_000, false))]))) throw new Error(OPENED);
       if (stopped) return;
       mkdirSync(VERSIONS, { recursive: true, mode: 0o700 }); moveIn(pkg, to);
-      job.step("switch"); old.child.kill("SIGTERM"); await old.end;
+      job.step("switch"); tell(old.child); await old.end;
       if (stopped) return;
       now = serve(join(to, "app"), w); listen();
       if (!(await isGood(now.app))) {
         if (stopped) return;
-        say("The new version does not answer. Going back."); now.child.kill("SIGTERM"); const gone = setTimeout(() => now.child.kill("SIGKILL"), 10_000); await now.end; clearTimeout(gone);
+        say("The new version does not answer. Going back."); tell(now.child); const gone = setTimeout(() => now.child.kill("SIGKILL"), 10_000); await now.end; clearTimeout(gone);
         if (stopped) return;
         now = serve(old.app, w); listen();
         return job.fail(`Hwee ${version} did not answer, so ${from} runs again.`, true);
       }
       job.step("command"); job.done(await renewCommand(version, file)); say(`Hwee ${version} is live.`);
-      if (!currentVersion()) for (const v of readdirSync(VERSIONS)) if (v !== version) rmSync(join(VERSIONS, v), { recursive: true, force: true });
+      if (!currentVersion()) for (const v of readdirSync(VERSIONS)) if (v !== version) drop(join(VERSIONS, v));
     } catch (e) { job.fail((e as Error).message); say(`The update did not work. ${(e as Error).message}`); }
     finally { clearWork(); }
   };
@@ -399,7 +405,7 @@ async function job(): Promise<void> {
 
 async function status(): Promise<void> {
   const w = saved(), v = currentVersion();
-  say(existsSync(join(UNITS, PAGE)) ? `Version ${v ? basename(v) : "unknown"}. The page ${isActive(PAGE) ? "runs" : "does not run"}, the sessions ${isActive(SESSIONS) ? "run" : "do not run"}, the terminals ${isActive(TERMINALS) ? "run" : "do not run"}.` : LINUX ? "Hwee has no services on this computer. Run hwee init, or hwee start." : `Version ${BUILD?.version ?? "(from the project folder)"}. On a Mac it runs while hwee start runs.`);
+  say(existsSync(join(UNITS, PAGE)) ? `Version ${v ? basename(v) : "unknown"}. The page ${isActive(PAGE) ? "runs" : "does not run"}, the sessions ${isActive(SESSIONS) ? "run" : "do not run"}, the terminals ${isActive(TERMINALS) ? "run" : "do not run"}.` : LINUX ? "Hwee has no services on this computer. Run hwee init, or hwee start." : `Version ${BUILD?.version ?? "(from the project folder)"}. On ${WIN ? "Windows" : "a Mac"} it runs while hwee start runs.`);
   say(`${urlOf(w)} ${await answers(w) ? "answers" : "does not answer"}.`);
   say(`Profiles: ${profileIds().map((id) => profiles().find((p) => p.id === id)!.name).join(", ")}`);
 }

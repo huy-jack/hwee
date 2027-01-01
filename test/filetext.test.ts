@@ -2,7 +2,7 @@ import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
 import { truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { join } from "node:path";
+import { join } from "../src/path.ts";
 import { test } from "node:test";
 import { dir } from "../scripts/made-up-talk.ts";
 import type { Opened } from "../src/files.ts";

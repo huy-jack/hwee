@@ -1,12 +1,11 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, program } from "./temp.ts";
+import { join, tmpdir } from "../src/path.ts";
 
 /** For the tests: a program that answers like `tailscale` and changes nothing. A test must never ask the real one: that one can close the door to your phone. */
 export function fakeTailscale() {
   const dir = mkdtempSync(join(tmpdir(), "fake-tailscale-")), command = join(dir, "tailscale"), log = join(dir, "log");
-  writeFileSync(command, `#!/bin/sh\necho "$*" >> "${log}"\nwhile [ -e "${dir}/slow" ]; do sleep 0.05; done\ncase "$1 $2" in\n  "status --json") cat "${dir}/status.json" ;;\n  "serve status") cat "${dir}/serve.json" ;;\n  *) echo "The fake one knows only status." >&2; exit 1 ;;\nesac\n`);
-  chmodSync(command, 0o755);
+  program(command, `#!/bin/sh\necho "$*" >> "${log}"\nwhile [ -e "${dir}/slow" ]; do sleep 0.05; done\ncase "$1 $2" in\n  "status --json") cat "${dir}/status.json" ;;\n  "serve status") cat "${dir}/serve.json" ;;\n  *) echo "The fake one knows only status." >&2; exit 1 ;;\nesac\n`);
   const put = (status: object | null, /** Null: it does not say what it serves. */ serve: object | null = {}) => { writeFileSync(join(dir, "status.json"), status ? JSON.stringify(status) : "no answer"); writeFileSync(join(dir, "serve.json"), serve ? JSON.stringify(serve) : "no answer"); };
   put(null);
   return { command, put, /** While it is slow, a question waits. */ slow: (on: boolean) => { if (on) writeFileSync(join(dir, "slow"), ""); else rmSync(join(dir, "slow"), { force: true }); }, asked: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []) };

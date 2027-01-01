@@ -25,12 +25,12 @@ const changeBlock = <K extends Block["kind"]>(log: Log, kind: K, find: (b: Extra
 /** Claude does something else now. */
 export const endSteps = (log: Log): Log => ({ ...log, blocks: changeBlock(log, "steps", (b) => b.key === log.steps && b.live, (b) => ({ ...b, live: false })) });
 const put = (log: Log, block: Block): Log => { const ended = endSteps(log); return { ...ended, steps: 0, blocks: [...ended.blocks, block] }; };
-const inFolder = (text: string) => text.replaceAll(`${get().view!.session!.cwd}/`, "");
+const inFolder = (text: string) => { const at = `${get().view!.session!.cwd}/`; return (get().windows ? text.replaceAll(at.replaceAll("/", "\\"), "") : text).replaceAll(at, ""); };
 
 function commandsOf({ codes }: Rendered): Run[] {
   return codes.flatMap((code) => {
     const text = code.text.trim();
-    if (!/^(bash|sh|zsh|shell)$/.test(code.language) || !isCommand(text) || /\n… \(\d+ more characters\)$/.test(text)) return []; // a long answer is cut, maybe inside its last block
+    if (!(get().windows === "powershell" ? /^(powershell|pwsh|ps1|shell)$/ : /^(bash|sh|zsh|shell)$/).test(code.language) || !isCommand(text) || /\n… \(\d+ more characters\)$/.test(text)) return []; // a long answer is cut, maybe inside its last block
     const command = text.split("\n").every((l) => l.startsWith("$ ")) ? text.replace(/^\$ /gm, "") : text;
     return [{ code, command, why: handOnly(command), wait: false, id: "", shell: 0, state: "" as const }];
   });
@@ -99,7 +99,7 @@ export function addItem(log: Log, i: Item): Log {
 }
 
 /* ---------- what a tool call does, in words ---------- */
-const STEP_KINDS = { read: /^(Read|NotebookRead)$/, edit: /^(Edit|MultiEdit|Write|NotebookEdit)$/, run: /^Bash$/, search: /^(Grep|Glob|ToolSearch)$/, web: /^Web/, agent: /^(Agent|Task)$/, skill: /^Skill$/, ask: /^AskUserQuestion$/, plan: /^ExitPlanMode$/, tasks: /^(Task(Create|Update|List|Get)|TodoWrite)$/ };
+const STEP_KINDS = { read: /^(Read|NotebookRead)$/, edit: /^(Edit|MultiEdit|Write|NotebookEdit)$/, run: /^(Bash|PowerShell)$/, search: /^(Grep|Glob|ToolSearch)$/, web: /^Web/, agent: /^(Agent|Task)$/, skill: /^Skill$/, ask: /^AskUserQuestion$/, plan: /^ExitPlanMode$/, tasks: /^(Task(Create|Update|List|Get)|TodoWrite)$/ };
 export type StepKind = keyof typeof STEP_KINDS | "other";
 const stepKind = (name: string): StepKind => (Object.keys(STEP_KINDS) as (keyof typeof STEP_KINDS)[]).find((k) => STEP_KINDS[k].test(name)) ?? "other";
 export const STEP_ICON: Record<StepKind, string> = { read: "page", edit: "pencil", run: "run", search: "search", web: "web", agent: "agent", skill: "model", ask: "ask", plan: "plan", tasks: "tasks", other: "tool" };
