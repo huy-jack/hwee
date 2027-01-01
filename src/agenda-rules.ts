@@ -1,0 +1,113 @@
+import { nameOf, type PrLink } from "./prlinks.ts";
+import type { Profile } from "./profile.ts";
+
+/*
+ * The to-do list of a profile: which rows it has, who has to act on each one, and in which order. No model reads anything for it.
+ * Only rules are here, so the tests need no file and no other service. In the code it is the "agenda": "todo" is Claude's own task list in a session.
+ */
+
+/** What you typed yourself. */
+export type Own = { id: string; text: string; at: number };
+/** A pull request, as far as the list needs it. */
+export type PrFact = { link: PrLink; title: string; url: string; author: string; /** You made it. */ mine: boolean; /** Somebody asks your review. */ asked: boolean; state: "open" | "draft" | "merged" | "closed"; review: "approved" | "changes" | "none"; conflict: boolean; /** All of its checks together. "none": nothing ran. */ checks: "good" | "bad" | "wait" | "none"; at: number };
+export type IssueFact = { repo: string; number: number; title: string; url: string; at: number };
+/** A ticket in Linear or Jira. `level`: 0 none, 1 low, 2 medium, 3 high, 4 urgent. `priority` is the word of the service. */
+export type TicketFact = { id: string; title: string; url: string; status: string; group: "todo" | "doing" | "done" | "dropped"; level: number; priority: string; /** It is yours. Else you follow the ticket of `person`. */ mine: boolean; person: string; changed: number };
+export type SessionFact = { id: string; profile: Profile; title: string; cwd: string; status: "needs-you" | "busy" | "idle" | "stopped"; /** It waits for your answer. */ asks: boolean; question: string; pulls: PrLink[]; /** The ticket it works on. "": none that Hwee knows. */ ticket: string; at: number };
+
+export type Group = "move" | "wait" | "new";
+/** Why a row is in its group. */
+export type Step = "asks" | "review" | "failed" | "changes" | "conflict" | "ready" | "merged" | "finished" | "urgent" | "works" | "running" | "waits" | "draft" | "theirs" | "paused" | "new";
+export type Row = {
+  /** The same on every device: "own:…", "pr:github:acme/shop#7", "issue:acme/shop#7", "ticket:ENG-12". */ key: string; kind: "own" | "pr" | "issue" | "ticket"; title: string;
+  /** "#7" or "ENG-12". Empty for your own rows. */ ref: string; /** Its page on GitHub, Linear or Jira. */ url: string;
+  group: Group; step: Step; /** The reason, written from what is true now. `lead` is its first words. */ lead: string; why: string;
+  /** You put it first. */ first: boolean; level: number; priority: string;
+  /** The session that works on it. `closed`: it is under Earlier, or older than the list. `more`: so many other sessions work on it too. */ session?: { id: string; profile: Profile; closed: boolean; more: number };
+  /** What Start puts before your message. */ say: string; /** The folder Start proposes. "": the usual one. */ folder: string; at: number;
+};
+export type Facts = { own: Own[]; prs: PrFact[]; issues: IssueFact[]; tickets: TicketFact[]; sessions: SessionFact[]; /** The keys you put first, the latest last. */ first: string[]; /** The session that Start made for a row, by key. */ links: Record<string, string>; now: number };
+
+export const keyOf = { own: (id: string) => `own:${id}`, pr: (l: PrLink) => `pr:${nameOf(l)}`, issue: (i: { repo: string; number: number }) => `issue:${i.repo}#${i.number}`, ticket: (id: string) => `ticket:${id}` };
+/** The words of Linear and of Jira for a priority. */
+const LEVELS: [RegExp, number][] = [[/^(urgent|highest|critical|blocker)$/i, 4], [/^(high|major)$/i, 3], [/^(medium|normal)$/i, 2], [/^(low|lowest|minor|trivial)$/i, 1]];
+export const levelOf = (priority: string): number => LEVELS.find(([form]) => form.test(priority.trim()))?.[1] ?? 0;
+
+const DAY = 86_400_000;
+const days = (from: number, now: number) => { const n = Math.floor((now - from) / DAY); return n < 1 ? "today" : n === 1 ? "for 1 day" : `for ${n} days`; };
+const GROUP: Record<Step, Group> = { asks: "move", review: "move", failed: "move", changes: "move", conflict: "move", ready: "move", merged: "move", finished: "move", urgent: "move", works: "wait", running: "wait", waits: "wait", draft: "wait", theirs: "wait", paused: "new", new: "new" };
+/** How near a row is to its end: between two rows of the same priority, the nearer one is first. */
+const NEAR: Record<Step, number> = { ready: 9, merged: 8, review: 7, waits: 6, running: 5, changes: 4, failed: 4, conflict: 4, draft: 3, finished: 2, works: 2, theirs: 1, paused: 1, urgent: 0, new: 0, asks: 0 };
+
+type Said = { step: Step; lead: string; why: string };
+/** The first rule that is true says it. Claude that waits for you comes before everything, because it blocks work that runs. */
+function say(kind: Row["kind"], pr: PrFact | undefined, ticket: TicketFact | undefined, session: SessionFact | undefined, known: boolean, now: number): Said {
+  const ref = pr ? `#${pr.link.number}` : "", open = pr?.state === "open" || pr?.state === "draft";
+  if (session && session.status !== "stopped" && (session.status === "needs-you" || session.asks)) return { step: "asks", lead: "Claude asks you", why: session.question || "Its session waits for your answer" };
+  if (session?.status === "busy") return { step: "works", lead: "Claude works on it", why: pr && open ? `${ref} is open` : "" };
+  if (pr && open && pr.asked && !pr.mine) return { step: "review", lead: "Review asked", why: `${pr.author} asks your review of ${ref}` };
+  if (pr?.state === "merged") {
+    if (ticket && (ticket.group === "todo" || ticket.group === "doing")) return { step: "merged", lead: "Merged, ticket still open", why: `${ref} is merged, and ${ticket.id} is still ${ticket.status}` };
+    if (kind === "own") return { step: "merged", lead: "Merged", why: `${ref} is merged. Remove this row when you are done` };
+  }
+  if (pr && open) {
+    if (pr.checks === "bad") return { step: "failed", lead: "Checks failed", why: `${ref} cannot merge before they pass` };
+    if (pr.review === "changes") return { step: "changes", lead: "Changes asked", why: `A reviewer wants changes in ${ref}` };
+    if (pr.conflict) return { step: "conflict", lead: "Conflict", why: `${ref} does not fit on its base branch any more` };
+    if (pr.state === "draft") return { step: "draft", lead: "Draft", why: `${ref} is not ready for a review yet` };
+    if (pr.checks === "wait") return { step: "running", lead: "Checks run", why: pr.review === "approved" ? `${ref} is approved` : `${ref} waits for them and for a review` };
+    if (pr.review === "approved") return { step: "ready", lead: "Ready to merge", why: pr.checks === "good" ? `${ref} is approved, all checks passed` : `${ref} is approved` };
+    return { step: "waits", lead: "Waits for a review", why: pr.checks === "good" ? `${ref} is open, all checks passed` : `${ref} is open` };
+  }
+  if (ticket && !ticket.mine) return { step: "theirs", lead: `${ticket.person || "Somebody else"} has it`, why: `${ticket.status}, no change ${days(ticket.changed, now)}` };
+  if (session && session.status !== "stopped") return { step: "finished", lead: "Claude finished", why: "Read its answer in the session" };
+  if (session || known) return { step: "paused", lead: "Paused", why: "Its session is under Earlier" };
+  if (ticket && ticket.level >= 3 && ticket.group === "todo") return { step: "urgent", lead: `${ticket.priority} priority, not started`, why: ticket.status };
+  return { step: "new", lead: "", why: ticket ? (ticket.group === "doing" ? `${ticket.status}, no session yet` : ticket.status) : kind === "issue" ? "Assigned to you" : kind === "pr" ? `${ref} is closed` : "" };
+}
+
+/** An open pull request says more than one that ended, and a newer one more than an older one. */
+const best = (all: PrFact[]): PrFact | undefined => [...all].sort((a, b) => Number(b.state === "open" || b.state === "draft") - Number(a.state === "open" || a.state === "draft") || Number(b.state === "merged") - Number(a.state === "merged") || b.at - a.at)[0];
+const line = (text: string) => text.split("\n")[0].trim().slice(0, 200);
+
+/** Every row, in the order of the list: your move, waiting, not started. */
+export function rowsOf({ own, prs, issues, tickets, sessions, first, links, now }: Facts): Row[] {
+  const byPr = new Map(prs.map((p) => [nameOf(p.link), p])), taken = new Set<string>(), rows: Row[] = [];
+  const newest = (of: SessionFact[]) => [...of].sort((a, b) => Number(b.status !== "stopped") - Number(a.status !== "stopped") || b.at - a.at);
+  /** The session that Start made, then the ones that name this row themselves. */
+  const sessionsOf = (key: string, also: (s: SessionFact) => boolean): { all: SessionFact[]; known: boolean } => {
+    const id = Object.hasOwn(links, key) ? links[key] : "", linked = sessions.find((s) => s.id === id), others = newest(sessions.filter((s) => s !== linked && also(s)));
+    return { all: linked ? [linked, ...others] : others, known: Boolean(id) };
+  };
+  const folderOf = (repo: string) => newest(sessions.filter((s) => !s.cwd.includes("/worktrees/") && s.pulls.some((l) => l.repo === repo)))[0]?.cwd ?? "";
+  const add = (row: Pick<Row, "key" | "kind" | "title" | "ref" | "url" | "say" | "folder" | "at">, found: { all: SessionFact[]; known: boolean }, pr: PrFact | undefined, ticket: TicketFact | undefined) => {
+    const [session] = found.all, said = say(row.kind, pr, ticket, session, found.known, now), pinned = first.includes(row.key), id = session?.id ?? (Object.hasOwn(links, row.key) ? links[row.key] : "");
+    if (pr) taken.add(nameOf(pr.link));
+    rows.push({ ...row, ...said, group: pinned ? "move" : GROUP[said.step], first: pinned, level: ticket?.level ?? 0, priority: ticket?.priority ?? "",
+      ...(id && { session: { id, profile: session?.profile ?? "", closed: !session || session.status === "stopped", more: Math.max(0, found.all.length - 1) } }) });
+  };
+  const pullsOf = (all: SessionFact[]) => best(all.flatMap((s) => s.pulls).map((l) => byPr.get(nameOf(l))).filter((p) => p !== undefined));
+
+  for (const item of own) {
+    const key = keyOf.own(item.id), found = sessionsOf(key, () => false);
+    add({ key, kind: "own", title: line(item.text), ref: "", url: "", say: item.text, folder: "", at: item.at }, found, pullsOf(found.all), undefined);
+  }
+  for (const t of tickets) {
+    if (t.group === "done" || t.group === "dropped") continue; // it leaves the list by itself
+    const key = keyOf.ticket(t.id), found = sessionsOf(key, (s) => s.ticket === t.id), pr = pullsOf(found.all);
+    add({ key, kind: "ticket", title: t.title, ref: t.id, url: t.url, say: `${t.id}: ${t.title}\n${t.url}`, folder: pr ? folderOf(pr.link.repo) : "", at: t.changed }, found, pr, t);
+  }
+  // A pull request that a row above shows already has no row of its own.
+  for (const pr of prs) {
+    if (taken.has(nameOf(pr.link)) || !(pr.state === "open" || pr.state === "draft") || !(pr.mine || pr.asked)) continue;
+    const key = keyOf.pr(pr.link), found = sessionsOf(key, (s) => s.pulls.some((l) => nameOf(l) === nameOf(pr.link)));
+    add({ key, kind: "pr", title: pr.title, ref: `#${pr.link.number}`, url: pr.url, say: `${pr.asked && !pr.mine ? "Review this pull request" : "Pull request"}: ${pr.title}\n${pr.url}`, folder: folderOf(pr.link.repo), at: pr.at }, found, pr, undefined);
+  }
+  for (const i of issues) {
+    const key = keyOf.issue(i), found = sessionsOf(key, () => false);
+    add({ key, kind: "issue", title: i.title, ref: `#${i.number}`, url: i.url, say: `Issue: ${i.title}\n${i.url}`, folder: folderOf(i.repo), at: i.at }, found, pullsOf(found.all), undefined);
+  }
+  const order: Group[] = ["move", "wait", "new"], pin = (r: Row) => first.indexOf(r.key);
+  return rows.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || Number(b.first) - Number(a.first) || (a.first ? pin(a) - pin(b) : 0) || b.level - a.level
+    || Number(b.step === "asks") - Number(a.step === "asks") || NEAR[b.step] - NEAR[a.step] || b.at - a.at || a.key.localeCompare(b.key));
+}

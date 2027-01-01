@@ -18,6 +18,8 @@ export type Group = "todo" | "doing" | "done" | "dropped";
 /** Each team has its own names for a status. The group is what they mean. */
 export type Status = { name: string; group: Group };
 export type Title = { id: string; title: string; status: Status };
+/** A ticket that is yours and not finished, for the to-do list. */
+export type Mine = Title & { url: string; priority: string; changed: number };
 export type Comment = { id: string; who: string; at: number; text: string };
 export type Ticket = Title & {
   /** What it can become, in the order of the service. The ids mean something only to that service. */ statuses: (Status & { id: string })[]; statusId: string;
@@ -116,6 +118,21 @@ const say = (error: unknown, service: Service): Pick<TicketLook, "problem" | "tr
   console.error(error);
   return { problem: `${service} sent an answer that Hwee does not understand.`, trouble: "down" };
 };
+
+/* ---------- the tickets that are yours ---------- */
+const mine = new Keep<Mine[]>(20);
+export type Yours = { service: TicketService; tickets: Mine[]; at: number; problem: string };
+/** From each ticket service that is connected in this profile. One that is not connected is not in the answer, and gets no request. When nobody looked at the connections yet, only `first` starts Claude Code to see them: that is your own press on a button. */
+export async function readMine(p: Profile, { fresh = false, first = false } = {}): Promise<Yours[]> {
+  const on = () => TICKETS.filter((s) => placeOf(p, s).state === "on" && placeOf(p, s).server);
+  // Without your press, Claude Code starts only for a service that is connected: one that is not costs no program.
+  if (ageOf(p) === "never") { if (!first) return []; await look(p); } else if (ageOf(p) === "old" && (first || on().length)) void look(p);
+  return Promise.all(on().map(async (service): Promise<Yours> => {
+    const { server, sites } = placeOf(p, service);
+    const { value, at, error } = await mine.get(`${p} ${service}`, async () => (await Promise.all(sites.map((site) => noting({ p, server, site }, APIS[service].readMine({ p, server, site }))))).flat(), fresh);
+    return { service, tickets: value ?? [], at, ...(error ? { problem: say(error, service).problem } : { problem: "" }) };
+  }));
+}
 
 /* ---------- changes: other people see them ---------- */
 const CODE: Record<Trouble, number> = { login: 403, gone: 404, rights: 422, says: 422, busy: 429, down: 502 }, MAX_COMMENT = 20_000;
@@ -234,4 +251,4 @@ export async function connectTickets(p: Profile, service: unknown, on: unknown):
   return linksOf(p);
 }
 /** A new profile with this name must not get what the old one could see. */
-export function forgetTickets(p: Profile): void { forgetPlaces(p); forgetPulls(p); tickets.drop(`${p} `); titles.drop(`${p} `); }
+export function forgetTickets(p: Profile): void { forgetPlaces(p); forgetPulls(p); tickets.drop(`${p} `); titles.drop(`${p} `); mine.drop(`${p} `); }

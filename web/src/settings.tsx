@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
-import { attempt, call, loadSaved, saveSetting } from "./api.ts";
+import { attempt, call, loadSaved, saveSetting, showAgenda } from "./api.ts";
 import { useModels } from "./compose.tsx";
 import { GitDiff } from "./files.tsx";
 import { folderDialog } from "./folder.tsx";
@@ -14,7 +14,7 @@ import { Push } from "./push.tsx";
 import { firstFolder, knownFolders, lastPage } from "./route.ts";
 import { savedPanel } from "./saved.tsx";
 import { hushSpeech, speakLang, speaksAlone } from "./speak.tsx";
-import { get, set, startWith, toast, useApp } from "./state.ts";
+import { get, nameOf, set, startWith, toast, useApp } from "./state.ts";
 import { Links } from "./ticket.tsx";
 import { canTalk, listen, PHONE, talkKey, talkKeyName, talkSends } from "./talk.ts";
 import { FIRST_KEY } from "./talkkey.ts";
@@ -140,8 +140,9 @@ function Notices() {
 
 /* ---------- sessions ---------- */
 function Sessions() {
-  const { reopen, idleHours, days, sessionMemory, guard } = useApp((s) => s.settings), limits = useApp((s) => s.limits);
+  const { reopen, idleHours, days, sessionMemory, guard } = useApp((s) => s.settings), limits = useApp((s) => s.limits), agenda = useApp((s) => s.agenda), profile = useApp((s) => s.profile);
   return <>
+    {agenda && <Flip sign="tasks" label="To-do list" note={`On the start page of ${nameOf(profile)}: what you type there, and your pull requests and issues on GitHub. Off: Hwee reads nothing for it, and keeps your own rows. Each profile has its own switch.`} on={agenda.on} pick={(on) => void showAgenda(profile, on)} />}
     <Flip sign="reload" label="Open sessions again after a restart" note="They come back by themselves. A session that was working waits for your Continue." on={reopen} pick={(on) => void saveSetting("reopen", on)} />
     <Chips label="Close a session that did nothing for" of={[[0, "Never"], [2, "2 hours"], [6, "6 hours"], [12, "12 hours"], [24, "24 hours"]]} value={idleHours} pick={(v) => void saveSetting("idleHours", v)} note="Only 20 can be open at once. The conversation is saved, and your next message opens it again. A session that waits for its own timer counts as doing nothing." />
     {limits && <Chips label="Memory for each session" of={[[4, "4 GB"], [6, "6 GB"], [8, "8 GB"], [12, "12 GB"], [0, "No limit"]]} value={sessionMemory} pick={(v) => void saveSetting("sessionMemory", v)} note="When a session with its tests needs more, its biggest command ends and the session says so. The other sessions go on. For sessions that open from now on." />}

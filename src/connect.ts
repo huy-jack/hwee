@@ -22,6 +22,8 @@ const MAY: Record<Service, string[]> = {
   Jira: ["getAccessibleAtlassianResources", "getJiraIssue", "listJiraIssueComments", "searchJiraIssuesUsingJql", "executeRead", "transitionJiraIssue", "addOrEditJiraIssueComment"],
   Bitbucket: ["executeRead"],
 };
+/** What Hwee also uses when the connection has it: your open tickets, for the to-do list. A connection without these is not odd, the list only shows less. */
+const ALSO: Record<Service, string[]> = { Linear: ["GetCurrentUser", "ListIssues"], Jira: [], Bitbucket: [] };
 /** One tool of Atlassian runs others by their name, so that name counts too. For Bitbucket they all only read. */
 const MAY_RUN: Record<Service, string[]> = {
   Linear: [], Jira: ["listJiraProjects", "listJiraIssueTransitions"],
@@ -138,7 +140,7 @@ const waits = new Map<string, number>();
 const AGAIN = (s: Service) => `Claude is not connected to ${s} any more. Connect it again.`, BUSY = (s: Service) => `${s} got too many requests. Try again in a minute.`;
 /** `tool` runs on `server`. An error never holds what was asked. */
 export async function ask(p: Profile, service: Service, server: string, tool: string, args: Record<string, unknown>): Promise<any> {
-  if (!MAY[service].includes(tool) || (tool === "executeRead" && !MAY_RUN[service].includes(String(args.name)))) throw new Error(`Hwee may not use ${tool}.`);
+  if (!(MAY[service].includes(tool) || ALSO[service].includes(tool)) || (tool === "executeRead" && !MAY_RUN[service].includes(String(args.name)))) throw new Error(`Hwee may not use ${tool}.`);
   if (isOff(p, service)) throw new ServiceError("down", offText(service));
   const name = `${p} ${service}`;
   if ((waits.get(name) ?? 0) > Date.now()) throw new ServiceError("busy", BUSY(service));

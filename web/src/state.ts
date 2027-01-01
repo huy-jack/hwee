@@ -6,7 +6,7 @@ import { fileName, store } from "./lib.ts";
 import type { Log } from "./log.ts";
 import type { Remark } from "./remarks.tsx";
 import type { Speaking } from "./speak.tsx";
-import type { Cleared, Gallery, Halted, Health, Item, Label, Meter, Moves, Pending, Platform, Pr, Profile, Results, Session, SessionFiles, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
+import type { Agenda, Cleared, Gallery, Halted, Health, Item, Label, Meter, Moves, Pending, Platform, Pr, Profile, Results, Session, SessionFiles, Settings, ShownProfile, StartWith, TicketLook, Todo, UpdateNow, Work } from "./types.ts";
 
 /** A file you added to a message. `data` is a photo inside the message, `path` is a file that was sent before it. */
 export type Attached = { id: number; name: string; busy: boolean; photo: boolean; data?: string; thumb?: string; path?: string };
@@ -36,6 +36,9 @@ export type View = {
 /** `before` is the place in the saved file. `head`: items on the screen from before that place, so they are not shown twice. */
 export type Past = { before: string; head: Item[] };
 type Shown = { key: number; body: ReactNode };
+type Act = { label: string; fn: () => void };
+/** A row of the to-do list that Start took. `say` goes before your message. */
+export type Begin = { key: string; title: string; say: string; folder: string };
 export type State = {
   /** "" until the first answer of the server. */ profile: Profile; profiles: ShownProfile[]; sessions: Session[]; pins: string[]; /** Your label on a session, by its id. */ labels: Record<string, Label>; /** The row whose card is open. */ recall: string; /** By the id from before a /clear. */ cleared: Record<string, Cleared>; /** The ones that go to another profile, or came from one. */ moves: Record<string, Moves>; /** How many wait for you, by profile, as the notifications count them. Only for the number on the icon: the list shows one profile. */ waiting: Record<Profile, number>; /** The session service can do that. An older one goes on through an update. */ carries: boolean; tells: string[]; listErrors: string[]; listLoaded: boolean; settings: Settings;
   /** When this device last read each session. */ seen: Record<string, number>;
@@ -48,7 +51,8 @@ export type State = {
   dialog: Shown | null; /** Beside the conversation. `kind` "side" is the narrow right sidebar. `back`: this view came from there and goes back there; its value is the row that opened it. `still`: it came by itself, so nothing slides. */ review: (Shown & { kind: string; back?: string; still?: boolean }) | null;
   /** The session whose browser you control here. "": none. */ drives: string;
   /** A picture, large, on top of everything. */ viewer: Shown | null;
-  toast: { text: string; shown: boolean };
+  /** `action`: a button in the notice, such as Undo. */ toast: { text: string; shown: boolean; action?: Act };
+  /** The to-do list of this profile. Null: the server has none, so the page shows nothing of it. */ agenda: Agenda | null; /** The row that the next new session is for. */ begin: Begin | null; /** Where both lists do not fit side by side: the one that shows. */ tab: "sessions" | "agenda";
   /** The answer whose summary you hear now. */ speaking: Speaking | null;
   /** By profile. Undefined: not asked yet. */ saved: Partial<Record<Profile, string[]>>;
   installed: boolean;
@@ -68,7 +72,7 @@ try { seen = JSON.parse(store.get("seen", "{}")); } catch { /* start again */ }
 let state: State = {
   profile: store.get("profile", ""), profiles: [], sessions: [], pins: [], labels: {}, recall: "", cleared: {}, moves: {}, waiting: {}, carries: false, tells: [], listErrors: [], listLoaded: false,
   settings: { start: {}, run: "risky", steps: "folded", warnAt: 80, quiet: null, reopen: true, idleHours: 0, days: 14, sessionMemory: 6, guard: true, voice: "v3", updates: "tell" },
-  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, drives: "", viewer: null, toast: { text: "", shown: false }, speaking: null, saved: {}, installed: true, steps: nextHint(), lang: kept === "vi" || kept === "en" ? kept : /^vi\b/i.test(navigator.language) ? "vi" : "en", health: null, update: null, measures: true, limits: true,
+  seen, picked: "", search: "", searchOpen: false, reply: null, login: false, offer: false, invite: "", own: false, setup: "", view: null, home: null, homeVisit: 0, homeOpen: false, talks: store.get("phonebox", "talk") === "talk", setPage: null, dialog: null, review: null, drives: "", viewer: null, toast: { text: "", shown: false }, agenda: null, begin: null, tab: store.get("hometab", "sessions") === "agenda" ? "agenda" : "sessions", speaking: null, saved: {}, installed: true, steps: nextHint(), lang: kept === "vi" || kept === "en" ? kept : /^vi\b/i.test(navigator.language) ? "vi" : "en", health: null, update: null, measures: true, limits: true,
 };
 const listeners = new Set<() => void>();
 export const get = () => state;
@@ -91,8 +95,8 @@ export const isProfile = (p: string): boolean => state.profiles.some((x) => x.id
 export const nameOf = (p: Profile): string => state.profiles.find((x) => x.id === p)?.name ?? p;
 
 let timer: ReturnType<typeof setTimeout>;
-export function toast(text: string) {
-  set({ toast: { text, shown: true } });
+export function toast(text: string, action?: Act) {
+  set({ toast: { text, shown: true, action } });
   clearTimeout(timer); timer = setTimeout(hideToast, 5000);
 }
 export const hideToast = () => set({ toast: { ...state.toast, shown: false } });

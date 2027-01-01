@@ -26,6 +26,7 @@ import { withWaits, admission, can, cleanPlace, diskUse, endLeftovers, health, h
 import { closeTerminal, closeUnused, forward, joinTerminal, leaves, newTerminal, openSessions, openTerminals, refuseLine, relay, renewTerminals, wholeBody } from "./src/link.ts";
 import { askInvite, cancelInvite, newInvite, shownInvite, useInvite } from "./src/invites.ts";
 import { isKey, once } from "./src/once.ts";
+import { addOwn, agendaOf, forgetAgenda, isKey as isRowKey, linkRow, lookAgenda, removeOwn, setFirst, showAgenda, undoOwn } from "./src/agenda.ts";
 import { withAsking } from "./src/asking.ts";
 import { listAll, transcripts } from "./src/list.ts";
 import { hashPassword, isPassword, TryLimit, writeSecret } from "./src/login.ts";
@@ -224,7 +225,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     const profile = (findProfile(url.searchParams.get("profile")) ?? profiles()[0]).id;
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, carries: o.carries === true, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, carries: false, problem: e.message }));
     const all = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem), { errors } = all, { sessions, moves } = withMoves(all.sessions);
-    return json(res, 200, { profile, profiles: shown(), sessions: await withPulls(await withAsking(await withBrowsers(sessions))), errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), waiting: waitingNow(), ...can });
+    const listed = await withPulls(await withAsking(await withBrowsers(sessions)));
+    return json(res, 200, { profile, profiles: shown(), sessions: listed, errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), health: withWaits(health(), open.waits), update: updateNow(), agenda: agendaOf(profile, listed), waiting: waitingNow(), ...can });
   }
   if (url.pathname.startsWith("/api/terminals")) await admitTerminal(req);
   if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: (await openTerminals()).terminals });
@@ -452,7 +454,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     case "/api/profiles/remove": {
       // When the open sessions are not known, this fails: one of them could be in that profile.
       removeProfile(body.id, (await openSessions()).sessions.map((s) => s.profile));
-      forgetTickets(body.id); // a new profile with this name must not get it
+      forgetTickets(body.id); forgetAgenda(body.id); // a new profile with this name must not get it
       return json(res, 200, { profiles: shown() });
     }
     case "/api/terminals/open": return json(res, 200, await newTerminal({ session: body.session, profile: body.profile, cwd: body.cwd, text: body.text, cols: body.cols, rows: body.rows }));
@@ -525,6 +527,23 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
       addDevice({ ...device, login: me.id });
       return json(res, 200, {});
     }
+    // The to-do list. Each answer is empty: the page shows the change at once, and the next list of sessions has the rows.
+    case "/api/agenda/add": {
+      if (!addOwn(parseProfile(body.profile), parseText(body.text))) throw new HttpError(409, "The list has 100 rows of your own. Remove one first.");
+      return json(res, 200, {});
+    }
+    case "/api/agenda/remove": removeOwn(parseProfile(body.profile), String(body.id)); return json(res, 200, {});
+    case "/api/agenda/undo": undoOwn(parseProfile(body.profile)); return json(res, 200, {});
+    case "/api/agenda/first": case "/api/agenda/link": {
+      const p = parseProfile(body.profile);
+      if (!isRowKey(body.key)) throw new HttpError(400, "This row is not known.");
+      if (url.pathname.endsWith("/first")) setFirst(p, body.key, body.on === true);
+      else if (typeof body.session === "string" && /^[0-9a-f-]{36}$/.test(body.session)) linkRow(p, body.key, body.session);
+      else throw new HttpError(400, "This session is not known.");
+      return json(res, 200, {});
+    }
+    case "/api/agenda/show": showAgenda(parseProfile(body.profile), body.on === true); return json(res, 200, {});
+    case "/api/agenda/look": await lookAgenda(parseProfile(body.profile)); return json(res, 200, {});
     case "/api/prompts/add": {
       const prompts = addPrompt(parseProfile(body.profile), parseText(body.text).slice(0, 2_000));
       if (!prompts) throw new HttpError(409, "You have 30 saved prompts. Remove one first.");

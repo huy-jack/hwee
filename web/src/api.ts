@@ -2,6 +2,7 @@ import { dialog, isLogin, store, viewer } from "./lib.ts";
 import { showLogin } from "./route.ts";
 import { askAnyway, tellFull } from "./server.tsx";
 import { get, isPinned, markSeen, set, setView, toast, type Attached, type State, type View } from "./state.ts";
+import type { AgendaRow } from "./types.ts";
 import type { Catalog, Folder, Label, Profile, Session, Settings } from "./types.ts";
 
 /** You said no to a question, so nothing is wrong and your text stays. */
@@ -41,6 +42,8 @@ export const message = (e: unknown) => (e as Error).message;
 /* ---------- the list ---------- */
 /** Settings that this device still saves: the list does not bring the old ones back then. */
 let saving = 0;
+/** Changes of the to-do list that this device still saves. */
+let changing = 0;
 /** The number in the name of the tab has to be right while you are somewhere else, but each look costs the server some work. */
 const HIDDEN = 30_000;
 let looked = 0;
@@ -49,11 +52,11 @@ export async function refreshList() {
   looked = Date.now();
   const asked = get().profile;
   try {
-    const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "cleared" | "tells" | "settings" | "health" | "update" | "measures" | "limits"> & Partial<Pick<State, "moves" | "carries" | "labels" | "waiting">> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
+    const data = await call<Pick<State, "profile" | "profiles" | "sessions" | "pins" | "cleared" | "tells" | "settings" | "health" | "update" | "measures" | "limits"> & Partial<Pick<State, "moves" | "carries" | "labels" | "waiting" | "agenda">> & { errors: string[] }>(`/api/sessions?profile=${asked}`);
     if (asked !== get().profile) return; // switched while this was loading
     if (data.profile !== asked) store.set("profile", data.profile); // a new device, or this profile was removed
-    const { settings, profiles, setPage, update } = get(), next = data.settings && !saving && JSON.stringify(data.settings) !== JSON.stringify(settings) ? data.settings : settings;
-    set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, labels: data.labels ?? {}, cleared: data.cleared, moves: data.moves ?? {}, carries: data.carries === true, tells: data.tells, waiting: data.waiting ?? {}, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, update: JSON.stringify(data.update) === JSON.stringify(update) ? update : data.update ?? null, measures: data.measures, limits: data.limits });
+    const { settings, profiles, setPage, update, agenda } = get(), next = data.settings && !saving && JSON.stringify(data.settings) !== JSON.stringify(settings) ? data.settings : settings;
+    set({ profile: data.profile, profiles: JSON.stringify(data.profiles) === JSON.stringify(profiles) ? profiles : data.profiles, sessions: data.sessions, pins: data.pins, labels: data.labels ?? {}, cleared: data.cleared, moves: data.moves ?? {}, carries: data.carries === true, tells: data.tells, waiting: data.waiting ?? {}, listErrors: data.errors, listLoaded: true, settings: next, health: data.health ?? null, update: JSON.stringify(data.update) === JSON.stringify(update) ? update : data.update ?? null, measures: data.measures, limits: data.limits, agenda: changing || JSON.stringify(data.agenda ?? null) === JSON.stringify(agenda) ? agenda : data.agenda ?? null });
     if (setPage && !data.profiles.some((p) => p.id === setPage.profile)) set({ setPage: { ...setPage, profile: data.profile } });
     markSeen();
   } catch (e) { if (asked === get().profile && !isLogin()) set({ listErrors: [`No connection to the computer: ${message(e)}`] }); }
@@ -62,7 +65,7 @@ export async function refreshList() {
 export function switchProfile(p: Profile) {
   if (p === get().profile) return;
   store.set("profile", p);
-  set({ profile: p, sessions: [], pins: [], labels: {}, cleared: {}, moves: {}, listErrors: [], listLoaded: false });
+  set({ profile: p, sessions: [], pins: [], labels: {}, cleared: {}, moves: {}, listErrors: [], listLoaded: false, agenda: null, begin: null });
   void refreshList();
 }
 /** Shows at once, and goes back when the server did not save it. */
@@ -76,6 +79,29 @@ export async function setLabel(s: { id: string }, label: Label | null) {
   const put = (to: Label | null | undefined) => { const { [s.id]: _, ...others } = get().labels; set({ labels: to ? { ...others, [s.id]: to } : others }); }, was = get().labels[s.id];
   put(label);
   try { await call(`/api/sessions/${s.id}/label`, label ?? { text: "" }); } catch (e) { put(was); throw e; }
+}
+
+/* ---------- the to-do list ---------- */
+/** One change of the list of this profile. `now` shows it at once, and it goes back when the server did not save it. False: not saved. */
+async function changeAgenda(path: string, body: object, now?: (rows: AgendaRow[]) => AgendaRow[]): Promise<boolean> {
+  const was = get().agenda, profile = get().profile;
+  if (was && now) set({ agenda: { ...was, rows: now(was.rows) } });
+  changing++;
+  try { await call(`/api/agenda/${path}`, { profile, ...body }); return true; } catch (e) { if (now && get().profile === profile) set({ agenda: was }); toast(message(e)); return false; } finally { changing--; void refreshList(); }
+}
+export const addRow = (text: string) => changeAgenda("add", { text });
+/** Only your own rows. The notice has Undo for 5 seconds. */
+export async function removeRow(row: AgendaRow) { if (await changeAgenda("remove", { id: row.key.slice(4) }, (rows) => rows.filter((r) => r.key !== row.key))) toast("Removed from the list.", { label: "Undo", fn: () => void changeAgenda("undo", {}) }); }
+export const putFirst = (row: AgendaRow, on: boolean) => changeAgenda("first", { key: row.key, on }, (rows) => rows.map((r) => (r.key === row.key ? { ...r, first: on } : r)));
+/** Start made this session for the row. */
+export const linkRow = (key: string, session: string) => changeAgenda("link", { key, session });
+export const lookRows = () => changeAgenda("look", {});
+/** On or off in one profile, for every device. Off: Hwee reads nothing for it, and keeps your own rows. */
+export async function showAgenda(p: Profile, on: boolean) {
+  const { agenda, profile } = get();
+  if (agenda && p === profile) set({ agenda: { ...agenda, on } });
+  changing++;
+  try { await call("/api/agenda/show", { profile: p, on }); } catch (e) { toast(message(e)); } finally { changing--; await refreshList(); }
 }
 /** Claude has your answer. The list must know it at once: the way to the next session comes from it. */
 export function answeredIn(id: string) { if (get().view?.id === id) setView({ answered: Date.now() }); void refreshList(); }

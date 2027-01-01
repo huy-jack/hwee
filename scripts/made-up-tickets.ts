@@ -23,7 +23,17 @@ export function issue(id: string, more: object = {}): any {
   return { id: ref, identifier: id, url: `https://linear.app/shop/issue/${id}/make-the-total-right`, title: "Make the total right", description: `It is **wrong**, see <issue id="${uid(9)}" label="ENG-9" href="https://linear.app/shop/issue/ENG-9/other" />.`, status: now.name, statusType: now.stateType, priority: "High", assignee: { id: uid(8), name: "dev-one" }, team: { id: uid(7), key: id.split("-")[0], issueStates: STATES }, updatedAt: "2026-12-22T09:00:00.000Z",
     attachments: [{ title: "Fix the total", url: "https://github.com/me/shop/pull/42" }, { title: "A page", url: "https://example.com/pull/1x" }, { title: "Bad", url: "javascript:alert(1)//pull/1" }], ...more };
 }
+/** The tickets of the one who is logged in: one that is worked on, one with low priority that waits, one without a priority, an urgent one that nobody started. And three that are not work for now: in the backlog, in triage, and finished. */
+export const MINE: [id: string, more: object][] = [["ENG-1", { title: "Make the total right", status: "In Progress", statusType: "started", priority: "High", updatedAt: "2026-12-22T09:00:00.000Z" }], ["ENG-2", { title: "Tidy the notes", status: "Todo", statusType: "unstarted", priority: "Low", updatedAt: "2026-12-21T09:00:00.000Z" }], ["OPS-4", { title: "Renew the certificate", status: "Todo", statusType: "unstarted", priority: "No priority", updatedAt: "2026-12-20T09:00:00.000Z" }], ["ENG-6", { title: "Some day", status: "Backlog", statusType: "backlog", priority: "High" }], ["OPS-5", { title: "Not looked at yet", status: "Triage", statusType: "triage", priority: "High" }], ["OPS-7", { title: "Pay the invoice", status: "Todo", statusType: "unstarted", priority: "Urgent", updatedAt: "2026-12-19T09:00:00.000Z" }], ["ENG-3", { title: "An old one", status: "Done", statusType: "completed", priority: "Urgent" }]];
+const ME = uid(8);
 const linear: Record<string, (a: any) => unknown> = {
+  GetCurrentUser: (a) => { only(a, [], ["select"]); return { user: { id: ME } }; },
+  ListIssues: (a) => {
+    only(a, ["view"], ["limit", "skip", "orderBy", "select"]); only(a.view, ["type", "userId", "facet"]); if (a.view.type !== "User" || a.view.userId !== ME || a.view.facet !== "assigned") bad("view");
+    for (const k of Object.keys(a.select ?? {})) if (!(k in issue("ENG-1"))) bad(`Unknown field ${k}`);
+    const all = MINE.map(([id, more]) => { const whole = issue(id, more), out: any = { id: whole.id }; for (const k of Object.keys(a.select ?? { identifier: true, title: true })) out[k] = whole[k]; return out; }), from = a.skip ?? 0, some = all.slice(from, from + (a.limit ?? 25));
+    return { page: { offset: from, count: some.length, hasMore: from + some.length < all.length }, issues: some };
+  },
   ListTeams: (a) => { only(a, [], ["limit", "skip", "select"]); const all = PLACES.teams.map((key, i) => ({ id: uid(60 + i), key, url: `https://linear.app/${PLACES.space}/team/${key}/all` })), from = a.skip ?? 0; return { totalCount: all.length, page: { offset: from, count: all.length - from, hasMore: false }, teams: all.slice(from) }; },
   RetrieveEntities: (a) => {
     only(a, ["entities"], ["selectByType"]); if (a.entities.length > 10) bad("Too many entities");
@@ -88,6 +98,8 @@ const jnode = (key: string, { view, fields }: { view?: string; fields?: string[]
   const now = jnow(key), full = view === "full", all: Record<string, unknown> = { summary: "The basket is empty", description: "After **login**", status: full ? now : { name: now.name, statusCategory: { name: "In Progress" } }, priority: { name: "Medium" }, assignee: { displayName: "dev-one" }, updated: "2026-12-22T09:00:00.000+0100", ...(full && { project: { key: key.split("-")[0], projectTypeKey: PLACES.projects.find(([k]) => k === key.split("-")[0])?.[1] ?? "software" } }) };
   return { id: "1", key, fields: Object.fromEntries(Object.entries(all).filter(([k]) => !fields || fields.includes(k))) };
 };
+/** What Hwee asks for the tickets that are yours. */
+export const JQL_MINE = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
 const jira: Record<string, (a: any) => unknown> = {
   getAccessibleAtlassianResources: (a) => { only(a, []); return { data: { resources: [{ cloudId: uid(78), url: "https://docs-only.atlassian.net", products: [{ id: "confluence" }] }, { cloudId: PLACES.cloud, url: `https://${PLACES.site}`, products: [{ id: "jira" }, { id: "confluence" }] }] } }; },
   executeRead: (a) => {
@@ -99,7 +111,7 @@ const jira: Record<string, (a: any) => unknown> = {
   },
   getJiraIssue: (a) => { at(a, ["view", "fields"], ["issueIdOrKey"]); exists(a.issueIdOrKey); return { data: { appliedContentFormat: "markdown", ...jnode(a.issueIdOrKey, a) } }; },
   listJiraIssueComments: (a) => { at(a, ["maxResults", "orderBy"], ["issueIdOrKey"]); exists(a.issueIdOrKey); if (a.orderBy !== "-created") bad("orderBy"); const all = [{ id: "100", author: { displayName: "dev-two" }, body: "I see it too", created: "2026-12-21T08:00:00.000+0100" }, ...(world.late ? [] : world.talk[a.issueIdOrKey] ?? []).map((c) => ({ id: c.id, author: { displayName: "dev-one" }, body: c.text, created: c.at }))].reverse(); return { data: { total: all.length, isLast: true, comments: all.slice(0, a.maxResults) } }; },
-  searchJiraIssuesUsingJql: (a) => { at(a, ["maxResults", "fields", "view"], ["jql"]); const keys = /^key in \(((?:[A-Z][A-Z0-9_]*-\d+(?:, )?)+)\)$/.exec(a.jql)?.[1].split(", ") ?? bad("jql"); return { data: { isLast: true, appliedContentFormat: "markdown", issues: keys.filter((k) => !/-404$/.test(k)).map((k) => jnode(k, a)) } }; },
+  searchJiraIssuesUsingJql: (a) => { at(a, ["maxResults", "fields", "view"], ["jql"]); const keys = a.jql === JQL_MINE ? ["SHOP-5", "HELP-6"] : /^key in \(((?:[A-Z][A-Z0-9_]*-\d+(?:, )?)+)\)$/.exec(a.jql)?.[1].split(", ") ?? bad("jql"); return { data: { isLast: true, appliedContentFormat: "markdown", issues: keys.filter((k) => !/-404$/.test(k)).map((k) => jnode(k, a)) } }; },
   transitionJiraIssue: (a) => { at(a, ["transition"], ["issueIdOrKey"]); only(a.transition, ["id"]); world.state[a.issueIdOrKey] = JSTATES[a.transition.id][0]; return { ok: true }; },
   addOrEditJiraIssueComment: (a) => { at(a, ["jsmCommentType"], ["issueIdOrKey", "commentBody"]); (world.talk[a.issueIdOrKey] ??= []).push({ id: String(200 + ++world.n), at: new Date().toISOString(), text: a.commentBody, internal: a.jsmCommentType === "internalNote" }); return { ok: true }; },
 };

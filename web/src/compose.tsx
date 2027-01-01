@@ -28,12 +28,13 @@ type Props = {
   /** The id of the row that the arrow keys chose. */ chosen?: string;
   /** Shift+Tab goes to the next one. */ mode?: PickProps;
   /** Up and Down go through these, the newest first. */ earlier?: () => Promise<string[]>;
+  /** Something that goes out with the message, above the text. With it an empty box can be sent too. */ chip?: ReactNode;
 };
 /**
  * The message box: menus and attachments above, the text, then its buttons.
  * The text area keeps its own text, so the keyboard, "undo" and writing in Vietnamese work as in any other. This only follows it.
  */
-export function MessageBox({ name, draft, placeholder, hint, label, where, picks, act, below, saved, fit, onFocus, shrink, submit, chosen, mode, earlier }: Props) {
+export function MessageBox({ name, draft, placeholder, hint, label, where, picks, act, below, saved, fit, onFocus, shrink, submit, chosen, mode, earlier, chip }: Props) {
   const files = filesOf(draft()), text = useRef<HTMLTextAreaElement>(null), form = useRef<HTMLFormElement>(null), [value, setValue] = useState(() => store.get(draft(), "")), [filesTurn, setFilesTurn] = useState(0);
   const onText = (now: string) => { store.set(draft(), now); if (!now) forget(draft()); };
   const changed = () => { const now = text.current!.value; onText(now); flushSync(() => setValue(now)); void suggest.look(); };
@@ -42,7 +43,7 @@ export function MessageBox({ name, draft, placeholder, hint, label, where, picks
   /** Where you were in the text. A phone browser puts it at the start while the box has no focus. */
   const cursor = useRef({ text: "", at: [0, 0] }), keepCursor = () => { const t = text.current!; cursor.current = { text: t.value, at: [t.selectionStart, t.selectionEnd] }; };
   // On a phone an empty box is a button to hold. With text or files in it, you see them.
-  const phone = useMedia(PHONE) && canTalk(), talks = useApp((s) => s.talks), [goes, setGoes] = useState(false), talking = phone && talks && (goes || (!value && !files.length));
+  const phone = useMedia(PHONE) && canTalk(), talks = useApp((s) => s.talks), [goes, setGoes] = useState(false), talking = phone && talks && !chip && (goes || (!value && !files.length));
   const put = (t: string) => { text.current!.value = t; changed(); text.current!.focus(); };
   // At the cursor, or over the text you chose. On a phone the keyboard stays closed.
   const voice = useVoice((words, sends) => {
@@ -113,11 +114,12 @@ export function MessageBox({ name, draft, placeholder, hint, label, where, picks
     }
     if (e.key === "Enter" && !e.shiftKey && fine() && (store.get("enter", "send") !== "line" || e.metaKey || e.ctrlKey)) { e.preventDefault(); form.current!.requestSubmit(); }
   };
-  return <form ref={form} className={talking ? "talking" : undefined} onSubmit={(e) => { e.preventDefault(); if (voice.step === "hears") return voice.press(); /* first the words, then you send them */ if (voice.step !== "writes" && (text.current!.value.trim() || files.length)) submit(); }}>
+  return <form ref={form} className={talking ? "talking" : undefined} onSubmit={(e) => { e.preventDefault(); if (voice.step === "hears") return voice.press(); /* first the words, then you send them */ if (voice.step !== "writes" && (text.current!.value.trim() || files.length || chip)) submit(); }}>
     {suggest.node}
     {saved && !talking && <SavedRow write={put} />}
     <div className={painter.kind === "cmd" ? "frame cmd" : "frame"}>
       <div className="box">
+        {chip}
         <Tray files={files} remove={(f) => { files.splice(files.indexOf(f), 1); filesChanged(draft()); }} />
         <Words of={painter}>
           <textarea ref={text} name="text" rows={1} className={shell ? "mono" : undefined} placeholder={offer || placeholder} aria-label={label} aria-activedescendant={chosen}

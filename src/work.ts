@@ -5,6 +5,7 @@ import { lstat, open, readFile, readlink, realpath, stat } from "node:fs/promise
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import type { IssueFact, PrFact } from "./agenda-rules.ts";
 import { Keep } from "./keep.ts";
 import { viewedIn } from "./marks.ts";
 import { addressOf, nameOf, prLink, type PrLink } from "./prlinks.ts";
@@ -318,7 +319,7 @@ export function toPr(link: PrLink, raw: any): Pr {
   };
 }
 const gh = async (args: string[]) => JSON.parse((await run("gh", args, { cwd: HOME, timeout: 20_000, maxBuffer: 64_000_000 })).stdout);
-const ghError = (e: any) => (e.code === "ENOENT" ? "The GitHub program is not installed." : e.killed ? "GitHub did not answer in 20 seconds." : String(e.stderr ?? "").trim().split("\n")[0].slice(0, 200) || "GitHub did not answer.");
+export const ghError = (e: any) => (e.code === "ENOENT" ? "The GitHub program is not installed." : e.killed ? "GitHub did not answer in 20 seconds." : String(e.stderr ?? "").trim().split("\n")[0].slice(0, 200) || "GitHub did not answer.");
 /** Nothing is known but its address. */
 export const without = (link: PrLink, error: string): Pr => ({ ...toPr(link, { url: addressOf(link), title: `Pull request #${link.number}` }), error });
 const prs = new Keep<Pr>();
@@ -328,6 +329,31 @@ export async function readPr(link: PrLink, fresh = false): Promise<Pr> {
   if (value) return error ? { ...value, old: { at, why: ghError(error) } } : value;
   return without(link, ghError(error));
 }
+/** What is kept of it, without a question to GitHub. */
+export const peekPr = (link: PrLink): Pr | undefined => prs.peek(nameOf(link)).value;
+
+/* ---------- what is yours on GitHub ---------- */
+/** For the to-do list: what you opened, what waits for your review, and the issues that are yours. Not more than 30 of each. */
+export type Yours = { login: string; prs: PrFact[]; issues: IssueFact[] };
+const YOURS = `fragment P on PullRequest { number title url isDraft updatedAt reviewDecision mergeable author { login } repository { nameWithOwner } latestReviews(first: 20) { nodes { state } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+query { viewer { login }
+  mine: search(query: "is:open is:pr author:@me archived:false", type: ISSUE, first: 30) { nodes { ...P } }
+  asked: search(query: "is:open is:pr review-requested:@me archived:false", type: ISSUE, first: 30) { nodes { ...P } }
+  issues: search(query: "is:open is:issue assignee:@me archived:false", type: ISSUE, first: 30) { nodes { ... on Issue { number title url updatedAt repository { nameWithOwner } } } } }`;
+const ROLLUP: Record<string, PrFact["checks"]> = { SUCCESS: "good", FAILURE: "bad", ERROR: "bad", PENDING: "wait", EXPECTED: "wait" };
+export function toYours(data: any): Yours {
+  const login = String(data.viewer?.login ?? "");
+  const fact = (asked: boolean) => (raw: any): PrFact[] => {
+    const link = prLink(raw?.url), last: any[] = raw?.latestReviews?.nodes ?? [], said = (state: string) => raw.reviewDecision === state || (!raw.reviewDecision && last.some((r) => r.state === state));
+    return link ? [{ link, title: String(raw.title), url: String(raw.url), author: who(raw.author), mine: who(raw.author) === login, asked, state: raw.isDraft ? "draft" : "open", review: said("CHANGES_REQUESTED") ? "changes" : said("APPROVED") ? "approved" : "none",
+      conflict: raw.mergeable === "CONFLICTING", checks: ROLLUP[raw.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state] ?? "none", at: time(raw.updatedAt) }] : [];
+  };
+  const issues = (data.issues?.nodes ?? []).flatMap((raw: any): IssueFact[] => (raw?.url && raw.repository ? [{ repo: String(raw.repository.nameWithOwner), number: Number(raw.number), title: String(raw.title), url: String(raw.url), at: time(raw.updatedAt) }] : []));
+  return { login, prs: [...(data.mine?.nodes ?? []).flatMap(fact(false)), ...(data.asked?.nodes ?? []).flatMap(fact(true))], issues };
+}
+/** One request for all three lists. It throws what `ghError` can read. */
+export const readYours = async (): Promise<Yours> => toYours((await gh(["api", "graphql", "-f", `query=${YOURS}`])).data ?? {});
+
 /** `text` is null when there are no lines to show: an image, or a very large change. `blob` is the name of the file with this content, only from GitHub. */
 export type PrFile = Change & { text: string | null; blob?: string };
 export const toPrFile = (f: any): PrFile => {

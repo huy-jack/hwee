@@ -1,6 +1,6 @@
 import { ask } from "./connect.ts";
 import type { Profile } from "./profile.ts";
-import type { Comment, Group, Site, Ticket, Title } from "./tickets.ts";
+import type { Comment, Group, Mine, Site, Ticket, Title } from "./tickets.ts";
 
 /* Everything that only Jira knows. The rest of Hwee sees a ticket. */
 type At = { p: Profile; server: string; site: Site };
@@ -39,6 +39,12 @@ export async function readTicket({ p, server, site }: At, id: string): Promise<T
     priority: f.priority?.name && f.priority.name !== "None" ? String(f.priority.name) : "", person: String(f.assignee?.displayName ?? ""), text: String(f.description ?? ""), changed: time(f.updated), desk: f.project?.projectTypeKey === "service_desk" || site.desks.includes(String(raw.key).split("-")[0]),
     pulls: [], talk: talk.sort((a, b) => a.at - b.at), older: Number(comments.data.total) > talk.length,
   };
+}
+/** The open tickets that are yours, the latest change first. At most 50 are read. Jira wraps the list in two ways: under "data" as a list, or under "issues" as "nodes". Both count. */
+export async function readMine({ p, server, site }: At): Promise<Mine[]> {
+  const out = await ask(p, "Jira", server, "searchJiraIssuesUsingJql", { ...VIEW, cloudId: site.ref, jql: "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", maxResults: 50, fields: ["summary", "status", "priority", "updated"] });
+  const found = out?.data?.issues ?? out?.issues, all: any[] = Array.isArray(found) ? found : Array.isArray(found?.nodes) ? found.nodes : [];
+  return all.map((n) => ({ id: String(n.key), title: String(n.fields.summary), url: addressOf(String(n.key), site.space), status: status(n.fields.status), priority: n.fields.priority?.name && n.fields.priority.name !== "None" ? String(n.fields.priority.name) : "", changed: time(n.fields.updated) })).filter((t) => t.status.group !== "done");
 }
 /** One that Jira does not know is not in the answer. */
 export async function readTitles({ p, server, site }: At, ids: string[]): Promise<Title[]> {

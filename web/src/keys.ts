@@ -129,7 +129,7 @@ addEventListener("pointerup", (e) => {
   setTimeout(() => {
     if (isCovered() || over) return;
     if (sends || !foot) boxes.session?.shrink?.();
-    if (!compose && boxes.home?.isEmpty() && get().homeOpen) set({ homeOpen: false });
+    if (!compose && boxes.home?.isEmpty() && get().homeOpen && !get().begin) set({ homeOpen: false }); // a row of the to-do list in it is not nothing
   }, 200);
 });
 document.fonts.addEventListener("loadingdone", () => { for (const box of [boxes.session, boxes.home, boxes.reply]) box?.grow(); }); // another font has other line breaks

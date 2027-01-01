@@ -40,6 +40,8 @@ export type { Target, Targets } from "../../src/targets.ts";
 export type { Room, Window as Limit } from "../../src/room.ts";
 export type { Detail, LoginCheck, ShownProfile } from "../../src/profiles.ts";
 export type { Settings, StartWith } from "../../src/settings.ts";
+export type { Agenda, Source } from "../../src/agenda.ts";
+export type { Group as AgendaGroup, Row as AgendaRow } from "../../src/agenda-rules.ts";
 
 /** The first message of a stream: all there is until now. The last six are there only when the session is open in the dashboard. */
 type Snapshot = { type: "snapshot"; /** Not there from an older session service. */ edits?: true; session: Session; items: Item[]; partial: string; pending: Pending[]; work: Work[]; todos: Todo[]; mode?: string; model?: string; effort?: string; halted?: Halted; meter?: Meter; suggestion?: string; move?: Moves };

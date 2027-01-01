@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { Agenda, HomeTabs, movesIn } from "./agenda.tsx";
 import { refreshList, switchProfile } from "./api.ts";
 import { Home } from "./home.tsx";
 import { Icon } from "./icons.tsx";
@@ -18,7 +19,7 @@ import { Meter, MeterButton } from "./server.tsx";
 import { UpdateRow } from "./update.tsx";
 import { SessionView } from "./session.tsx";
 import { SettingsPage } from "./settings.tsx";
-import { get, isProfile, nameOf, needsYou, set, setNow, toast, useApp } from "./state.ts";
+import { get, hideToast, isProfile, nameOf, needsYou, set, setNow, toast, useApp } from "./state.ts";
 import { Dialog, panel, Soft, useMedia } from "./ui.tsx";
 import { Viewer } from "./viewer.tsx";
 import "what-input"; // says on the root element if you use the mouse, a finger or the keys, so `public/app.css` marks the focus only for the keys
@@ -45,16 +46,18 @@ function Main() {
   return view !== undefined && <SessionView key={view} />;
 }
 function Toast() {
-  const { text, shown } = useApp((s) => s.toast);
-  return <div id="toast" role="alert" hidden={!shown}>{text}</div>;
+  const { text, shown, action } = useApp((s) => s.toast);
+  return <div id="toast" role="alert" hidden={!shown}>{text}{action && <button type="button" onClick={() => { hideToast(); action.fn(); }}>{action.label}</button>}</div>;
 }
 
 /* ---------- the list and its header ---------- */
 function Side() {
+  // Both lists are in one box, so that they can stand side by side. Without the to-do list the box is not there for the layout.
+  const agenda = useApp((s) => s.agenda), tab = useApp((s) => s.tab), moves = agenda?.on ? movesIn(agenda.rows) : 0;
   return <aside id="side" aria-label="Sessions">
     <header className="bar">
       <ProfilePick />
-      <a id="home" className="ico" href="#/" aria-label="All sessions" title="All sessions"><Icon name="home" /></a>
+      <a id="home" className="ico" href="#/" aria-label={moves ? `All sessions. ${moves} on your to-do list are your move` : "All sessions"} title={moves ? `All sessions. To do: ${moves} are your move` : "All sessions"}><Icon name="home" />{moves > 0 && <small>{moves}</small>}</a>
       <MeterButton />
       <FindButton />
       <InstallButton />
@@ -69,7 +72,8 @@ function Side() {
     <PhoneOffer />
     <Meter />
     <SearchBox />
-    <List />
+    <HomeTabs />
+    <div id="both" className={agenda?.on ? `two ${tab}` : undefined}><List /><Agenda /></div>
     <Home />
     <Splitter label="Session list width" controls="side" range={() => [270, Math.max(270, innerWidth * .35)]} now={() => $("#side")!.offsetWidth} set={(px) => setSize("list", px)} reset={() => setSize("list", null)} hide={() => showList(false)} />
   </aside>;

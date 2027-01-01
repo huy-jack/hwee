@@ -3,6 +3,7 @@ import { pipeline, type Duplex } from "node:stream";
 import type { Uses } from "./door.ts";
 import { HttpError } from "./http.ts";
 import type { Meter } from "./live.ts";
+import { carryAgenda, moveAgenda } from "./agenda.ts";
 import { moveMarks, takeAlong } from "./marks.ts";
 import { allMoves } from "./moved.ts";
 import type { Answer } from "./once.ts";
@@ -40,8 +41,8 @@ function ask(method: string, path: string, body?: object, at = SOCKET): Promise<
 
 export async function openSessions(): Promise<Open> {
   const open: Open = await ask("GET", "/live");
-  for (const m of open.moves) { moveMarks(m.from, m.to); await ask("POST", "/moved", { from: m.from, to: m.to }, TERM_SOCKET).catch(() => {}); } // without that service there is no terminal to move
-  for (const m of open.carries ? allMoves().filter((m) => m.state === "done" && !m.told) : []) { takeAlong(m.from, m.to); await ask("POST", "/carried", { id: m.to.id }); }
+  for (const m of open.moves) { moveMarks(m.from, m.to); moveAgenda(m.from, m.to); await ask("POST", "/moved", { from: m.from, to: m.to }, TERM_SOCKET).catch(() => {}); } // without that service there is no terminal to move
+  for (const m of open.carries ? allMoves().filter((m) => m.state === "done" && !m.told) : []) { takeAlong(m.from, m.to); carryAgenda(m.from, m.to); await ask("POST", "/carried", { id: m.to.id }); }
   if (open.moves.length) await ask("POST", "/moved", { n: open.moves.at(-1)!.n });
   return open;
 }

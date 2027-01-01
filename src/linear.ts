@@ -1,6 +1,6 @@
 import { ask, ServiceError } from "./connect.ts";
 import type { Profile } from "./profile.ts";
-import type { Comment, Group, Site, Ticket, Title } from "./tickets.ts";
+import type { Comment, Group, Mine, Site, Ticket, Title } from "./tickets.ts";
 
 /* Everything that only Linear knows. The rest of Hwee sees a ticket. */
 type At = { p: Profile; server: string; site: Site };
@@ -55,6 +55,17 @@ export async function readTicket(at: At, id: string): Promise<Ticket> {
     pulls: (raw.attachments ?? []).filter((a: any) => /^https:\/\/[^/]+\/.+\/(pull|merge_requests)\/\d+/.test(a.url)).map((a: any) => ({ title: String(a.title), url: a.url })),
     talk: (some?.items ?? []).flatMap(toComments).sort((a: Comment, b: Comment) => a.at - b.at), older: total > TALK,
   };
+}
+/** The tickets that are yours and planned or started, the latest change first. One in the backlog or in triage is not work for now. At most 100 are read. */
+export async function readMine(at: At): Promise<Mine[]> {
+  const me = String((await ask(at.p, "Linear", at.server, "GetCurrentUser", { select: { id: true } })).user?.id ?? ""), all: any[] = [];
+  if (!me) return [];
+  for (let skip = 0; skip < 100; skip += 50) {
+    const some = await ask(at.p, "Linear", at.server, "ListIssues", { view: { type: "User", userId: me, facet: "assigned" }, limit: 50, ...(skip && { skip }), orderBy: "updatedAt", select: { identifier: true, url: true, title: true, status: true, statusType: true, priority: true, updatedAt: true } });
+    all.push(...(some.issues ?? []));
+    if (!some.page?.hasMore) break;
+  }
+  return all.filter((n) => ["todo", "doing"].includes(group(n.statusType)) && !["backlog", "triage"].includes(String(n.statusType))).map((n) => ({ id: String(n.identifier), title: String(n.title), url: web(n.url), status: { name: String(n.status ?? ""), group: group(n.statusType) }, priority: n.priority && n.priority !== "No priority" ? String(n.priority) : "", changed: time(n.updatedAt) }));
 }
 /** One that Linear does not know is not in the answer. It takes 10 at a time. */
 export async function readTitles(at: At, ids: string[]): Promise<Title[]> {
