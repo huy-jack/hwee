@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { query, type ModelInfo, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { isCodex, nameOf, profileIds, sessionEnv, type Profile } from "./profile.ts";
+import { codexUsage } from "./codex.ts";
+import { claudeEnv, dirOf, isCodex, nameOf, profileIds, sessionEnv, type Profile } from "./profile.ts";
 import { DIR } from "./state.ts";
 
 /*
@@ -25,15 +26,16 @@ export function toRoom(usage: any, models: ModelInfo[]): Room {
 const KEEP = 5 * 60_000, SLOW = 15_000;
 const kept = new Map<Profile, { at: number; room: Promise<Room> }>();
 export function roomOf(p: Profile, fresh = false): Promise<Room> {
-  const was = kept.get(p);
+  const key = JSON.stringify([p, dirOf(p), isCodex(p)]), was = kept.get(key);
   if (was && !fresh && Date.now() - was.at < KEEP) return was.room;
   const one = { at: Date.now(), room: ask(p) };
-  kept.set(p, one);
-  one.room.then((r) => { if (!r.known) one.at -= KEEP - 30_000; }, () => kept.delete(p)); // a short trouble must not last 5 minutes
+  kept.set(key, one);
+  one.room.then((r) => { if (!r.known) one.at -= KEEP - 30_000; }, () => kept.delete(key)); // a short trouble must not last 5 minutes
   return one.room;
 }
 async function ask(p: Profile): Promise<Room> {
   mkdirSync(DIR, { recursive: true, mode: 0o700 }); // it starts there, so it is not in the list of sessions (yours.ts)
+  if (isCodex(p)) return toRoom(await codexUsage(DIR, claudeEnv(p)), []);
   let finish = () => {};
   const idle = new Promise<void>((r) => { finish = r; });
   const q = query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> { await idle; })(), options: { cwd: DIR, env: sessionEnv(p), persistSession: false, settingSources: ["user"], strictMcpConfig: true } });
@@ -43,5 +45,5 @@ async function ask(p: Profile): Promise<Room> {
     return toRoom(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).catch(() => null), models);
   } finally { clearTimeout(late); finish(); q.close(); }
 }
-/** For Settings, Usage. Claude Code cannot say it for an account of Codex. */
-export const rooms = (fresh: boolean): Promise<{ profile: Profile; name: string; room: Room }[]> => Promise.all(profileIds().filter((p) => !isCodex(p)).map(async (profile) => ({ profile, name: nameOf(profile), room: await roomOf(profile, fresh).catch(() => NOTHING) })));
+/** For Settings, Usage. */
+export const rooms = (fresh: boolean): Promise<{ profile: Profile; name: string; room: Room }[]> => Promise.all(profileIds().map(async (profile) => ({ profile, name: nameOf(profile), room: await roomOf(profile, fresh).catch(() => NOTHING) })));

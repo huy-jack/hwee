@@ -25,7 +25,7 @@ const FETCHED = "([^/]+/)+tool-results/.*\\.(png|jpe?g|gif|webp|mp4|m4v|mov|webm
 const CLAUDE_KEEPS = `(settings(\\.local)?\\.json$|history\\.jsonl$|(file-history|shell-snapshots|session-env|paste-cache|ide|debug)/|projects/(?![^/]+/memory/|${FETCHED}))`;
 const IN_CLAUDE = new RegExp(`^${CLAUDE_KEEPS}`, "i");
 /** The same in a folder of Codex: its settings with their copies, what you typed, its databases, and the saved conversations. Pictures that it made stay open. */
-const CODEX_KEEPS = "((config\\.toml|hooks\\.json)[^/]*$|(history|session_index)\\.jsonl$|([^/]+/)*[^/]*\\.sqlite[^/]*$|(sessions|archived_sessions|shell_snapshots|browser-profiles|backups|debug|log)/)";
+const CODEX_KEEPS = "((([^/]+\\.)?config\\.toml|hooks\\.json)[^/]*$|(history|session_index)\\.jsonl$|([^/]+/)*[^/]*\\.sqlite[^/]*$|(sessions|archived_sessions|shell_snapshots|browser-profiles|backups|debug|log)/)";
 const IN_CODEX = new RegExp(`^${CODEX_KEEPS}`, "i");
 const FOLDERS = [
   /^\/(proc|sys)\//, /(^|\/)\.ssh\/(?!.*\.pub$)/, /(^|\/)(\.gnupg|\.aws|\.kube|\.docker|\.config\/(gcloud|gh|hwee|claude-dashboard))\//,

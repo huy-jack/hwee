@@ -1,4 +1,5 @@
 import { call, readChanges, refreshList } from "./api.ts";
+import { giveBack } from "./prompt.tsx";
 import { boxes } from "./boxes.ts";
 import { goOnEditing, savedEdit } from "./edit.tsx";
 import { isNear, keepPlace, toBottom, toFirstNew } from "./layout.tsx";
@@ -113,7 +114,10 @@ function onEvent(e: Exclude<StreamEvent, { type: "delta" }>) {
     case "takenback": known = known.filter((i) => i.kind !== "user" || i.uuid !== e.uuid); return setView({ log: without(log, e.uuid) });
     case "moved": return location.replace(`#/s/${get().profile}/${e.id}`);
     case "move": if (!e.move.came && goBack()) return; setView({ move: e.move }); return void refreshList();
-    case "closed": if (goBack()) return; connect(); return void refreshList();
+    case "closed":
+      if (v.halted?.codex && v.halted.unsent.length) giveBack(v, v.halted.unsent.map((text) => ({ text, photos: [] })));
+      if (goBack()) return;
+      connect(); return void refreshList();
   }
 }
 /** These are on the screen, and you look at it. */

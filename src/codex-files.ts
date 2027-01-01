@@ -1,6 +1,10 @@
+import { HttpError } from "./http.ts";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { HOME, gitTop, wrongFolder, type Profile } from "./profile.ts";
 import { createReadStream } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, join, sep } from "node:path";
+import { lstat, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { basename, join, slash } from "./path.ts";
 import { createInterface } from "node:readline";
 
 /** Codex saves each conversation as sessions/2026/12/31/rollout-<time>-<id>.jsonl in its folder. */
@@ -15,8 +19,8 @@ async function files(dir: string): Promise<Map<string, string>> {
   return all;
 }
 export async function codexPath(dir: string, id: string): Promise<string | null> {
-  if (id[14] !== "7") return null; // an id of Claude Code, and many ask with one: that needs no look at the disk
   const was = known.get(dir)?.get(id);
+  if (!was && id[14] !== "7" && known.has(dir)) return null; // most of these are Claude ids; old Codex ids are in the list too
   if (was && await stat(was).then((s) => s.isFile(), () => false)) return was;
   return (await files(dir)).get(id) ?? null;
 }
@@ -26,21 +30,25 @@ async function first<T>(path: string, pick: (line: string) => T | undefined): Pr
   const input = createReadStream(path, "utf8");
   try { for await (const l of createInterface({ input, crlfDelay: Infinity })) { const found = pick(l); if (found !== undefined) return found; } } finally { input.destroy(); }
 }
-const sources = new Map<string, boolean>(), prompts = new Map<string, string>();
-/** One that you started. `codex exec` is a program that asks Codex, and a helper of Codex has an object here. */
-async function isYours(path: string): Promise<boolean> {
-  let yours = sources.get(path);
-  if (yours === undefined) {
-    const source = await first(path, (l) => { try { return JSON.parse(l).payload?.source ?? null; } catch { return null; } });
-    if (source === undefined) return false; // still empty
-    sources.set(path, (yours = typeof source === "string" && source !== "exec"));
-  }
-  return yours;
+const headers = new Map<string, { yours: boolean; cwd: string }>(), prompts = new Map<string, string>();
+/** Read the whole first line. An unfinished line may be complete the next time we look. */
+export async function codexHeader(path: string) {
+  if (!codexId(path)) return;
+  const known = headers.get(path);
+  if (known) return known;
+  const header = await first(path, (l) => {
+    try {
+      const { source, cwd } = JSON.parse(l).payload;
+      return { yours: typeof source === "string" && source !== "exec", cwd: typeof cwd === "string" ? slash(cwd) : "" };
+    } catch { return null; }
+  });
+  if (header) headers.set(path, header);
+  return header;
 }
 export async function codexTranscripts(dir: string, since: number): Promise<{ id: string; path: string; mtime: number; size: number }[]> {
   const all = await Promise.all([...(await files(dir))].map(async ([id, path]) => ({ id, path, ...await stat(path).then((s) => ({ mtime: s.mtimeMs, size: s.size }), () => ({ mtime: 0, size: 0 })) })));
   const out: typeof all = [];
-  for (const f of all) if (f.mtime > since && await isYours(f.path)) out.push(f);
+  for (const f of all) if (f.mtime > since && (await codexHeader(f.path))?.yours) out.push(f);
   return out.sort((a, b) => b.mtime - a.mtime);
 }
 
@@ -49,7 +57,7 @@ const indexes = new Map<string, { at: string; names: Map<string, string> }>();
 export async function codexName(path: string): Promise<string> {
   const id = codexId(path);
   if (!id) return "";
-  const file = join(path.slice(0, path.lastIndexOf(`${sep}sessions${sep}`)), "session_index.jsonl"), is = await stat(file).catch(() => null), at = is ? `${is.mtimeMs} ${is.size}` : "";
+  const file = join(path.slice(0, path.lastIndexOf("/sessions/")), "session_index.jsonl"), is = await stat(file).catch(() => null), at = is ? `${is.mtimeMs} ${is.size}` : "";
   let hit = indexes.get(file);
   if (hit?.at !== at) {
     const names = new Map<string, string>();
@@ -61,9 +69,45 @@ export async function codexName(path: string): Promise<string> {
 /** What you wrote first: the title of a conversation without a name. */
 export async function codexPrompt(path: string): Promise<string> {
   if (!codexId(path)) return "";
-  const text = prompts.get(path) ?? await first(path, (l) => { if (!l.includes('"UserMessage"')) return undefined; try { return (JSON.parse(l).payload.item.content as any[]).find((c) => c.text)?.text.trim() as string | undefined; } catch { return undefined; } });
+  const text = prompts.get(path) ?? await first<string>(path, (l) => {
+    if (!l.includes('"UserMessage"') && !l.includes('"user_message"')) return undefined;
+    try {
+      const { type, payload } = JSON.parse(l);
+      if (type !== "event_msg") return undefined;
+      if (payload.type === "user_message") return payload.message?.trim() || undefined;
+      if (payload.item?.type === "UserMessage") return payload.item.content.find((c: any) => c.text)?.text.trim() as string | undefined;
+    } catch { return undefined; }
+  });
   if (text) prompts.set(path, text);
   return text ?? "";
 }
-/** The turn that an answer belongs to. A copy of a conversation of Codex ends with a whole turn. */
-export const codexTurn = (path: string, item: string): Promise<string | undefined> => first(path, (l) => { if (!l.includes(item)) return undefined; try { const { payload: p } = JSON.parse(l); return p.item?.id === item ? p.turn_id as string : undefined; } catch { return undefined; } });
+
+/** Start from HEAD. The branch and checkout survive the conversation, including any unsaved edits. */
+export async function codexWorktree<T>(profile: Profile, cwd: string, branch: string, start: (path: string) => Promise<T>): Promise<T> {
+  if (gitTop(cwd) !== cwd || !/^[a-z0-9-]+$/.test(branch)) throw new HttpError(400, "Choose a Git project for the worktree.");
+  const parts = [".local", "share", "hwee", "worktrees"], path = join(HOME, ...parts, branch);
+  const wrong = wrongFolder(profile, path);
+  if (wrong) throw new HttpError(400, wrong);
+  let root = HOME;
+  for (const part of parts) {
+    root = join(root, part);
+    await mkdir(root, { mode: 0o700 }).catch((e) => { if (e.code !== "EEXIST") throw e; });
+    if (!(await lstat(root)).isDirectory()) throw new HttpError(400, "The worktree folder must be inside your home folder, without symbolic links.");
+  }
+  const git = async (dir: string, ...args: string[]) => (await promisify(execFile)("git", args, { cwd: dir, timeout: 60_000 })).stdout.trim();
+  const name = `hwee/${branch}`, head = await git(cwd, "rev-parse", "--verify", "HEAD");
+  await git(cwd, "worktree", "add", "-b", name, path, head);
+  try { return await start(path); }
+  catch (e) {
+    // A hook or the user may already have put files here. Never force the cleanup.
+    try {
+      if (await git(path, "branch", "--show-current") !== name || await git(path, "rev-parse", "HEAD") !== head ||
+          await git(path, "status", "--porcelain", "--ignored", "--untracked-files=all")) throw new Error("Changed checkout");
+      await git(cwd, "worktree", "remove", path);
+      await git(cwd, "branch", "-d", name);
+    } catch {
+      throw new HttpError(e instanceof HttpError ? e.status : 502, `${(e as Error).message} Check Git branch ${name} and worktree ${path}. Hwee could not clean them up safely.`);
+    }
+    throw e;
+  }
+}

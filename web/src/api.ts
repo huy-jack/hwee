@@ -137,6 +137,7 @@ export async function saveSetting(key: string, value: unknown, p?: Profile) {
 
 /* ---------- skills, commands and models for a folder ---------- */
 const catalogs = new Map<string, Promise<Catalog>>();
+export function clearCatalogs() { catalogs.clear(); }
 export function getCatalog(cwd: string, of: Profile = get().profile): Promise<Catalog> {
   const key = `${of}:${cwd}`;
   let p = catalogs.get(key);

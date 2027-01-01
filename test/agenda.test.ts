@@ -62,6 +62,8 @@ test("a row of your own: from nothing to merged", () => {
   assert.equal(one({ own, links, sessions: [session(S1, { codex: true, asks: true })] }).lead, "Codex asks you");
   assert.equal(one({ own, links, sessions: [session(S1, { codex: true, status: "busy" })] }).lead, "Codex works on it");
   assert.equal(one({ own, links, sessions: [session(S1, { codex: true })] }).lead, "Codex finished");
+  assert.equal(one({ own, links, sessions: [session(S1, { codex: true })] }).state, "Codex finished");
+  assert.equal(one({ own, links, sessions: [session(S1, { codex: true, asks: true })] }).state, "Codex asks");
   assert.deepEqual(said({ own, links, sessions: [session(S1, { status: "stopped" })] }), ["new", "paused", "Paused", "Its session is under Earlier"]);
   const old = one({ own, links }); // older than the list of sessions
   assert.deepEqual([old.step, old.session], ["paused", { id: S1, profile: "", closed: true, more: 0 }], "a session that the list no longer has is still its session: no second Start");

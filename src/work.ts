@@ -9,7 +9,7 @@ import type { IssueFact, PrFact } from "./agenda-rules.ts";
 import { Keep } from "./keep.ts";
 import { viewedIn } from "./marks.ts";
 import { openFile } from "./open.ts";
-import { addressOf, nameOf, prLink, type PrLink } from "./prlinks.ts";
+import { codexCommand, addressOf, nameOf, prLink, type PrLink } from "./prlinks.ts";
 import { gitTop, HOME } from "./profile.ts";
 import { isSecret } from "./secrets.ts";
 
@@ -45,6 +45,15 @@ export async function trace(path: string): Promise<Trace> {
   for await (const l of createInterface({ input: createReadStream(path, "utf8"), crlfDelay: Infinity })) {
     const cwd = l.match(/"cwd":"((?:[^"\\]|\\.)+)"/)?.[1];
     if (cwd) try { add(visited, slash(JSON.parse(`"${cwd}"`))); } catch { /* half-written */ }
+    const codex = codexCommand(l);
+    if (codex) {
+      const { command, output, at, from, links, cwd } = codex;
+      if (cwd) add(visited, slash(cwd));
+      for (const dir of foldersIn(command)) add(visited, dir);
+      if (at && /\bgit\b[^\n;&|]*\bcommit\b/.test(command)) commits.push({ from, to: at, said: `${command}\n${output.slice(0, 50_000)}` });
+      for (const link of links) { const key = nameOf(link); prs.delete(key); prs.set(key, link); }
+      continue;
+    }
     if (!/"type":"pr-link"|"name":"(?:Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)"/.test(l) && !(asked.size && l.includes('"tool_result"'))) continue;
     let line: any;
     try { line = JSON.parse(l); } catch { continue; } // half-written last line

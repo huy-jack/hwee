@@ -5,7 +5,7 @@ import { delimiter, join, slash, WINDOWS } from "./path.ts";
 import { promisify } from "node:util";
 import type { Uses } from "./door.ts";
 import { codexBin } from "./codex.ts";
-import { codexName, codexPrompt } from "./codex-files.ts";
+import { codexHeader, codexName, codexPrompt } from "./codex-files.ts";
 import { holderOf, type Holder } from "./holder.ts";
 import { claudeEnv, dirOf, HOME, isCodex, nameOf, profileIds, type Profile } from "./profile.ts";
 import { stopIn, type Stop } from "./stop.ts";
@@ -169,6 +169,7 @@ export async function describe(path: string): Promise<Described> {
       const text = l.type === "assistant" && !l.isSidechain && Array.isArray(l.message?.content) ? l.message.content.findLast((b: any) => b.type === "text" && b.text?.trim() && b.text !== FILLER) : undefined;
       if (text) { answeredAt = Date.parse(l.timestamp) || answeredAt; line = statusLine(text.text) || line; }
     }
+    if (!cwd && size > span) cwd = (await codexHeader(path))?.cwd ?? "";
     if (!cwd && size > span) { // the first request alone can be longer than the part read above
       const head = Buffer.alloc(64_000);
       const { bytesRead } = await file.read(head, 0, head.length, 0);

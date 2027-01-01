@@ -26,7 +26,7 @@ export const isCovered = () => dialog().open || viewer().open;
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** Claude can write a path of Windows with "\\". */
 const slashes = (p: string) => (/^[A-Za-z]:\\/.test(p) ? p.replaceAll("\\", "/") : p);
-export const shortPath = (p: string) => slashes(p).replace(/^(?:\/home|(?:[A-Za-z]:)?\/Users)\/[^/]+/, "~").replace("/.claude/worktrees/", " › ");
+export const shortPath = (p: string) => slashes(p).replace(/^(?:\/home|(?:[A-Za-z]:)?\/Users)\/[^/]+/, "~").replace("/.claude/worktrees/", " › ").replace("/.local/share/hwee/worktrees/", " › ");
 export const fileName = (p: string) => slashes(p).split("/").pop()!;
 export const ago = (t: number) => {
   const m = Math.round((Date.now() - t) / 60000);

@@ -1,4 +1,4 @@
-import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
+import type { Effort as EffortLevel } from "./modes.ts";
 import { isWaiting, room } from "./contain.ts";
 import { live, type LiveSession } from "./live.ts";
 import type { Mode } from "./modes.ts";

@@ -15,19 +15,21 @@ const both = (t: Tokens) => t.fresh + t.output;
 /** How many tokens each session used. */
 export function Usage() {
   const p = useApp((s) => s.setPage!.profile), all = useApp((s) => s.profiles), [days, setDays] = useState<number>(7), [got, setGot] = useState<{ p: Profile; days: number; use: TokenUse } | null>(null), [error, setError] = useState("");
+  const codex = all.find((x) => x.id === p)?.agent === "codex";
   useEffect(() => {
+    if (codex) return;
     let on = true;
     setError("");
     call<TokenUse>(`/api/usage?profile=${p}&from=${firstDay(days)}`).then((use) => { if (on) setGot({ p, days, use }); }, (e) => { if (on) setError(message(e)); });
     return () => { on = false; };
-  }, [p, days]);
+  }, [p, days, codex]);
   const use = got?.p === p ? got.use : null;
   return <>
     <Plans />
     <h3 className="part">Tokens</h3>
     <Chips label="Profile" of={all.map((x) => [x.id, x.name] as const)} value={p} pick={(v: Profile) => set({ setPage: { ...get().setPage!, profile: v } })} />
-    <Chips label="Time" of={SPANS} value={days} pick={setDays} />
-    {error ? <ErrorLine>{error}</ErrorLine> : !use ? <Soft>Counting tokens… The first time takes about 10 seconds.</Soft> : <div className="tokens" aria-busy={got!.days !== days}><Counted use={use} p={p} /></div>}
+    {!codex && <Chips label="Time" of={SPANS} value={days} pick={setDays} />}
+    {codex ? <Soft>Codex reports plan limits above. Open a session’s Context panel for token counts.</Soft> : error ? <ErrorLine>{error}</ErrorLine> : !use ? <Soft>Counting tokens… The first time takes about 10 seconds.</Soft> : <div className="tokens" aria-busy={got!.days !== days}><Counted use={use} p={p} /></div>}
   </>;
 }
 type Rooms = { rooms: { profile: Profile; name: string; room: Room }[] };

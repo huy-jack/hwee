@@ -287,6 +287,12 @@ body.terminal { display: block; height: 100%; overflow: hidden; background: var(
 [data-is="cmd"], .shell b { color: var(--cmd); } [data-is="skill"] { color: var(--skill); } [data-is="file"] { color: var(--file); } span[data-is="none"] { text-decoration: underline wavy var(--bad) 1px; text-underline-offset: 3px; text-decoration-skip-ink: none; } .frame.cmd, .frame.cmd:focus-within { border-color: var(--cmd); }
 .says[data-is] { color: var(--soft); } .says { margin: 0; padding: 0 10px 6px; font-size: var(--f13); color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .says[data-is="none"] { color: var(--bad); } .says[data-is="cmd"] { color: var(--cmd); } .says svg { display: inline-block; margin: -2px 6px 0 0; vertical-align: middle; }
 .frame { container: frame / inline-size; } .ctl { display: flex; align-items: center; gap: 2px; } @container frame (max-width: 420px) { .picks em { display: none; } } .act { display: flex; gap: 6px; flex: none; }
+.frame:has(textarea:placeholder-shown):not(:has(.photos:not([hidden]))) .steer { display: none; }
+@container frame (max-width: 430px) {
+  .ctl:has(.steer) { flex-wrap: wrap; }
+  .ctl:has(.steer) .picks { order: -1; flex-basis: 100%; }
+  .act:has(.steer) { margin-left: auto; }
+}
 .send { display: grid; place-items: center; min-width: 34px; height: 34px; padding: 0; border: 0; border-radius: 99px; background: var(--main); color: var(--on-main); cursor: pointer; } .send { transition: background .15s, color .15s; } .send:disabled { opacity: .5; } .frame:has(textarea:placeholder-shown):not(:has(.photos:not([hidden]))) .send[type="submit"] { background: var(--on); color: var(--soft); } .send.run { background: var(--cmd); color: var(--panel); padding: 0 14px; font-size: var(--f14); font-weight: 500; } .send.stop { background: var(--sunk); color: var(--text); }
 .voice { display: flex; flex: none; } .talk time { font-size: var(--f13); font-variant-numeric: tabular-nums; } .voice[data-step="hears"] .talk { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: auto; padding: 0 10px; background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); } .voice[data-step="again"] .talk { color: var(--bad); }
 /* On a phone: the button to hold, in the place of an empty message box. */
