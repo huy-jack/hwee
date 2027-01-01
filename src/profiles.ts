@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { isAbsolute } from "./path.ts";
+import { isAbsolute, WINDOWS } from "./path.ts";
 import { HttpError } from "./http.ts";
 import { full, HOME } from "./paths.ts";
 import { claudeEnv, COLOURS, dirOf, FILE, findProfile, firstFolder, foundDirs, isId, nameOf, NORMAL_DIR, profiles, real, type Colour, type Profile, type ProfileInfo } from "./profile.ts";
@@ -23,8 +23,8 @@ export const details = (): { profiles: Detail[]; found: string[] } => ({
 });
 /** You log in with Claude Code itself, in a terminal. This app never sees a password or a token. */
 export const loginCommand = (p: Pick<ProfileInfo, "dir">) => inFolder(p, "claude auth login");
-/** The same command for the folder of this profile. */
-export const inFolder = (p: Pick<ProfileInfo, "dir">, command: string) => `${p.dir ? `CLAUDE_CONFIG_DIR=${/^[\w./~-]+$/.test(tilde(p.dir)) ? tilde(p.dir) : `'${p.dir.replaceAll("'", `'\\''`)}'`} ` : ""}${command}`;
+/** The same command for the folder of this profile. On Windows for PowerShell, which keeps the folder for the whole window, so it goes away again. */
+export const inFolder = (p: Pick<ProfileInfo, "dir">, command: string) => WINDOWS ? (p.dir ? `$env:CLAUDE_CONFIG_DIR = '${p.dir.replaceAll("'", "''")}'; ${command}; Remove-Item Env:CLAUDE_CONFIG_DIR` : command) : `${p.dir ? `CLAUDE_CONFIG_DIR=${/^[\w./~-]+$/.test(tilde(p.dir)) ? tilde(p.dir) : `'${p.dir.replaceAll("'", `'\\''`)}'`} ` : ""}${command}`;
 
 /** A free id from the name. */
 function freeId(name: string): Profile {

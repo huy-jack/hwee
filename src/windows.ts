@@ -30,6 +30,11 @@ export function npm(args: string[]): [string, string[]] {
   return [process.execPath, [at, ...args]];
 }
 
+/** What runs a command of yours on Windows. Empty: this is not Windows. */
+export const shellName = (env?: NodeJS.ProcessEnv): "" | "bash" | "powershell" => (!WINDOWS ? "" : gitBash(env) ? "bash" : "powershell");
+/** Full, and not by the name alone: the "tar" of Git Bash takes "C:" for another computer. */
+export const TAR = WINDOWS ? join(SYSTEM, "tar.exe") : "tar";
+
 /** How a command of yours starts. In bash, `$$` comes first on the error line: Git Bash has process numbers of its own. */
 export function shellCommand(command: string, env?: NodeJS.ProcessEnv): { file: string; args: string[]; bash: string | null } {
   const bash = gitBash(env);

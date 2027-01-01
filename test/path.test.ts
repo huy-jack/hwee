@@ -1,13 +1,14 @@
 import "../scripts/fresh-state.ts";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { posix } from "node:path";
 import { mock, test } from "node:test";
 import { mkdtempSync } from "../scripts/temp.ts";
-import { homedir, join, pathsFor, realpath, realpathSync, tmpdir, WINDOWS } from "../src/path.ts";
+import { homedir, join, pathsFor, realpath, realpathSync, replaceSync, tmpdir, WINDOWS } from "../src/path.ts";
 
 /* The rules for Windows are the same on every computer that runs these tests. What needs a real Windows says so. */
 const win = pathsFor("win32"), nix = pathsFor("linux");
@@ -87,4 +88,13 @@ test("a real Windows: a file with keys is closed under each of its spellings", {
 test("a real Windows: a program in a project folder never runs in the place of the one in PATH", { skip: !WINDOWS }, () => {
   const dir = mkdtempSync(join(tmpdir(), "planted-")); copyFileSync(process.execPath, join(dir, "git.exe")); // it would say the version of Node
   assert.match(execFileSync("git", ["--version"], { cwd: dir, encoding: "utf8" }), /^git version/);
+});
+
+test("a file takes the place of another one, also while another program reads that one", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "replace-")), to = join(dir, "a.json"); writeFileSync(to, "{}");
+  const reader = spawn(process.execPath, ["-e", `const fs = require("node:fs"); process.stdout.write("on"); for (const end = Date.now() + 1500; Date.now() < end;) JSON.parse(fs.readFileSync(${JSON.stringify(to)}, "utf8"));`], { stdio: ["ignore", "pipe", "inherit"] }), over = once(reader, "exit");
+  await once(reader.stdout, "data");
+  for (let n = 0; n < 200; n++) { writeFileSync(`${to}.new`, JSON.stringify({ n })); replaceSync(`${to}.new`, to); }
+  assert.equal((await over)[0], 0, "the reader never saw half a file"); assert.equal(JSON.parse(readFileSync(to, "utf8")).n, 199);
+  assert.throws(() => replaceSync(join(dir, "nothing"), to), { code: "ENOENT" });
 });

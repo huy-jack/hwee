@@ -136,7 +136,7 @@ const canAllow = (s: Session) => Boolean(s.ask?.whole && s.ask.tool !== "AskUser
 /** On the first card only, and not in the narrow list beside a session. */
 const CardHint = ({ id }: { id: string }) => useApp((x) => !x.view && !x.setPage && needing(x.sessions).find(canAllow)?.id === id) && <AskHint allow="Allow" />;
 function Request({ ask }: { ask: NonNullable<Session["ask"]> }) {
-  const cls = ask.whole ? undefined : "part", text = ask.whole || ask.tool === "Bash" ? ask.text : shortPath(ask.text);
+  const cls = ask.whole ? undefined : "part", text = ask.whole || ask.tool === "Bash" || ask.tool === "PowerShell" ? ask.text : shortPath(ask.text);
   return ask.tool === "AskUserQuestion" ? <span className={cls}>{text}</span> : <code className={cls}>{text}</code>;
 }
 /** One answer from the card. No button of it takes a second one until the list is new. */

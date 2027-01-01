@@ -1,4 +1,4 @@
-import { realpathSync as realNow } from "node:fs";
+import { realpathSync as realNow, renameSync } from "node:fs";
 import { realpath as realSoon } from "node:fs/promises";
 import { homedir as homeOf, tmpdir as tempOf } from "node:os";
 import { posix, win32 } from "node:path";
@@ -55,3 +55,12 @@ const isAway = (path: string) => isNetwork(path) && !(isNetwork(homedir()) && sa
 /** The path behind all links. On Windows also with the letters as the disk has them, and with the long name for a short one such as "PROGRA~1". */
 export async function realpath(path: string): Promise<string> { if (isAway(path)) throw gone(path); return slash(await realSoon(path)); }
 export function realpathSync(path: string): string { if (isAway(path)) throw gone(path); return WINDOWS ? slash(realNow.native(path)) : realNow(path); }
+/**
+ * Puts a file or a folder in the place of another one. Windows refuses that while some program has one of them open, such as a scanner for viruses
+ * or a second part of Hwee that reads. That is over in a moment, so this tries again for `ms`. The program stands still for that long.
+ */
+export function replaceSync(from: string, to: string, ms = 1_000): void {
+  for (const end = Date.now() + ms; ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)) {
+    try { return renameSync(from, to); } catch (e) { if (!WINDOWS || !["EPERM", "EACCES", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "") || Date.now() >= end) throw e; }
+  }
+}

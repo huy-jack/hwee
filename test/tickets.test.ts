@@ -2,7 +2,7 @@ import "../scripts/fresh-state.ts";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import assert from "node:assert/strict";
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { delimiter, join, tmpdir } from "../src/path.ts";
+import { delimiter, join, tmpdir, WINDOWS } from "../src/path.ts";
 import { after, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { mkdtempSync, program } from "../scripts/temp.ts";
@@ -111,7 +111,7 @@ test("the connection: what is saved, and what the settings show", async () => {
   const states = async (...list: Server[]) => (servers.private = list, (await lookAgain("private")).map((l) => l.state));
   assert.deepEqual(await states(server("linear", "example.com"), server("x", "mcp.atlassian.com", { status: "needs-auth" })), ["none", "login", "login"], "the address counts, not the name");
   assert.deepEqual(await states(server("a", "mcp.linear.app", { tools: ["get_issue"] }), server("b", "mcp.atlassian.com", { status: "failed" })), ["odd", "down", "down"]);
-  assert.match(linksOf("private")![0].how, /^claude$/); await states(); assert.match(linksOf("private")![1].how, /^claude mcp add .*atlassian/); assert.match((servers.acme = [], (await lookAgain("acme"))[0]).how, /^CLAUDE_CONFIG_DIR=~\/\.claude-acme claude mcp add/); await connect("acme", LINEAR, JIRA);
+  assert.match(linksOf("private")![0].how, /^claude$/); await states(); assert.match(linksOf("private")![1].how, /^claude mcp add .*atlassian/); assert.match((servers.acme = [], (await lookAgain("acme"))[0]).how, WINDOWS ? /^\$env:CLAUDE_CONFIG_DIR = '[^']*\/\.claude-acme'; claude mcp add/ : /^CLAUDE_CONFIG_DIR=~\/\.claude-acme claude mcp add/); await connect("acme", LINEAR, JIRA);
 });
 
 test("the connection: one of this computer goes first, and the one from last time before that", async () => {

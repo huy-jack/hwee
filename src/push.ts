@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
-import { dirname, join } from "./path.ts";
+import { dirname, join, replaceSync } from "./path.ts";
 import { setTimeout as pause } from "node:timers/promises";
 import { generateVAPIDKeys, sendNotification } from "web-push";
 import { alerts, health, watchNow, type Told } from "./health.ts";
@@ -39,7 +39,7 @@ function save(next: Saved): void {
   mkdirSync(dirname(FILE), { recursive: true, mode: 0o700 });
   writeFileSync(`${FILE}.new`, JSON.stringify(next), { mode: 0o600 });
   chmodSync(`${FILE}.new`, 0o600); // an old file keeps its old mode
-  renameSync(`${FILE}.new`, FILE);
+  replaceSync(`${FILE}.new`, FILE);
   saved = next;
 }
 function store(): Saved {
@@ -122,7 +122,7 @@ export async function tellEnds(ends: number | null, now = Date.now(), quiet = is
   await tellAll({ title: `In ${days} ${days === 1 ? "day" : "days"} your devices stop opening Hwee`, body: "The Tailscale login of your computer ends then. Open this to see how to keep it.", tag: "tailscale", url: "/#/settings/phone" });
 }
 
-const ASKS: Record<string, string> = { Bash: "Asks to run a command", Edit: "Asks to edit a file", Write: "Asks to write a file", ExitPlanMode: "Has a plan for you to approve", AskUserQuestion: "Has a question" };
+const ASKS: Record<string, string> = { Bash: "Asks to run a command", PowerShell: "Asks to run a command", Edit: "Asks to edit a file", Write: "Asks to write a file", ExitPlanMode: "Has a plan for you to approve", AskUserQuestion: "Has a question" };
 /** `stop` names the limit: all sessions that it stops have the same one. */
 export type News = { kind: "need" | "done" | "stop"; note: Note; stop?: string; /** Claude finished, and its answer ends with a question. */ over?: true };
 /** What a device hears of one profile. `asked`: you turned on "Tell me when Claude finishes" in that session, so it also counts in a profile that is off. */

@@ -107,7 +107,7 @@ export async function setUpPhone(port: number, target: string, want: Want, io: I
     const args = [to === "public" ? "funnel" : "serve", "--bg", ...(free === 443 ? [] : [`--https=${free}`]), target];
     const isOn = (x: Found) => x.way === to;
     if (t.app === "windows") {
-      say(`\n  Run this in PowerShell in Windows. This goes on by itself:\n\n        tailscale ${args.join(" ")}\n`);
+      say(`\n  ${OS === "win32" ? "Run this in another PowerShell window" : "Run this in PowerShell in Windows"}. This goes on by itself:\n\n        tailscale ${args.join(" ")}\n`);
       t = await until(isOn, 10);
     } else {
       say("\n  Does Tailscale show a link now? Open it and allow what it asks. This goes on by itself.");
@@ -120,7 +120,7 @@ export async function setUpPhone(port: number, target: string, want: Want, io: I
   }
   /** The first time, Tailscale gets the certificate now, and that takes a moment. */
   async function works(t: Found): Promise<Found> {
-    if (t.app === "windows") { say(`        ${t.address}`); return t; }
+    if (t.app === "windows" && OS !== "win32") { say(`        ${t.address}`); return t; }
     let good = await opens(t.address, 30_000);
     for (let i = 0; !good && i < 5; i++) { await io.wait(3_000); good = await opens(t.address, 15_000); }
     if (good) ok(`${t.address} answers`);

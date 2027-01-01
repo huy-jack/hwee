@@ -86,5 +86,5 @@ export function HaltedCard({ of: { unsent }, id }: { of: NonNullable<Halted>; id
     <div className="actions"><HaltedButtons id={id} /></div></section>;
 }
 
-const ASKS: Record<string, string> = { Bash: "Asks to run a command", Edit: "Asks to edit a file", Write: "Asks to write a file", ExitPlanMode: "Has a plan for you to approve", AskUserQuestion: "Has a question" };
+const ASKS: Record<string, string> = { Bash: "Asks to run a command", PowerShell: "Asks to run a command", Edit: "Asks to edit a file", Write: "Asks to write a file", ExitPlanMode: "Has a plan for you to approve", AskUserQuestion: "Has a question" };
 export const askLine = (ask: Ask) => `${ASKS[ask.tool] ?? `Asks to use ${toolName(ask.tool)}`}${ask.more ? `, and ${ask.more} more` : ""}`;

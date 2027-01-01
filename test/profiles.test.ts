@@ -70,6 +70,9 @@ test("a profile with keys gets the key, but no login token and no other folder",
 });
 test("the login command works in a terminal, also with a space in the folder", () => {
   assert.equal(loginCommand({ dir: null }), "claude auth login");
+  if (WINDOWS) {
+    assert.equal(loginCommand({ dir: `${HOME}/a b'c` }), `$env:CLAUDE_CONFIG_DIR = '${HOME}/a b''c'; claude auth login; Remove-Item Env:CLAUDE_CONFIG_DIR`, "for PowerShell"); assert.equal(loginCommand({ dir: null }), "claude auth login"); return;
+  }
   assert.equal(loginCommand({ dir: `${HOME}/.claude-b` }), "CLAUDE_CONFIG_DIR=~/.claude-b claude auth login");
   assert.equal(loginCommand({ dir: `${HOME}/a b'c` }), `CLAUDE_CONFIG_DIR='${HOME}/a b'\\''c' claude auth login`);
   assert.deepEqual(details().profiles.map((p) => [p.dir, p.normal]), [["~/.claude-acme", false], ["~/.claude", true]]);

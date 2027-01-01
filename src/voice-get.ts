@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
-import { basename, dirname, join } from "./path.ts";
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { basename, dirname, join, replaceSync, WINDOWS } from "./path.ts";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { LINUX, VOICE_DIR } from "./paths.ts";
 import { SPEAKER, speakerFiles } from "./speaker.ts";
 import { VOICE_KEYS, voiceFiles, VOICES, type Voice } from "./voices.ts";
+import { TAR } from "./windows.ts";
 
 /* Gets the speech models: three for the microphone button (0.6 GB to load, 0.8 GB on the disk), and "speak" for spoken summaries (0.13 GB, 0.15 GB). */
 const FROM = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
@@ -21,8 +22,8 @@ function about(m: Model): { name: string; files: readonly string[]; packed: bool
 }
 // Python on Linux: tar needs bzip2 there, and that is not always installed. The filter refuses a path outside of the folder.
 const UNPACK = 'import sys, tarfile\nwith tarfile.open(sys.argv[1], "r:bz2") as t: t.extractall(sys.argv[2], filter="data")';
-/** On a Mac, tar can read bzip2 by itself, and Python can be missing. The file is already the one we know. */
-export const unpack = (file: string, to: string): [string, string[]] => (LINUX ? ["python3", ["-I", "-c", UNPACK, file, to]] : ["/usr/bin/tar", ["-xjf", file, "-C", to]]);
+/** On a Mac and on Windows, tar can read bzip2 by itself, and Python can be missing. The file is already the one we know. */
+export const unpack = (file: string, to: string): [string, string[]] => (LINUX ? ["python3", ["-I", "-c", UNPACK, file, to]] : [WINDOWS ? TAR : "/usr/bin/tar", ["-xjf", file, "-C", to]]);
 /** The names of the models, or null when one is not known. */
 export const askedVoices = (names: string[]): Model[] | null => (!names.length ? MODEL_KEYS : names.every((v) => MODEL_KEYS.includes(v as Model)) ? (names as Model[]) : null);
 
@@ -47,7 +48,7 @@ export async function getVoices(voices: Model[]): Promise<boolean> {
       for (const { url, sha256, to } of loads) await load(url, sha256, join(tmp, to));
       if (packed) execFileSync(...unpack(join(tmp, loads[0].to), tmp), { stdio: ["ignore", "ignore", "inherit"] });
       if (!files.every((f) => existsSync(join(tmp, name, f)))) throw new Error("A file is missing in the download.");
-      rmSync(to, { recursive: true, force: true }); renameSync(join(tmp, name), to); // half a model from before, if any
+      rmSync(to, { recursive: true, force: true }); replaceSync(join(tmp, name), to, 10_000); // half a model from before, if any
       console.log(`${voice}: ready in ${to}`);
     } catch (e) { console.error(`${voice}: ${(e as Error).message}`); good = false; }
     finally { rmSync(tmp, { recursive: true, force: true }); }

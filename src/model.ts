@@ -21,7 +21,7 @@ export function keepModel<Key extends string, In, Out>({ worker, isHere, missing
     if (running?.key === key) return running;
     if (!isHere(key)) throw new HttpError(409, missing);
     if (running) leave(running);
-    const env = Object.fromEntries(["PATH", "HOME", "LANG", "DASHBOARD_VOICE_DIR"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
+    const env = Object.fromEntries(["PATH", "HOME", "LANG", "DASHBOARD_VOICE_DIR", "SystemRoot", "USERPROFILE", "TEMP"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
     const child = fork(join(import.meta.dirname, `${worker}${EXT}`), [key], { env, execArgv: [], serialization: "advanced", stdio: ["ignore", "ignore", "inherit", "ipc"] });
     const r: Running = running = { key, child, waits: new Map() };
     const end = () => {

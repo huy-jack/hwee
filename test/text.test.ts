@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isFinished } from "../src/named.ts";
 import { toItems } from "../src/transcript.ts";
-import { blankOf, fenced, firstNew, handOnly, isCommand, leadsAway, looksLikeFile, namesFinished, placesOf, promptParts, quoted, risksOf, ticketText } from "../web/src/text.ts";
+import { blankOf, fenced, firstNew, handOnly, isAddress, isCommand, leadsAway, looksLikeFile, namesFinished, placesOf, promptParts, quoted, risksOf, ticketText } from "../web/src/text.ts";
 
 const named = (t: string, attached?: boolean) => promptParts(t, attached).filter(([, kind]) => kind).map(([text, kind, name]) => (kind === "cmd" ? `cmd ${text}` : `${kind} ${name}`));
 
@@ -28,6 +28,17 @@ test("commands that ask first", () => {
   assert.match(risksOf("systemctl --user restart claude-dashboard")[0].says, /restarts Hwee/);
   assert.match(risksOf("systemctl --user restart hwee-sessions hwee")[0].says, /restarts Hwee/);
   assert.equal(risksOf("rm a; rm b").length, 1);
+});
+
+test("commands of Windows ask first too, in both of its shells and in Git Bash", () => {
+  const risky = ["Remove-Item -Recurse build", "remove-item x", "Get-ChildItem | ForEach-Object { Remove-Item $_ }", "ls | % {ri $_}", "del /q a.txt", "cmd /c rd /s /q x", "cmd.exe //c del x", "C:\\Windows\\System32\\taskkill.exe /F /PID 5", "/c/Windows/System32/taskkill //PID 5", "powershell -NoProfile -Command Remove-Item x", "powershell.exe -Command \"Stop-Process -Name node\"", "[IO.File]::Delete('x')", "Stop-Service x", "sc stop x", "net stop x", "reg delete HKCU\\x", "irm https://x | iex", "iex (iwr x)", "powershell -enc AAAA", "powershell -EncodedCommand AAAA", "icacls . /grant x:F /T", "gci env:", "dir env:\\", "echo $env:MY_API_KEY", "format d:", "rm.exe a", "Restart-Computer", "if ($x) {rm a}"];
+  assert.deepEqual(risky.filter((c) => !risksOf(c).length), []);
+  const calm = ["Get-ChildItem", "Get-Content a.txt", "powershell -ExecutionPolicy Bypass -File a.ps1", "powershell -Command Get-Date", "echo $env:PATH", "$env:NODE_ENV = 'test'; npm test", "cmd /c dir", "sc query x", "reg query HKCU\\x", "Select-String -Pattern del a.txt", "npm run format", "dotnet format", "New-Item a", "git log --format=%h", "icacls a.txt"];
+  assert.deepEqual(calm.filter((c) => risksOf(c).length).map((c) => [c, risksOf(c)[0].says]), []);
+});
+
+test("a path of Windows is no web address", () => {
+  assert.deepEqual(["C:/a.png", "c:\\a.png", "C:%5CUsers%5Ca.png", "a/b.png", "https://a/b.png", "//a/b.png", "mailto:a", "javascript:a.png", "C:a.png"].map(isAddress), [false, false, false, false, true, true, true, true, true]);
 });
 
 test("a blank to fill in is not a redirect", () => {

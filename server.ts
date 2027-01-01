@@ -55,7 +55,7 @@ import { BUILD, terminalPart } from "./src/part.ts";
 import { readOutput, readResults, readShot } from "./src/results.ts";
 import { DIR } from "./src/state.ts";
 import { readPage, rulesOf, sendFile } from "./src/static.ts";
-import { whenTold } from "./src/windows.ts";
+import { shellName, whenTold } from "./src/windows.ts";
 import { addComment, chooseTicket, connectTickets, forgetTickets, linksOf, listTickets, lookAgain, lookTicket, setStatus } from "./src/tickets.ts";
 import { findTranscript } from "./src/transcript.ts";
 import { tokenUse } from "./src/tokens.ts";
@@ -229,7 +229,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, me: Logi
     const open = await openSessions().then((o) => ({ sessions: o.sessions, waits: o.waits, carries: o.carries === true, problem: undefined }), (e: Error) => ({ sessions: [], waits: 0, carries: false, problem: e.message }));
     const all = await listAll(profile, open.sessions, pins(profile), settings().days, open.problem), { errors } = all, { sessions, moves } = withMoves(all.sessions);
     const listed = await withPulls(await withAsking(await withBrowsers(sessions)));
-    return json(res, 200, { profile, profiles: shown(), sessions: listed, errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), awake: awakeNow(), health: withWaits(health(), open.waits), update: updateNow(), agenda: agendaOf(profile, listed), news: newsNow(), waiting: waitingNow(), ...can });
+    return json(res, 200, { profile, profiles: shown(), sessions: listed, errors, pins: pins(profile), done: [] /* a page from before 1.27 that is still open reads it */, cleared: clearedIn(sessions), labels: labelsIn(sessions), moves, carries: open.carries, tells: tells(), settings: settings(), awake: awakeNow(), health: withWaits(health(), open.waits), update: updateNow(), agenda: agendaOf(profile, listed), news: newsNow(), waiting: waitingNow(), ...can, windows: shellName() });
   }
   if (url.pathname.startsWith("/api/terminals")) await admitTerminal(req);
   if (req.method === "GET" && url.pathname === "/api/terminals") return json(res, 200, { terminals: (await openTerminals()).terminals });

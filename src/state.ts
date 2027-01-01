@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "./path.ts";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, replaceSync } from "./path.ts";
 import { DIR } from "./paths.ts";
 
 export { DIR } from "./paths.ts";
@@ -14,5 +14,5 @@ export function writeState(name: string, value: object): void {
   mkdirSync(DIR, { recursive: true, mode: 0o700 });
   const path = join(DIR, name);
   writeFileSync(`${path}.new`, JSON.stringify(value), { mode: 0o600 });
-  renameSync(`${path}.new`, path);
+  replaceSync(`${path}.new`, path);
 }

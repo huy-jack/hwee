@@ -60,7 +60,7 @@ function notices(): string {
 writeFileSync(join(STAGE, "THIRD-PARTY.txt"), notices());
 cpSync(join(ROOT, "README.md"), join(STAGE, "README.md"));
 writeFileSync(join(STAGE, "package.json"), JSON.stringify({
-  name: pkg.name, version: pkg.version, description: pkg.description, private: true, license: "UNLICENSED", type: "module", bin: { hwee: "app/hwee.js" }, os: ["darwin", "linux"], engines: pkg.engines,
+  name: pkg.name, version: pkg.version, description: pkg.description, private: true, license: "UNLICENSED", type: "module", bin: { hwee: "app/hwee.js" }, os: ["darwin", "linux", "win32"], engines: pkg.engines,
   dependencies: Object.fromEntries(SERVER.map((d) => [d, lock[`node_modules/${d}`].version])), files: ["app", "THIRD-PARTY.txt", "npm-shrinkwrap.json"],
 }, null, 2));
 /** The exact version and sum of every package below ours, taken from the tested lock file. The update job installs from it with `npm ci`. `npm install -g` reads such a list only for a package from npm's registry, so there only our own packages, with an exact version above, are the tested ones. */
